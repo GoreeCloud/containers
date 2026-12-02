@@ -2,7 +2,7 @@
 # Explicit first-party synthetic image, never production; no host allocation edits.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e /usr/local/bin/runc | sha256sum -c -
 prepare="$(GC_SMOKE_RESOURCES=1 bash scripts/oci-smoke.sh --prepare-only)"
@@ -14,7 +14,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$workspace/runtime"
 gc="$workspace/gcontainers"
 ticks=300
-case "${2:-}" in --persistent-soak|--abrupt-guest) ticks=900;; --natural-exit) ticks=120;; esac
+case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback) ticks=900;; --natural-exit) ticks=120;; esac
 gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS="$ticks" scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
 mkdir -m 700 "$workspace/sessions" "$workspace/leases" "$workspace/other-sessions"
 python3 - "$workspace" <<'PY'
@@ -88,7 +88,7 @@ PYRESTART
  echo PRELAUNCH_FAILURE_RECOVERY_PASS
  exit 0
 fi
-if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest ]];then
+if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest || "${2:-}" == --replacement-rollback ]];then
  "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/local.json"
  mapfile -t values < <(python3 - "$workspace/local.json" <<'PYLOCAL'
 import json,sys
@@ -287,6 +287,68 @@ PYINT
  test -z "$(find "$workspace/leases" -maxdepth 1 -name 'lease-*.json' -print -quit)"
  test -f "$session/cleanup-verified"
  if "$gc" stack stop-local "$session" "$receipt" --experimental;then exit 1;fi
+ if [[ "${2:-}" == --replacement-rollback ]];then
+  # Explicit fixture-only rollback after a real old-generation stop and
+  # a rejected independently pinned new revision. Never reuse old receipt.
+  python3 - "$workspace" <<'PYREV'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);s=json.loads((p/"stack.json").read_text())
+assert len(s["services"])==2 and s["services"][1]["name"]=="api"
+s["services"][1]["resources"]["cpuMilli"]=600
+(p/"replacement-stack.json").write_text(json.dumps(s))
+PYREV
+  "$gc" stack instance-plan "$workspace/replacement-stack.json" > "$workspace/replacement-plan.json"
+  python3 - "$workspace" <<'PYADMISSION'
+import hashlib,json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);original=json.loads((p/"admission.json").read_text());plan=json.loads((p/"replacement-plan.json").read_text())
+assert plan["planSHA256"]!=original["planSHA256"]
+rows=[i for w in plan["startWaves"] for i in w["instances"]]
+assert len(rows)==len(original["instances"])==3
+def pin(raw):return "sha256:"+hashlib.sha256(raw).hexdigest()
+items=[]
+for n,(i,a) in enumerate(zip(rows,original["instances"])):
+    c=json.loads(pathlib.Path(a["configFile"]).read_text());c["linux"]["resources"]["cpu"]["quota"]=i["cpuMilli"]*100
+    f=p/("replacement-config-%d.json"%n);raw=json.dumps(c).encode();f.write_bytes(raw)
+    items.append(dict(a,id=i["id"],configFile=str(f),configSHA256=pin(raw)))
+raw=json.dumps(dict(planSHA256=plan["planSHA256"],instances=items)).encode()
+(p/"replacement-admission.json").write_bytes(raw);(p/"replacement-admission.pin").write_text(pin(raw))
+PYADMISSION
+  replacement_pin="$(cat "$workspace/replacement-admission.pin")"
+  "$gc" stack review-exercise "$workspace/replacement-stack.json" "$workspace/replacement-admission.json" "$replacement_pin" >/dev/null
+  # Simulate an interrupted configuration delivery, after the old workload
+  # is safely stopped, without touching original admission/config bytes.
+  printf '\n' >> "$workspace/replacement-config-0.json"
+  if "$gc" stack start-local "$workspace/replacement-stack.json" "$workspace/replacement-admission.json" "$replacement_pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/replacement-failed.json";then exit 1;fi
+  mapfile -t failed < <(python3 - "$workspace/replacement-failed.json" <<'PYFAILREPLACE'
+import json,sys
+r=json.load(open(sys.argv[1]));assert r["recoveryReviewRequired"] and r["completedWaves"]==0
+print(r["sessionDirectory"]);print(r["prelaunchSHA256"])
+PYFAILREPLACE
+  )
+  [[ "${failed[0]}" != "$session" ]]
+  "$gc" stack review-prelaunch "${failed[0]}" "${failed[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["emptyInventoryObserved"] and r["noLaunchIntentObserved"] and not r["reservationReleased"]'
+  "$gc" stack cancel-prelaunch "${failed[0]}" "${failed[1]}" --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["reservationReleased"] and not r["recoveryReviewRequired"]'
+  test ! -e "$workspace/sessions/active-session"
+  test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
+  "$gc" stack review-exercise "$workspace/stack.json" "$workspace/admission.json" "$pin" >/dev/null
+  "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/rollback.json"
+  mapfile -t recovered < <(python3 - "$workspace" <<'PYRECOVER'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);r=json.loads((p/"rollback.json").read_text());plan=json.loads((p/"plan.json").read_text())
+assert r["allRunningObserved"] and r["allDelegatedEvidenceObserved"] and r["planSHA256"]==plan["planSHA256"]
+print(r["sessionDirectory"]);print(r["receiptSHA256"])
+PYRECOVER
+  )
+  [[ "${recovered[0]}" != "$session" && "${recovered[1]}" != "$receipt" && "${recovered[0]}" != "${failed[0]}" ]]
+  "$gc" stack review-confinement-local "$workspace/stack.json" "${recovered[0]}" "${recovered[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'
+  if "$gc" stack stop-local "$session" "$receipt" --experimental;then exit 1;fi
+  "$gc" stack status-local "${recovered[0]}" "${recovered[1]}" | python3 -c 'import json,sys;assert json.load(sys.stdin)["running"]==3'
+  "$gc" stack stop-local "${recovered[0]}" "${recovered[1]}" --experimental | python3 -c 'import json,sys;assert json.load(sys.stdin)["cleanupVerified"]'
+  test ! -e "$workspace/sessions/active-session"
+  test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
+  echo REPLACEMENT_ROLLBACK_QUALIFICATION_PASS
+  exit 0
+ fi
  # A fresh generation can reuse the same dedicated private slot after cleanup.
  "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/next.json"
  mapfile -t next < <(python3 - "$workspace/next.json" <<'PYNEXT'
