@@ -70,3 +70,51 @@ func TestAttachmentReservationBlocksCooperatingStoreOperations(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestAttachmentChangedIdentityAndIncompleteMarker(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("nonroot")
+	}
+	ctx := context.Background()
+	store := t.TempDir()
+	if e := os.Chmod(store, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Create(ctx, store, "source"); e != nil {
+		t.Fatal(e)
+	}
+	v, e := Fingerprint(ctx, store, "source", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	instance, plan := "gc-"+strings.Repeat("a", 40), "sha256:"+strings.Repeat("b", 64)
+	p, e := PrepareAttachment(ctx, store, "source", v.ContentSHA256, instance, plan)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Rename(filepath.Join(store, "source"), filepath.Join(store, "original")); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Mkdir(filepath.Join(store, "source"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = ReviewAttachment(ctx, store, p.ReservationSHA256, true); e == nil {
+		t.Fatal("replacement inode accepted")
+	}
+	if _, e = os.Stat(filepath.Join(store, attachmentMarker)); e != nil {
+		t.Fatal("reservation lost", e)
+	}
+	// Deliberately simulate a truncated durable marker in this private test.
+	if e = os.WriteFile(filepath.Join(store, attachmentMarker), []byte("{"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = ReviewAttachment(ctx, store, attachmentDigest([]byte("{")), true); e == nil {
+		t.Fatal("incomplete marker cancelled")
+	}
+	if _, e = PrepareAttachment(ctx, store, "source", v.ContentSHA256, instance, plan); e == nil {
+		t.Fatal("incomplete marker replaced")
+	}
+	if _, e = Fingerprint(ctx, store, "source", ""); e == nil {
+		t.Fatal("incomplete marker ignored")
+	}
+}
