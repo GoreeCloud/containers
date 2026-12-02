@@ -65,3 +65,5 @@ gcontainers host helpers inspects fixed system helper paths (newuidmap/newgidmap
 ## Beta qualification
 
 See [persistent local Stack preview](LOCAL-STACK-PREVIEW.md) for the explicit acceptance checklist and reproducible synthetic local evidence. Beta is not accepted: representative workload and recovery, real service networking, persistent attached storage, MIPS and source/release approval remain open. Do not conflate tested local process persistence with production deployment.
+
+The read-only `gcontainers host delegation` command anchors the current caller's unified cgroup on cgroup v2, checks current PID membership, domain and CPU/memory/PID controller facts, and probes directory/control-file write access without writing or moving processes. Reports no paths or PIDs. Access facts are not delegated child creation, resource enforcement, network access or deployment authorization. A missing or inconsistent membership refuses.
