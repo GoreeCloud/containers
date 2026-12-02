@@ -10,6 +10,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/vfs.h>
+#ifdef GC_OOM_PROBE
+#include <sys/mman.h>
+#endif
 #if defined(GC_LOCAL_IO_PROBE) || defined(GC_READINESS_LISTENER)
 #include <netinet/in.h>
 #include <string.h>
@@ -78,6 +81,24 @@ static int local_io(void) {
 #endif
 
 static volatile sig_atomic_t stop;
+#ifdef GC_OOM_PROBE
+static volatile sig_atomic_t pressure;
+static void on_pressure(int signal_number) { (void)signal_number; pressure = 1; }
+/* One bounded, explicitly signaled synthetic workload. No child creation. */
+static int resource_pressure(void) {
+    struct timespec begin, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &begin)) return 61;
+    do {
+        if (clock_gettime(CLOCK_MONOTONIC, &now)) return 62;
+    } while ((now.tv_sec-begin.tv_sec)*1000000000L+now.tv_nsec-begin.tv_nsec < 1500000000L);
+    const size_t bytes = 96U*1024U*1024U;
+    volatile unsigned char *mem = mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) return 63;
+    for (size_t i=0; i<bytes; i+=4096) mem[i]=1;
+    munmap((void *)mem, bytes);
+    return 64; /* Reaching this point is NOT proof of OOM enforcement. */
+}
+#endif
 static void on_term(int signal_number) { (void)signal_number; stop = 1; }
 
 int main(void) {
@@ -118,11 +139,18 @@ int main(void) {
     struct sigaction action = {0};
     action.sa_handler = on_term;
     if (sigaction(SIGTERM, &action, 0) != 0) return 20;
+#ifdef GC_OOM_PROBE
+    action.sa_handler = on_pressure;
+    if (sigaction(SIGUSR1, &action, 0) != 0) return 60;
+#endif
 #ifdef GC_HTTP_READY
     int responses=0;
 #endif
     /* Remain alive only after the checks; self-terminate if the caller dies. */
     for (int i = 0; i < GC_GUEST_TICKS && !stop; i++) {
+#ifdef GC_OOM_PROBE
+        if (pressure) return resource_pressure();
+#endif
 #ifdef GC_HTTP_READY
         int peer=accept4(listener,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
         if(peer>=0){

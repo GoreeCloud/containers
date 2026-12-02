@@ -2,6 +2,12 @@
 # Explicit first-party synthetic image, never production; no host allocation edits.
 set -euo pipefail
 umask 077
+oom_restart=false
+if [[ "${2:-}" == --oom-restart ]];then
+ [[ "$#" == 2 && "${GC_OOM_CANARY:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
+ oom_restart=true
+ set -- "$1" --supervised-restart
+fi
 [[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart || "$2" == --active-health ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
  [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "${2:-}" == --supervised-restart || "${2:-}" == --active-health ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
@@ -217,7 +223,64 @@ print(b["id"])
 PYABRUPT
  )"
   test ! -e "$session/stop-intent"
-  "$runtime" --root "$session/runtime/goreecloud-containers" kill "$id" SIGKILL
+  if "$oom_restart";then
+   python3 -I - "$session" "$receipt" "$id" "$runtime" <<'PYOOM'
+import hashlib,json,os,pathlib,subprocess,sys,time
+session,pin,id,runtime=sys.argv[1:]
+s=pathlib.Path(session)
+raw=(s/"local-receipt.json").read_bytes()
+assert "sha256:"+hashlib.sha256(raw).hexdigest()==pin
+r=json.loads(raw)
+b=r["bindings"][r["stopWaves"][0][0]]
+assert b["id"]==id and runtime=="/usr/bin/runc"
+root=s/"runtime/goreecloud-containers"
+def state():
+ return json.loads(subprocess.check_output([runtime,"--root",str(root),"state",id],timeout=5))
+st=state(); pid=b["processPID"]
+assert st["status"]=="running" and st["pid"]==pid and st["bundle"]==b["bundle"]
+boot=pathlib.Path("/proc/sys/kernel/random/boot_id").read_bytes()
+assert "sha256:"+hashlib.sha256(boot).hexdigest()==b["bootSHA256"]
+proc=pathlib.Path("/proc")/str(pid)
+gen=(proc/"stat").read_text().rsplit(")",1)[1].split()[19]
+assert "sha256:"+hashlib.sha256(("goreecloud-process-v1\0"+boot.decode().strip()+"\0"+str(pid)+"\0"+gen).encode()).hexdigest()==b["processSHA256"]
+def cgpath(proc):
+ raw=(proc/"cgroup").read_text().strip()
+ assert raw.startswith("0::/") and "\n" not in raw
+ base=pathlib.Path("/sys/fs/cgroup"); p=base/raw[4:]
+ assert p.resolve(strict=True)==p and p.is_relative_to(base)
+ return p
+launcher=cgpath(pathlib.Path("/proc/self"))
+scope=launcher.parent
+assert launcher.name=="launcher" and scope.name.startswith("gc-containers-canary-") and scope.name.endswith(".scope")
+cg=cgpath(proc)
+assert cg.is_relative_to(scope) and cg.name==id and not cg.is_relative_to(launcher)
+assert (scope/"memory.swap.max").read_text().strip()=="0"
+# The engine's private XDG_RUNTIME_DIR must not be used to locate the user manager.
+manager_env=dict(os.environ,XDG_RUNTIME_DIR="/run/user/"+str(os.getuid()))
+assert subprocess.check_output(["systemctl","--user","show",scope.name,"-p","OOMPolicy","--value"],env=manager_env,text=True,timeout=5).strip()=="continue"
+def read(name):
+ return (cg/name).read_text().strip()
+assert read("memory.max")=="67108864" and read("cpu.max").split()==["50000","100000"] and read("pids.max")=="32"
+assert read("cgroup.procs").split()==[str(pid)]
+def counters(name):
+ return {k:int(v) for k,v in (line.split() for line in read(name).splitlines())}
+inode=cg.stat()
+cpu=counters("cpu.stat"); mem=counters("memory.events")
+assert cgpath(proc)==cg and state()==st
+subprocess.run([runtime,"--root",str(root),"kill",id,"SIGUSR1"],check=True,timeout=5)
+until=time.monotonic()+12
+while time.monotonic()<until:
+ assert os.path.samestat(inode,cg.stat())
+ if counters("memory.events")["oom_kill"]>mem["oom_kill"]:break
+ time.sleep(.1)
+else:raise RuntimeError("guest OOM kill not observed")
+assert counters("memory.events")["max"]>mem["max"]
+assert counters("cpu.stat")["nr_throttled"]>cpu["nr_throttled"]
+print("NATIVE_GUEST_CPU_THROTTLE_AND_OOM_PASS")
+PYOOM
+  else
+   "$runtime" --root "$session/runtime/goreecloud-containers" kill "$id" SIGKILL
+  fi
   for n in {1..15};do
    if ! "$gc" stack status-local "$session" "$receipt" > "$workspace/abrupt.json" 2> "$workspace/abrupt.err";then
     if ! grep -Exq 'gcontainers: (local inventory changed|runtime binding or state changed)' "$workspace/abrupt.err";then cat "$workspace/abrupt.err" >&2;exit 1;fi
