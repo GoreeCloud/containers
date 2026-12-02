@@ -133,7 +133,7 @@ func run(args []string, out io.Writer) error {
 		_, err = fmt.Fprintln(out, string(payload))
 		return err
 	case "stack":
-		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume") {
+		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume" || args[1] == "reserve-volume-target" || args[1] == "review-volume-target" || args[1] == "cancel-volume-target") {
 			return stackVolume(args[1:], out)
 		}
 		if len(args) > 1 && args[1] == "network-plan" {
@@ -365,6 +365,9 @@ Usage:
   gcontainers stack exercise SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT --experimental
   gcontainers stack observe SPEC runc|crun --expected-plan-sha256 DIGEST
   gcontainers stack reserve-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID CONTENT_SHA --experimental
+  gcontainers stack reserve-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID CONTENT_SHA /data/VOLUME_ID ro|rw --experimental
+  gcontainers stack review-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID RESERVATION_SHA /data/VOLUME_ID ro|rw
+  gcontainers stack cancel-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID RESERVATION_SHA /data/VOLUME_ID ro|rw --experimental
   gcontainers stack export-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE RESERVATION_SHA PRIVATE_EXPORT_PARENT NAME --experimental
   gcontainers stack network-plan STACK POLICY SHA256
   gcontainers stack network-review STACK POLICY SHA256
