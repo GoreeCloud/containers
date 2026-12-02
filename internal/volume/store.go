@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -33,6 +34,11 @@ func privateDir(info os.FileInfo) bool {
 func open(parent string) (*os.Root, error) {
 	if os.Geteuid() == 0 || !filepath.IsAbs(parent) || filepath.Clean(parent) != parent {
 		return nil, errors.New("nonroot clean absolute private volume store required")
+	}
+	for _, component := range strings.Split(parent, string(os.PathSeparator)) {
+		if strings.HasPrefix(component, ".gc-copy-") {
+			return nil, errors.New("unfinished volume staging tree requires review")
+		}
 	}
 	real, e := filepath.EvalSymlinks(parent)
 	if e != nil || real != parent {
