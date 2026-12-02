@@ -51,6 +51,9 @@ func VerifyBackup(ctx context.Context, backup, pin string) (Verification, error)
 		return empty, e
 	}
 	defer guard.Close()
+	if e = requireNoAttachment(src); e != nil {
+		return empty, e
+	}
 	before, e := src.Stat(".")
 	if e != nil {
 		return empty, e

@@ -156,7 +156,7 @@ func run(args []string, out io.Writer) error {
 			}
 			return json.NewEncoder(out).Encode(report)
 		}
-		if len(args) > 1 && (args[1] == "start-local" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
+		if len(args) > 1 && (args[1] == "start-local" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "review-network-policy-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
 			return localSession(args[1], args[2:], out)
 		}
 		if len(args) > 1 && args[1] == "audit-session" {
@@ -298,6 +298,9 @@ Usage:
   gcontainers image import-layout EXISTING_STORE ABS_LAYOUT INDEX_SHA MANIFEST_SHA SIZE PRIVATE_PARENT [--whiteouts] --experimental
   gcontainers image assemble-manifest EXISTING_STORE SHA256 SIZE PRIVATE_PARENT [--whiteouts] --experimental
   gcontainers image assemble PRIVATE_PARENT (ABS_FILE tar|tar+gzip SHA256 SIZE){1,8} --experimental
+  gcontainers volume prepare-attachment PRIVATE_STORE ID CONTENT_SHA INSTANCE_ID INSTANCE_PLAN_SHA --experimental
+  gcontainers volume review-attachment PRIVATE_STORE RESERVATION_SHA
+  gcontainers volume cancel-attachment PRIVATE_STORE RESERVATION_SHA --experimental
   gcontainers volume review-staging PRIVATE_PARENT
   gcontainers volume review-staged PRIVATE_PARENT STAGE SHA256
   gcontainers volume fingerprint PRIVATE_STORE ID [SHA256]
@@ -333,6 +336,7 @@ Usage:
   gcontainers stack review-start SESSION RECEIPT_SHA
   gcontainers stack finalize-start SESSION RECEIPT_SHA --experimental
   gcontainers stack watch-local SESSION RECEIPT_SHA SAMPLES INTERVAL_SECONDS
+  gcontainers stack review-network-policy-local STACK POLICY POLICY_SHA SESSION RECEIPT_SHA
   gcontainers stack review-network-local SESSION RECEIPT_SHA
   gcontainers stack status-local SESSION RECEIPT_SHA
   gcontainers stack stop-local SESSION RECEIPT_SHA --experimental
