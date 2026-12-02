@@ -988,9 +988,26 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			// The session and mapping leases are already held. Consume
 			// this generation's automatic attempt before preparation.
 			// An incomplete marker also prevents replay.
-			verifySupervisorAttempt, e = recordSupervisorAttempt(ctx, root, pin, restart.expectedStoppedSet)
-			if e != nil {
-				return r, e
+			if _, e = root.Lstat(supervisorAttemptName); !os.IsNotExist(e) {
+				return r, errors.New("supervisor attempt already recorded or uncertain; manual recovery review required")
+			}
+			budgetCheck, used, err := consumeSupervisorBudget(ctx, lease.root, pin, restart.expectedStoppedSet)
+			restart.budgetUsed = used
+			if err != nil {
+				return r, err
+			}
+			attemptCheck, err := recordSupervisorAttempt(ctx, root, pin, restart.expectedStoppedSet)
+			if err != nil {
+				return r, err
+			}
+			verifySupervisorAttempt = func() error {
+				if err := lease.check(); err != nil {
+					return err
+				}
+				if err := budgetCheck(); err != nil {
+					return err
+				}
+				return attemptCheck()
 			}
 		}
 		if e = restart.checkInputs(ctx); e != nil {
