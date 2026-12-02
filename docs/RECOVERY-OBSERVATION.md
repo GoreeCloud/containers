@@ -13,3 +13,5 @@ gcontainers recovery-assess runc|crun ID [--expected-observation-sha256 DIGEST] 
 ### Aggregate recovery assessment
 
 The read-only recovery-summary runc|crun command aggregates at most 16 pending operations using per-ID anchored assessments and two matching inventory reads. Counts provisional postconditions, conflicting states, unavailable runtimes and delete reviews; no identifiers, process IDs, paths or observation digests are emitted. Any recovery incident returns nonzero and no marker is cleared. Non-atomic observation only; no authorization.
+
+Runtime-wide foreground watch rejects expired or internally inconsistent inventory observations, and cancellation during the final delivered sample fails closed. No workload restart, journal clearing or atomic census is implied.

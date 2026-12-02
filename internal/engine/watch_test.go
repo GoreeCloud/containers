@@ -64,3 +64,39 @@ func TestWatchCancellationAndBounds(t *testing.T) {
 		t.Fatal("bad bound")
 	}
 }
+
+func TestWatchRejectsExpiredCensus(t *testing.T) {
+	n := 0
+	e := watchInventory(context.Background(), 1, time.Second, time.Millisecond, func(c context.Context) (InventoryReport, error) {
+		<-c.Done()
+		return InventoryReport{ReadOnly: true}, nil
+	}, func(WatchSample) error { n++; return nil })
+	if e == nil || n != 0 {
+		t.Fatal(e, n)
+	}
+}
+func TestWatchFinalDeliveryCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n := 0
+	e := watchInventory(ctx, 1, time.Second, time.Second, func(context.Context) (InventoryReport, error) { return InventoryReport{ReadOnly: true}, nil }, func(WatchSample) error { n++; cancel(); return nil })
+	if !errors.Is(e, context.Canceled) || n != 1 {
+		t.Fatal(e, n)
+	}
+}
+func TestWatchRejectsInconsistentCensus(t *testing.T) {
+	for _, r := range []InventoryReport{
+		{},
+		{ReadOnly: true, AtomicSnapshot: true},
+		{ReadOnly: true, Running: 1},
+		{ReadOnly: true, Entries: []InventoryEntry{{}}, Uncertain: 1},
+		{ReadOnly: true, RecoveryRequired: true},
+		{ReadOnly: true, Entries: []InventoryEntry{{}}, Running: -1},
+	} {
+		n := 0
+		e := watchInventory(context.Background(), 1, time.Second, time.Second, func(context.Context) (InventoryReport, error) { return r, nil }, func(WatchSample) error { n++; return nil })
+		if e == nil || n != 0 {
+			t.Fatal(r, e, n)
+		}
+	}
+}
