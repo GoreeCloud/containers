@@ -43,3 +43,44 @@ func TestLocalWatchCancellation(t *testing.T) {
 		t.Fatal(e, n)
 	}
 }
+
+func TestLocalWatchRejectsExpiredObservation(t *testing.T) {
+	n := 0
+	e := watchLocalWithTimeout(context.Background(), 1, time.Second, time.Millisecond, func(ctx context.Context) (LocalSessionReport, error) {
+		<-ctx.Done()
+		return LocalSessionReport{ReadOnly: true, Expected: 1, Running: 1, BindingsObserved: true}, nil
+	}, func(s LocalWatchSample) error {
+		n++
+		if !s.ReviewRequired || s.AllRunningObserved || s.BindingsObserved {
+			t.Fatalf("expired observation accepted: %+v", s)
+		}
+		return nil
+	})
+	if e == nil || n != 1 {
+		t.Fatal(e, n)
+	}
+}
+
+func TestLocalWatchRejectsUnsafeReports(t *testing.T) {
+	valid := LocalSessionReport{ReadOnly: true, Expected: 1, Running: 1, BindingsObserved: true}
+	for _, mutate := range []func(*LocalSessionReport){
+		func(r *LocalSessionReport) { r.Pending = true },
+		func(r *LocalSessionReport) { r.RecoveryReviewRequired = true },
+		func(r *LocalSessionReport) { r.ReadOnly = false },
+		func(r *LocalSessionReport) { r.Running = int(^uint(0) >> 1); r.Stopped = int(^uint(0) >> 1) },
+	} {
+		r := valid
+		mutate(&r)
+		n := 0
+		e := watchLocal(context.Background(), 1, time.Second, func(context.Context) (LocalSessionReport, error) { return r, nil }, func(s LocalWatchSample) error {
+			n++
+			if !s.ReviewRequired || s.AllRunningObserved || s.BindingsObserved || s.Expected != 0 {
+				t.Fatalf("unsafe report accepted: %+v", s)
+			}
+			return nil
+		})
+		if e == nil || n != 1 {
+			t.Fatal(e, n)
+		}
+	}
+}

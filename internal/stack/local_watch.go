@@ -26,20 +26,25 @@ func WatchLocal(ctx context.Context, dir, pin, binary string, samples int, inter
 }
 
 func watchLocal(ctx context.Context, samples int, interval time.Duration, observe func(context.Context) (LocalSessionReport, error), emit func(LocalWatchSample) error) error {
-	if ctx == nil || observe == nil || emit == nil || samples < 1 || samples > 30 || interval < time.Second || interval > 10*time.Second {
+	return watchLocalWithTimeout(ctx, samples, interval, 15*time.Second, observe, emit)
+}
+
+func watchLocalWithTimeout(ctx context.Context, samples int, interval, observationTimeout time.Duration, observe func(context.Context) (LocalSessionReport, error), emit func(LocalWatchSample) error) error {
+	if ctx == nil || observe == nil || emit == nil || samples < 1 || samples > 30 || interval < time.Second || interval > 10*time.Second || observationTimeout <= 0 || observationTimeout > 15*time.Second {
 		return errors.New("local watch requires 1–30 samples and 1–10 second interval")
 	}
 	for i := 1; i <= samples; i++ {
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
+		bounded, cancel := context.WithTimeout(ctx, observationTimeout)
 		r, e := observe(bounded)
+		observationErr := bounded.Err()
 		cancel()
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		ok := e == nil && r.ReadOnly && r.BindingsObserved && !r.Pending && !r.RecoveryReviewRequired && r.Expected > 0 && r.Expected <= 4 && r.Running >= 0 && r.Stopped >= 0 && r.Running+r.Stopped == r.Expected
+		ok := e == nil && observationErr == nil && r.ReadOnly && r.BindingsObserved && !r.Pending && !r.RecoveryReviewRequired && r.Expected > 0 && r.Expected <= 4 && r.Running >= 0 && r.Running <= r.Expected && r.Stopped >= 0 && r.Stopped <= r.Expected && r.Running+r.Stopped == r.Expected
 		sample := LocalWatchSample{Sequence: i, ReadOnly: true, ReviewRequired: true}
 		if ok {
 			sample.Expected = r.Expected
