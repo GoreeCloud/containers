@@ -128,6 +128,20 @@ func run(args []string, out io.Writer) error {
 		_, err = fmt.Fprintln(out, string(payload))
 		return err
 	case "stack":
+		if len(args) > 1 && args[1] == "network-plan" {
+			if len(args) != 5 {
+				return errors.New("usage: stack network-plan STACK POLICY SHA256")
+			}
+			spec, e := stack.Load(args[2])
+			if e != nil {
+				return e
+			}
+			plan, e := stack.CompileNetworkPlan(spec, args[3], args[4])
+			if e != nil {
+				return e
+			}
+			return json.NewEncoder(out).Encode(plan)
+		}
 		if len(args) > 1 && args[1] == "network-review" {
 			if len(args) != 5 {
 				return errors.New("usage: stack network-review STACK POLICY SHA256")
@@ -327,6 +341,7 @@ Usage:
   gcontainers stack review-exercise SPEC ADMISSION ADMISSION_SHA
   gcontainers stack exercise SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT --experimental
   gcontainers stack observe SPEC runc|crun --expected-plan-sha256 DIGEST
+  gcontainers stack network-plan STACK POLICY SHA256
   gcontainers stack network-review STACK POLICY SHA256
   gcontainers stack instance-plan SPEC [--expected-plan-sha256 DIGEST]
   gcontainers stack validate NATIVE_STACK_JSON
