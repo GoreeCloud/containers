@@ -70,6 +70,16 @@ func pinnedLocalConfig(ctx context.Context, name, pin string) ([]byte, error) {
 	return raw, ctx.Err()
 }
 
+// ReviewPinnedConfig verifies the exact local config bytes without preparing
+// a bundle or granting execution authority.
+func ReviewPinnedConfig(ctx context.Context, name, pin string) error {
+	if ctx == nil {
+		return errors.New("context required")
+	}
+	_, e := pinnedLocalConfig(ctx, name, pin)
+	return e
+}
+
 // PrepareBundle materializes a restricted executable OCI bundle from inert
 // pinned image bytes and a separately reviewed local config and entrypoint
 // digest. It never interprets image configuration as runtime authorization.
