@@ -2,7 +2,7 @@
 # Explicit first-party synthetic image, never production; no host allocation edits.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e /usr/local/bin/runc | sha256sum -c -
 prepare="$(GC_SMOKE_RESOURCES=1 bash scripts/oci-smoke.sh --prepare-only)"
@@ -14,7 +14,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$workspace/runtime"
 gc="$workspace/gcontainers"
 ticks=300
-case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback|--running-replacement-rollback|--native-restart) ticks=900;; --natural-exit) ticks=120;; esac
+case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback|--running-replacement-rollback|--native-restart|--supervised-restart) ticks=900;; --natural-exit) ticks=120;; esac
 gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS="$ticks" scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
 mkdir -m 700 "$workspace/sessions" "$workspace/leases" "$workspace/other-sessions"
 python3 - "$workspace" <<'PY'
@@ -88,7 +88,7 @@ PYRESTART
  echo PRELAUNCH_FAILURE_RECOVERY_PASS
  exit 0
 fi
-if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest || "${2:-}" == --replacement-rollback || "${2:-}" == --running-replacement-rollback || "${2:-}" == --native-restart ]];then
+if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest || "${2:-}" == --replacement-rollback || "${2:-}" == --running-replacement-rollback || "${2:-}" == --native-restart || "${2:-}" == --supervised-restart ]];then
  "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/local.json"
  mapfile -t values < <(python3 - "$workspace/local.json" <<'PYLOCAL'
 import json,sys
@@ -120,13 +120,17 @@ PYPOLICY
  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["listenerObservationComplete"] and not r["loopbackListenerObserved"] and r["recoveryReviewRequired"] and not r["healthVerified"]' < "$workspace/listener-absent.json"
  echo RECEIPT_BOUND_ABSENT_LISTENER_PASS
 
- if [[ "${2:-}" == --abrupt-guest || "${2:-}" == --native-restart ]];then
+ if [[ "${2:-}" == --abrupt-guest || "${2:-}" == --native-restart || "${2:-}" == --supervised-restart ]];then
   # Induce actual unexpected termination of just the first reverse-wave
   # synthetic guest. This fixture deliberately uses the already pinned
   # runc binary, never a host PID or an unrelated runtime root.
-  if [[ "${2:-}" == --native-restart ]];then
+  if [[ "${2:-}" == --native-restart || "${2:-}" == --supervised-restart ]];then
    if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental;then exit 1;fi
    test ! -e "$session/stop-intent"
+   if [[ "${2:-}" == --supervised-restart ]];then
+    "$gc" stack supervise-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" 2 2 1 --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["samples"]==2 and not r["restartAttempted"] and not r["recoveryReviewRequired"]'
+    test ! -e "$session/stop-intent"
+   fi
   fi
   id="$(python3 - "$workspace" "$session" "$receipt" <<'PYABRUPT'
 import hashlib,json,pathlib,re,sys,os
@@ -164,7 +168,7 @@ PYABRUPT
   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and not r["networkObservationComplete"] and r["recoveryReviewRequired"]' < "$workspace/abrupt-network.json"
   test -f "$workspace/sessions/active-session"
   test ! -e "$session/stop-intent"
-  if [[ "${2:-}" == --native-restart ]];then
+  if [[ "${2:-}" == --native-restart || "${2:-}" == --supervised-restart ]];then
    if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "sha256:$(printf '%064d' 0)" "$workspace/leases" --experimental;then exit 1;fi
    test ! -e "$session/stop-intent"
    mkdir -m700 "$workspace/unrelated-leases"
@@ -177,7 +181,17 @@ PYABRUPT
    test ! -e "$session/stop-intent"
    cat "$workspace/config.saved" > "$config"
    "$gc" stack status-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"]'
+   if [[ "${2:-}" == --supervised-restart ]];then
+    "$gc" stack supervise-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" 3 2 1 --experimental > "$workspace/supervised.json"
+    python3 - "$workspace/supervised.json" > "$workspace/native-restart.json" <<'PYSUPERVISE'
+import json,sys
+r=json.load(open(sys.argv[1]));assert r["samples"]==2 and r["consecutiveStoppedSamples"]==2 and r["restartAttempted"] and not r["recoveryReviewRequired"] and not r["healthVerified"] and not r["deploymentAuthorized"]
+print(json.dumps(r["restart"]))
+PYSUPERVISE
+    echo BOUNDED_SUPERVISOR_RESTART_PASS
+   else
    "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental > "$workspace/native-restart.json"
+   fi
    mapfile -t fresh < <(python3 - "$workspace/native-restart.json" <<'PYRESTART'
 import json,sys
 r=json.load(open(sys.argv[1]));assert r["oldCleanupVerified"] and r["restarted"] and not r["recoveryReviewRequired"] and not r["autoRestart"] and not r["deploymentAuthorized"]
