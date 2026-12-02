@@ -3,6 +3,12 @@
 set -euo pipefail
 umask 077
 oom_restart=false
+policy_restart=false
+if [[ "${2:-}" == --policy-restart ]];then
+ [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
+ policy_restart=true
+ set -- "$1" --supervised-restart
+fi
 if [[ "${2:-}" == --oom-restart ]];then
  [[ "$#" == 2 && "${GC_OOM_CANARY:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
  oom_restart=true
@@ -72,7 +78,7 @@ json.dump(dict(apiVersion="goreecloud.containers/v1alpha1",kind="Stack",metadata
 PY
 for n in layer imageconfig manifest;do "$gc" image import --store "$workspace/store" --file "$workspace/$n" --experimental >/dev/null;done
 "$gc" stack instance-plan "$workspace/stack.json" > "$workspace/plan.json"
-python3 - "$workspace" "${2:-}" <<'PY'
+python3 - "$workspace" "${2:-}" "$policy_restart" <<'PY'
 import json,os,pwd,sys,pathlib,hashlib,copy
 p=pathlib.Path(sys.argv[1]);plan=json.load(open(p/"plan.json"));config=json.load(open(p/"bundle/config.json"))
 name=pwd.getpwuid(os.getuid()).pw_name
@@ -102,6 +108,8 @@ for n,i in enumerate(x for w in plan["startWaves"] for x in w["instances"]):
  f=p/("config-"+str(n)+".json");raw=json.dumps(c).encode();f.write_bytes(raw)
  instances.append(dict(id=i["id"],manifestSize=size,configFile=str(f),configSHA256=pin(raw),entrypointSHA256=entry,whiteouts=False))
 admission=dict(planSHA256=plan["planSHA256"],instances=instances)
+if sys.argv[3]=="true":
+ admission["supervisorPolicy"]=dict(maxAttempts=2,cooldownSeconds=20)
 if sys.argv[2]=="--health-order":
  admission["dependencyHealthHelperSHA256"]="sha256:09ea3a612a16b59c04aa55d894a1e868deaddb8a6a9927c4f1993827a3554de1" if os.environ.get("GC_VPS_STACK_WORKSPACE") else "sha256:3354ee6a84a0c7b0a7d99fbe33333bc8e22749a29301fe5ffbfb99cc660271f2"
 raw=json.dumps(admission).encode();(p/"admission.json").write_bytes(raw);(p/"admission.pin").write_text(pin(raw))
@@ -219,7 +227,8 @@ PYWRONG
     test ! -e "$session/stop-intent"
    fi
   fi
-  id="$(python3 - "$workspace" "$session" "$receipt" <<'PYABRUPT'
+  fixture_id(){
+   python3 - "$workspace" "$1" "$2" <<'PYABRUPT'
 import hashlib,json,pathlib,re,sys,os
 w,s,pin=sys.argv[1:]
 w=pathlib.Path(w);s=pathlib.Path(s)
@@ -234,7 +243,8 @@ assert m.is_dir() and not m.is_symlink() and st.st_uid==os.getuid() and st.st_de
 assert pathlib.Path(b["bundle"]).parent==s/"bundles"
 print(b["id"])
 PYABRUPT
- )"
+  }
+  id="$(fixture_id "$session" "$receipt")"
   test ! -e "$session/stop-intent"
   if "$oom_restart";then
    python3 -I - "$session" "$receipt" "$id" "$runtime" <<'PYOOM'
@@ -354,7 +364,16 @@ p,s,receipt,report=sys.argv[1:]
 p=pathlib.Path(p);b=p/"supervisor-budget-1.json";st=b.lstat()
 assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode)==0o600
 r=json.loads(b.read_bytes());a=json.loads((pathlib.Path(s)/"supervisor-attempt.json").read_bytes())
-assert r==dict(version=1,slot=1,receiptSHA256=receipt,stoppedSetSHA256=a["stoppedSetSHA256"])
+expected=dict(version=1,slot=1,receiptSHA256=receipt,stoppedSetSHA256=a["stoppedSetSHA256"])
+if r["version"]==2:
+ import hashlib
+ policy=dict(maxAttempts=2,cooldownSeconds=20)
+ expected["version"]=2
+ expected["policySHA256"]="sha256:"+hashlib.sha256(json.dumps(policy,separators=(",",":")).encode()).hexdigest()
+ expected["bootSHA256"]="sha256:"+hashlib.sha256(pathlib.Path("/proc/sys/kernel/random/boot_id").read_bytes()).hexdigest()
+ expected["uptimeNS"]=r["uptimeNS"]
+ assert 0<r["uptimeNS"]<=int(float(pathlib.Path("/proc/uptime").read_text().split()[0])*1e9)+10000000
+assert r==expected
 assert not (p/"supervisor-budget-2.json").exists()
 rr=json.load(open(report));assert rr["supervisorBudgetUsed"]==1 and rr["supervisorBudgetLimit"]==2
 PYBUDGET
@@ -374,6 +393,57 @@ PYRESTART
    [[ "${fresh[0]}" != "$session" && "${fresh[1]}" != "$receipt" ]]
    "$gc" stack review-confinement-local "$workspace/stack.json" "${fresh[0]}" "${fresh[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'
    if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental;then exit 1;fi
+   if "$policy_restart";then
+    # Only the verified synthetic fixture in its dedicated staging root.
+    stop_fixture(){
+     local dir="$1" rp="$2" id
+     id="$(fixture_id "$dir" "$rp")"
+     "$runtime" --root "$dir/runtime/goreecloud-containers" kill "$id" SIGKILL
+     for n in {1..15};do
+      if "$gc" stack status-local "$dir" "$rp" > "$workspace/policy-stopped.json" 2> "$workspace/policy-stopped.err" &&
+       python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"] and not r["pending"]' < "$workspace/policy-stopped.json";then break;fi
+      sleep 1
+     done
+     python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"]' < "$workspace/policy-stopped.json"
+    }
+    first="${fresh[0]}";firstpin="${fresh[1]}"
+    stop_fixture "$first" "$firstpin"
+    if "$gc" stack supervise-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$first" "$firstpin" "$workspace/leases" 2 2 1 --experimental > "$workspace/cooldown-denied.json" 2> "$workspace/cooldown-denied.err";then exit 1;fi
+    grep -Fq 'supervisor cooldown not satisfied' "$workspace/cooldown-denied.err"
+    test ! -e "$first/stop-intent"
+    test ! -e "$first/supervisor-attempt.json"
+    test ! -e "$workspace/sessions/supervisor-budget-2.json"
+    echo SUPERVISOR_COOLDOWN_DENIAL_PASS
+    remaining="$(python3 - "$workspace/sessions/supervisor-budget-1.json" <<'PYSLEEP'
+import json,sys,pathlib,math
+r=json.load(open(sys.argv[1]));t=float(pathlib.Path("/proc/uptime").read_text().split()[0])
+s=max(0,math.ceil(r["uptimeNS"]/1e9+20.02-t))
+assert s<=21
+print(s)
+PYSLEEP
+)"
+    sleep "$remaining"
+    "$gc" stack supervise-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$first" "$firstpin" "$workspace/leases" 3 2 1 --experimental > "$workspace/second-restart.json"
+    mapfile -t fresh < <(python3 - "$workspace/second-restart.json" "$workspace/sessions" <<'PYSECOND'
+import json,sys,pathlib,hashlib
+r=json.load(open(sys.argv[1]));assert r["restartAttempted"] and not r["recoveryReviewRequired"]
+x=r["restart"];assert x["restarted"] and x["supervisorBudgetUsed"]==2 and x["supervisorBudgetLimit"]==2 and x["supervisorCooldownSeconds"]==20
+p=pathlib.Path(sys.argv[2]);a=(p/"supervisor-budget-1.json").read_bytes();b=json.loads((p/"supervisor-budget-2.json").read_bytes())
+assert b["previousSHA256"]=="sha256:"+hashlib.sha256(a).hexdigest() and b["uptimeNS"]-json.loads(a)["uptimeNS"]>=20010000000
+n=x["newGeneration"];assert n["allRunningObserved"]
+print(n["sessionDirectory"]);print(n["receiptSHA256"])
+PYSECOND
+)
+    [[ "${fresh[0]}" != "$first" && "${fresh[1]}" != "$firstpin" ]]
+    "$gc" stack review-confinement-local "$workspace/stack.json" "${fresh[0]}" "${fresh[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'
+    stop_fixture "${fresh[0]}" "${fresh[1]}"
+    if "$gc" stack supervise-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "${fresh[0]}" "${fresh[1]}" "$workspace/leases" 2 2 1 --experimental > "$workspace/exhausted.json" 2> "$workspace/exhausted.err";then exit 1;fi
+    grep -Fq 'supervisor restart budget exhausted' "$workspace/exhausted.err"
+    python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["recoveryReviewRequired"] and not r["restart"]["restarted"] and r["restart"]["supervisorBudgetUsed"]==2' < "$workspace/exhausted.json"
+    test ! -e "${fresh[0]}/stop-intent"
+    test ! -e "${fresh[0]}/supervisor-attempt.json"
+    echo LIVE_THREE_GENERATION_BUDGET_PASS
+   fi
    "$gc" stack stop-local "${fresh[0]}" "${fresh[1]}" --experimental | python3 -c 'import json,sys;assert json.load(sys.stdin)["cleanupVerified"]'
    test ! -e "$workspace/sessions/active-session"
    test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
