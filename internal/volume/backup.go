@@ -389,11 +389,16 @@ func Backup(ctx context.Context, store, id, parent string) (BackupReport, error)
 		return BackupReport{}, e
 	}
 	defer r.Close()
-	lock, e := lockStore(ctx, r, syscall.LOCK_SH)
+	dest, e := open(parent)
 	if e != nil {
 		return BackupReport{}, e
 	}
-	defer lock.Close()
+	defer dest.Close()
+	unlock, e := lockCopyParents(ctx, r, dest)
+	if e != nil {
+		return BackupReport{}, e
+	}
+	defer unlock()
 	before, e := r.Lstat(id)
 	if e != nil || !privateDir(before) {
 		return BackupReport{}, errors.New("invalid source volume")
@@ -415,16 +420,6 @@ func Backup(ctx context.Context, store, id, parent string) (BackupReport, error)
 	if e != nil || rm != sm {
 		return BackupReport{}, errors.New("source volume mount boundary crossed")
 	}
-	dest, e := open(parent)
-	if e != nil {
-		return BackupReport{}, e
-	}
-	defer dest.Close()
-	parentGuard, e := lockStore(ctx, dest, syscall.LOCK_EX)
-	if e != nil {
-		return BackupReport{}, e
-	}
-	defer parentGuard.Close()
 	var nonce [16]byte
 	if _, e = rand.Read(nonce[:]); e != nil {
 		return BackupReport{}, e
@@ -469,11 +464,11 @@ func Restore(ctx context.Context, store, id, backup, digest string) (BackupRepor
 		return BackupReport{}, e
 	}
 	defer dest.Close()
-	lock, e := lockStore(ctx, dest, syscall.LOCK_EX)
+	unlock, e := lockCopyParents(ctx, source, dest)
 	if e != nil {
 		return BackupReport{}, e
 	}
-	defer lock.Close()
+	defer unlock()
 	count, e := countLocked(ctx, dest)
 	if e != nil {
 		return BackupReport{}, e
