@@ -9,12 +9,13 @@ import (
 	"strings"
 )
 
-// Only aggregate interface information is returned. Neither namespace
-// identity nor traffic policy enforcement follows from this observation.
+// Only aggregate interface information is serialized. Namespace identity
+// is boot-local evidence; no traffic policy enforcement follows.
 type BoundNetworkObservation struct {
 	interfaceSet   string
-	InterfaceCount int  `json:"interfaceCount"`
-	LoopbackOnly   bool `json:"loopbackOnly"`
+	Namespace      NamespaceIdentity `json:"-"`
+	InterfaceCount int               `json:"interfaceCount"`
+	LoopbackOnly   bool              `json:"loopbackOnly"`
 }
 
 func parseNetDevices(raw string) (BoundNetworkObservation, error) {
@@ -67,12 +68,30 @@ func (e *Engine) ObserveBoundNetwork(ctx context.Context, want InstanceBinding) 
 			return errors.New("bound process observation unavailable")
 		}
 		defer proc.Close()
+		host, err := observedNetNamespace("/proc/self/ns/net")
+		if err != nil {
+			return err
+		}
+		guestPath := "/proc/" + strconv.FormatInt(state.PID, 10) + "/ns/net"
 		read := func() (BoundNetworkObservation, error) {
+			before, err := observedNetNamespace(guestPath)
+			if err != nil || before == host {
+				return BoundNetworkObservation{}, errors.New("distinct private network namespace required")
+			}
 			raw, e := boundedKernelRead(proc, "net/dev")
 			if e != nil {
 				return BoundNetworkObservation{}, errors.New("bound interface observation unavailable")
 			}
-			return parseNetDevices(raw)
+			obs, err := parseNetDevices(raw)
+			if err != nil {
+				return BoundNetworkObservation{}, err
+			}
+			after, err := observedNetNamespace(guestPath)
+			if err != nil || after != before {
+				return BoundNetworkObservation{}, errors.New("network namespace changed")
+			}
+			obs.Namespace = before
+			return obs, nil
 		}
 		first, err := read()
 		if err != nil {
@@ -88,6 +107,10 @@ func (e *Engine) ObserveBoundNetwork(ctx context.Context, want InstanceBinding) 
 		}
 		if err = ctx.Err(); err != nil {
 			return err
+		}
+		hostAfter, err := observedNetNamespace("/proc/self/ns/net")
+		if err != nil || hostAfter != host {
+			return errors.New("caller namespace changed")
 		}
 		result = first
 		return nil
