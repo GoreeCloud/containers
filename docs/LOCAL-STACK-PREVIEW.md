@@ -90,3 +90,7 @@ Private session receipt, startup log and stop intent now compare inode, mode, si
 ### Receipt-bound foreground liveness watch
 
 `gcontainers stack watch-local SESSION RECEIPT_SHA SAMPLES INTERVAL_SECONDS` emits bounded aggregate NDJSON (1–30 samples, 1–10 seconds; six-minute CLI deadline). Every sample repeats exact receipt, process-generation, private evidence and inventory validation. An observation that returns after its 15-second deadline is rejected even if it reports success; invalid counts, pending recovery and non-read-only reports also fail closed. A stopped, uncertain, missing or unbound guest stops the watch with a nonzero result and review-required sample, without exposing guest IDs or restarting anything. Liveness is not application-level health or restart authorization.
+
+### Terminal cleanup reservation recovery
+
+`stack review-cleanup SESSION RECEIPT_SHA` and `stack release-cleanup SESSION RECEIPT_SHA --experimental` require both original reservations still present, independently pinned receipt, exact stop and terminal cleanup markers, complete startup evidence, empty repeated runtime inventory and verified absence of every original process generation. Review preserves reservations. Explicit release removes only the verified reservations, never invokes stop/delete or clears a pending marker. A crash after one reservation is released remains manual review; replay, live guests, wrong pins and ambiguous evidence refuse. The isolated fixture simulates this window, not an actual crash or reboot.
