@@ -275,33 +275,34 @@ func parseLocalReceipt(raw []byte, pin, session, dir string) (localReceipt, erro
 }
 
 type LocalSessionReport struct {
-	ListenerObservationComplete    bool   `json:"listenerObservationComplete"`
-	LoopbackListenerObserved       bool   `json:"loopbackListenerObserved"`
-	ConfinementInstancesObserved   int    `json:"confinementInstancesObserved"`
-	ConfinementObservationComplete bool   `json:"confinementObservationComplete"`
-	NetworkPolicyMatched           bool   `json:"networkPolicyMatched"`
-	NetworkPlanSHA256              string `json:"networkPlanSHA256,omitempty"`
-	ProposedConnections            int    `json:"proposedConnections"`
-	NetworkInterfacesObserved      int    `json:"networkInterfacesObserved"`
-	LoopbackOnlyInstances          int    `json:"loopbackOnlyInstances"`
-	NetworkObservationComplete     bool   `json:"networkObservationComplete"`
-	NetworkEnforced                bool   `json:"networkEnforced"`
-	ReadOnly                       bool   `json:"readOnly"`
-	StopResumeChecksPassed         bool   `json:"stopResumeChecksPassed"`
-	StartFinalizationChecksPassed  bool   `json:"startFinalizationChecksPassed"`
-	StartFinalized                 bool   `json:"startFinalized"`
-	ReceiptSHA256                  string `json:"receiptSHA256"`
-	Expected                       int    `json:"expected"`
-	Running                        int    `json:"running"`
-	Stopped                        int    `json:"stopped"`
-	Pending                        bool   `json:"pending"`
-	BindingsObserved               bool   `json:"bindingsObserved"`
-	MissingProcessAbsent           int    `json:"missingProcessAbsent"`
-	CleanupVerified                bool   `json:"cleanupVerified"`
-	RecoveryReviewRequired         bool   `json:"recoveryReviewRequired"`
-	TerminalCleanupChecksPassed    bool   `json:"terminalCleanupChecksPassed"`
-	HealthVerified                 bool   `json:"healthVerified"`
-	DeploymentAuthorized           bool   `json:"deploymentAuthorized"`
+	DistinctNetworkNamespacesObserved int    `json:"distinctNetworkNamespacesObserved"`
+	ListenerObservationComplete       bool   `json:"listenerObservationComplete"`
+	LoopbackListenerObserved          bool   `json:"loopbackListenerObserved"`
+	ConfinementInstancesObserved      int    `json:"confinementInstancesObserved"`
+	ConfinementObservationComplete    bool   `json:"confinementObservationComplete"`
+	NetworkPolicyMatched              bool   `json:"networkPolicyMatched"`
+	NetworkPlanSHA256                 string `json:"networkPlanSHA256,omitempty"`
+	ProposedConnections               int    `json:"proposedConnections"`
+	NetworkInterfacesObserved         int    `json:"networkInterfacesObserved"`
+	LoopbackOnlyInstances             int    `json:"loopbackOnlyInstances"`
+	NetworkObservationComplete        bool   `json:"networkObservationComplete"`
+	NetworkEnforced                   bool   `json:"networkEnforced"`
+	ReadOnly                          bool   `json:"readOnly"`
+	StopResumeChecksPassed            bool   `json:"stopResumeChecksPassed"`
+	StartFinalizationChecksPassed     bool   `json:"startFinalizationChecksPassed"`
+	StartFinalized                    bool   `json:"startFinalized"`
+	ReceiptSHA256                     string `json:"receiptSHA256"`
+	Expected                          int    `json:"expected"`
+	Running                           int    `json:"running"`
+	Stopped                           int    `json:"stopped"`
+	Pending                           bool   `json:"pending"`
+	BindingsObserved                  bool   `json:"bindingsObserved"`
+	MissingProcessAbsent              int    `json:"missingProcessAbsent"`
+	CleanupVerified                   bool   `json:"cleanupVerified"`
+	RecoveryReviewRequired            bool   `json:"recoveryReviewRequired"`
+	TerminalCleanupChecksPassed       bool   `json:"terminalCleanupChecksPassed"`
+	HealthVerified                    bool   `json:"healthVerified"`
+	DeploymentAuthorized              bool   `json:"deploymentAuthorized"`
 }
 
 func StartLocal(ctx context.Context, s Spec, admission, pin, store, parent, binary, mappingStore string) (ExerciseReport, error) {
@@ -667,6 +668,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 		total, loopback, confined := 0, 0, 0
 		var listenerObserved bool
+		namespaces := map[engine.NamespaceIdentity]bool{}
 		if action == localListenerReview {
 			if listener == nil {
 				return r, errors.New("listener review target required")
@@ -728,6 +730,10 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 				if err != nil {
 					return r, err
 				}
+				if namespaces[n.Namespace] {
+					return r, errors.New("shared network namespace observed")
+				}
+				namespaces[n.Namespace] = true
 				total += n.InterfaceCount
 				if n.LoopbackOnly {
 					loopback++
@@ -776,6 +782,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			r.RecoveryReviewRequired = false
 			return r, nil
 		}
+		r.DistinctNetworkNamespacesObserved = len(namespaces)
 		r.NetworkInterfacesObserved = total
 		r.LoopbackOnlyInstances = loopback
 		r.NetworkObservationComplete = true
