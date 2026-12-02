@@ -12,8 +12,11 @@
 #include <unistd.h>
 static volatile sig_atomic_t stop;
 static void on_term(int n){(void)n;stop=1;}
+#ifndef GC_GUEST_ID
+#define GC_GUEST_ID 0
+#endif
 int main(void){
-    if(getpid()!=1||getuid()!=0||geteuid()!=0||getgid()!=0||getegid()!=0)return 1;
+    if(getpid()!=1||getuid()!=GC_GUEST_ID||geteuid()!=GC_GUEST_ID||getgid()!=GC_GUEST_ID||getegid()!=GC_GUEST_ID)return 1;
     if(prctl(PR_GET_NO_NEW_PRIVS,0,0,0,0)!=1||prctl(PR_GET_SECCOMP,0,0,0,0)!=2)return 2;
     struct __user_cap_header_struct h={_LINUX_CAPABILITY_VERSION_3,0};
     struct __user_cap_data_struct caps[2]={0};
@@ -29,7 +32,7 @@ int main(void){
     if(f<0||fstatfs(f,&st)||!(st.f_flags&1))return 6;
     close(f);
     f=open("/data/payload",O_WRONLY|O_TRUNC);
-    if(f>=0||errno!=EROFS)return 7;
+    if(f>=0||(errno!=EROFS&&(GC_GUEST_ID==0||errno!=EACCES)))return 7;
     struct sigaction sa={0};sa.sa_handler=on_term;
     if(sigaction(SIGTERM,&sa,0))return 8;
     for(int i=0;i<300&&!stop;i++){struct timespec t={0,100000000L};nanosleep(&t,0);}
