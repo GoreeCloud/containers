@@ -177,6 +177,10 @@ func TestVolumeCopyProcessDeathLeavesNoPublishedTarget(t *testing.T) {
 	if b, e := os.ReadFile(filepath.Join(stage, "data")); e != nil || string(b) != "synthetic private data" {
 		t.Fatal("staged evidence changed", e)
 	}
+	review, e := ReviewStaging(ctx, base)
+	if e != nil || review.InterruptedStagingDirectories != 1 || review.PublishedDirectories != 0 || !review.ReviewRequired || review.PublicationAuthorized || review.CleanupAuthorized {
+		t.Fatal(review, e)
+	}
 	if _, e = Count(ctx, base); e == nil {
 		t.Fatal("staging accepted as normal inventory")
 	}

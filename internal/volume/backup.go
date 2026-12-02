@@ -420,6 +420,11 @@ func Backup(ctx context.Context, store, id, parent string) (BackupReport, error)
 		return BackupReport{}, e
 	}
 	defer dest.Close()
+	parentGuard, e := lockStore(ctx, dest, syscall.LOCK_EX)
+	if e != nil {
+		return BackupReport{}, e
+	}
+	defer parentGuard.Close()
 	var nonce [16]byte
 	if _, e = rand.Read(nonce[:]); e != nil {
 		return BackupReport{}, e
