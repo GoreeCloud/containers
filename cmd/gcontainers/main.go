@@ -128,6 +128,9 @@ func run(args []string, out io.Writer) error {
 		_, err = fmt.Fprintln(out, string(payload))
 		return err
 	case "stack":
+		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume") {
+			return stackVolume(args[1:], out)
+		}
 		if len(args) > 1 && args[1] == "network-plan" {
 			if len(args) != 5 {
 				return errors.New("usage: stack network-plan STACK POLICY SHA256")
@@ -349,6 +352,8 @@ Usage:
   gcontainers stack review-exercise SPEC ADMISSION ADMISSION_SHA
   gcontainers stack exercise SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT --experimental
   gcontainers stack observe SPEC runc|crun --expected-plan-sha256 DIGEST
+  gcontainers stack reserve-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID CONTENT_SHA --experimental
+  gcontainers stack export-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE RESERVATION_SHA PRIVATE_EXPORT_PARENT NAME --experimental
   gcontainers stack network-plan STACK POLICY SHA256
   gcontainers stack network-review STACK POLICY SHA256
   gcontainers stack instance-plan SPEC [--expected-plan-sha256 DIGEST]
