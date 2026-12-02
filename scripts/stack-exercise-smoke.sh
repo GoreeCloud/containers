@@ -98,6 +98,10 @@ PYLOCAL
  )
  session="${values[0]}";receipt="${values[1]}"
  "$gc" stack status-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==3 and r["bindingsObserved"] and not r["recoveryReviewRequired"]'
+ "$gc" stack watch-local "$session" "$receipt" 2 1 | python3 -c 'import json,sys;r=[json.loads(l) for l in sys.stdin];assert len(r)==2 and all(s["allRunningObserved"] and s["bindingsObserved"] and not s["healthVerified"] and not s["autoRestart"] for s in r)'
+ if "$gc" stack watch-local "$session" "$receipt" 31 1;then exit 1;fi
+ echo RECEIPT_BOUND_WATCH_PASS
+
  if [[ "${2:-}" == --terminal-cleanup ]];then
   # Simulate only terminal cleanup before reservation release. All guests
   # are synthetic and explicitly stopped/deleted in receipt reverse order.
@@ -179,12 +183,22 @@ PYINT
  fi
  if [[ "${2:-}" == --natural-exit ]];then
  for n in {1..25};do
-  "$gc" stack status-local "$session" "$receipt" > "$workspace/status.json"
-  stopped="$(python3 -c 'import json,sys;print(json.load(sys.stdin)["stopped"])' < "$workspace/status.json")"
+  if ! "$gc" stack status-local "$session" "$receipt" > "$workspace/status.json" 2> "$workspace/status.err";then
+   # Guests may exit between two observations. Require the exact known
+   # transition refusal and fail-closed report; never retry another error.
+   if ! grep -Exq 'gcontainers: (local inventory changed|runtime binding or state changed)' "$workspace/status.err";then cat "$workspace/status.err" >&2;exit 1;fi
+   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["recoveryReviewRequired"] and not r["bindingsObserved"] and not r["deploymentAuthorized"]' < "$workspace/status.json"
+   sleep 1
+   continue
+  fi
+  stopped="$(python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["bindingsObserved"] and not r["recoveryReviewRequired"];print(r["stopped"])' < "$workspace/status.json")"
   [[ "$stopped" == 3 ]] && break
   sleep 1
  done
  [[ "$stopped" == 3 ]]
+ if "$gc" stack watch-local "$session" "$receipt" 1 1 > "$workspace/watch-stopped.json";then exit 1;fi
+ python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["stopped"]==3 and r["reviewRequired"] and not r["allRunningObserved"]' < "$workspace/watch-stopped.json"
+ echo BOUND_WATCH_NATURAL_EXIT_PASS
  "$gc" stack stop-local "$session" "$receipt" --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["cleanupVerified"] and not r["recoveryReviewRequired"]'
  test ! -e "$workspace/sessions/active-session"
  test -z "$(find "$workspace/leases" -maxdepth 1 -name 'lease-*.json' -print -quit)"
