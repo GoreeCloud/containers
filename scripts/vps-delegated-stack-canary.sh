@@ -3,7 +3,7 @@
 # No service cutover, package installation, port, host mount or privilege escalation.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && "$2" == --active-health ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --active-health || "$2" == --oom-restart ) ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")"
 w="$PWD"
 [[ "$w" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && ! -L "$w" && "$(stat -c %u "$w")" == "$(id -u)" && "$(stat -c %a "$w")" == 700 ]]
@@ -11,6 +11,9 @@ export PATH=/usr/bin:/bin
 [[ "$(stat -Lc '%u:%g:%a' /usr/bin/runc)" == 0:0:755 ]]
 printf '%s  %s\n' d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f /usr/bin/runc | sha256sum -c -
 sha256sum -c SHA256SUMS
+if [[ "${2:-}" == --oom-restart ]];then
+ export GC_OOM_CANARY=1
+fi
 # Confirm this invocation is confined by the dedicated transient scope.
 python3 -I - <<'PY'
 import pathlib,os
@@ -22,6 +25,8 @@ assert p.is_relative_to(base) and p.name.startswith('gc-containers-canary-') and
 assert (p/'cpu.max').read_text().split()==['200000','100000']
 assert (p/'memory.max').read_text().strip()==str(512*1024*1024)
 assert (p/'pids.max').read_text().strip()=='128'
+if __import__('os').environ.get('GC_OOM_CANARY') == '1':
+ assert (p/'memory.swap.max').read_text().strip()=='0'
 assert os.access(p,os.W_OK)
 print('CANARY_SCOPE_LIMITS_PASS')
 PY
