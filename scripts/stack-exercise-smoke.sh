@@ -2,9 +2,15 @@
 # Explicit first-party synthetic image, never production; no host allocation edits.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+oom_restart=false
+if [[ "${2:-}" == --oom-restart ]];then
+ [[ "$#" == 2 && "${GC_OOM_CANARY:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
+ oom_restart=true
+ set -- "$1" --supervised-restart
+fi
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart || "$2" == --active-health ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
- [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && "${2:-}" == --supervised-restart && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
+ [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "${2:-}" == --supervised-restart || "${2:-}" == --active-health ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
  workspace="$GC_VPS_STACK_WORKSPACE"
  [[ "$workspace" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
  [[ "$(stat -Lc '%u:%g:%a' /usr/bin/runc)" == 0:0:755 ]]
@@ -24,17 +30,29 @@ workspace="$(printf '%s\n' "$prepare" | sed -n 's/^Private fixture directory: //
 [[ "$workspace" =~ ^/tmp/gcontainers-smoke\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
 echo "Private stack fixture: $workspace"
 trap 'echo "Incomplete exercise: inspect $workspace; no forced cleanup" >&2' ERR
+go_cmd="$(command -v go)"
 export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$workspace/runtime"
 gc="$workspace/gcontainers"
 ticks=300
-case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback|--running-replacement-rollback|--native-restart|--supervised-restart) ticks=900;; --natural-exit) ticks=120;; esac
-gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS="$ticks" scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
+case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback|--running-replacement-rollback|--native-restart|--supervised-restart|--active-health) ticks=900;; --natural-exit) ticks=120;; esac
+flags=()
+if [[ "${2:-}" == --active-health ]];then
+ flags=(-DGC_READINESS_LISTENER -DGC_HTTP_READY)
+ CGO_ENABLED=0 "$go_cmd" build -o "$gc" ./cmd/gcontainers
+ python3 - "$workspace/bundle/config.json" <<'PYHTTP'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);s=json.loads(p.read_text())
+s["linux"]["seccomp"]["syscalls"][0]["names"].extend(["socket","bind","listen","accept4"])
+p.write_text(json.dumps(s))
+PYHTTP
+fi
+gcc -static -O2 -Wall -Wextra -Werror "${flags[@]}" -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS="$ticks" scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
 
  runtime=/usr/local/bin/runc
 fi
 mkdir -m 700 "$workspace/sessions" "$workspace/leases" "$workspace/other-sessions"
-python3 - "$workspace" <<'PY'
+python3 - "$workspace" "${2:-}" <<'PY'
 import io,tarfile,json,hashlib,pathlib,sys
 p=pathlib.Path(sys.argv[1]);exe=(p/"bundle/rootfs/bin/probe").read_bytes()
 def pin(b):return "sha256:"+hashlib.sha256(b).hexdigest()
@@ -47,7 +65,9 @@ c=json.dumps({"os":"linux","architecture":"amd64","rootfs":{"type":"layers","dif
 m=json.dumps({"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":desc("application/vnd.oci.image.config.v1+json",c),"layers":[desc("application/vnd.oci.image.layer.v1.tar",layer)]}).encode()
 for n,b in (("layer",layer),("imageconfig",c),("manifest",m)):(p/n).write_bytes(b)
 def service(n,replicas,dep):
- return dict(name=n,image=pin(m),replicas=replicas,dependsOn=dep,resources=dict(cpuMilli=500,memoryBytes=67108864),security=dict(runAsNonRoot=True,readOnlyRootFilesystem=True,network="isolated"))
+ r=dict(name=n,image=pin(m),replicas=replicas,dependsOn=dep,resources=dict(cpuMilli=500,memoryBytes=67108864),security=dict(runAsNonRoot=True,readOnlyRootFilesystem=True,network="isolated"))
+ if sys.argv[2]=="--active-health":r["httpHealth"]=dict(port=15432,path="/ready",bodySHA256=pin(b"ready"),timeoutMS=2000)
+ return r
 json.dump(dict(apiVersion="goreecloud.containers/v1alpha1",kind="Stack",metadata=dict(name="synthetic"),services=[service("db",2,[]),service("api",1,["db"])]),open(p/"stack.json","w"))
 PY
 for n in layer imageconfig manifest;do "$gc" image import --store "$workspace/store" --file "$workspace/$n" --experimental >/dev/null;done
@@ -116,7 +136,7 @@ PYRESTART
  echo PRELAUNCH_FAILURE_RECOVERY_PASS
  exit 0
 fi
-if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest || "${2:-}" == --replacement-rollback || "${2:-}" == --running-replacement-rollback || "${2:-}" == --native-restart || "${2:-}" == --supervised-restart ]];then
+if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest || "${2:-}" == --replacement-rollback || "${2:-}" == --running-replacement-rollback || "${2:-}" == --native-restart || "${2:-}" == --supervised-restart || "${2:-}" == --active-health ]];then
  "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/local.json"
  mapfile -t values < <(python3 - "$workspace/local.json" <<'PYLOCAL'
 import json,sys
@@ -144,6 +164,32 @@ PYPOLICY
  if "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "sha256:$(printf '%064d' 0)" >/dev/null 2>&1;then exit 1;fi
  echo RECEIPT_BOUND_CONFINEMENT_PASS
  instance="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["startWaves"][0]["instances"][0]["id"])' "$workspace/plan.json")"
+ if [[ "${2:-}" == --active-health ]];then
+  if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
+   helper="sha256:09ea3a612a16b59c04aa55d894a1e868deaddb8a6a9927c4f1993827a3554de1"
+  else
+   helper="sha256:3354ee6a84a0c7b0a7d99fbe33333bc8e22749a29301fe5ffbfb99cc660271f2"
+  fi
+  zero="sha256:$(printf '%064d' 0)"
+  "$gc" stack review-listener-local "$session" "$receipt" "$instance" 15432 >/dev/null
+  if "$gc" stack probe-health-local "$workspace/stack.json" "$session" "$receipt" "$instance" "$zero" --experimental;then exit 1;fi
+  if "$gc" stack probe-health-local "$workspace/stack.json" "$session" "$zero" "$instance" "$helper" --experimental;then exit 1;fi
+  python3 - "$workspace" <<'PYWRONG'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);s=json.loads((p/"stack.json").read_text());s["services"][0]["httpHealth"]["port"]=15433
+(p/"wrong-health.json").write_text(json.dumps(s))
+PYWRONG
+  if "$gc" stack probe-health-local "$workspace/wrong-health.json" "$session" "$receipt" "$instance" "$helper" --experimental;then exit 1;fi
+  if "$gc" stack probe-health-local "$workspace/stack.json" "$session" "$receipt" "$instance" "$helper" --experimental > "$workspace/health-wrong.json";then exit 1;fi
+  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["healthObservationComplete"] and not r["healthVerified"] and r["recoveryReviewRequired"]' < "$workspace/health-wrong.json"
+  "$gc" stack probe-health-local "$workspace/stack.json" "$session" "$receipt" "$instance" "$helper" --experimental > "$workspace/health-ready.json"
+  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["healthObservationComplete"] and r["healthVerified"] and not r["recoveryReviewRequired"] and not r["deploymentAuthorized"] and not r["readOnly"]' < "$workspace/health-ready.json"
+  "$gc" stack stop-local "$session" "$receipt" --experimental | python3 -c 'import json,sys;assert json.load(sys.stdin)["cleanupVerified"]'
+  test ! -e "$workspace/sessions/active-session"
+  test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
+  echo NATIVE_ACTIVE_HEALTH_PASS
+  exit 0
+ fi
  if "$gc" stack review-listener-local "$session" "$receipt" "$instance" 15432 > "$workspace/listener-absent.json";then exit 1;fi
  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["listenerObservationComplete"] and not r["loopbackListenerObserved"] and r["recoveryReviewRequired"] and not r["healthVerified"]' < "$workspace/listener-absent.json"
  echo RECEIPT_BOUND_ABSENT_LISTENER_PASS
@@ -177,7 +223,64 @@ print(b["id"])
 PYABRUPT
  )"
   test ! -e "$session/stop-intent"
-  "$runtime" --root "$session/runtime/goreecloud-containers" kill "$id" SIGKILL
+  if "$oom_restart";then
+   python3 -I - "$session" "$receipt" "$id" "$runtime" <<'PYOOM'
+import hashlib,json,os,pathlib,subprocess,sys,time
+session,pin,id,runtime=sys.argv[1:]
+s=pathlib.Path(session)
+raw=(s/"local-receipt.json").read_bytes()
+assert "sha256:"+hashlib.sha256(raw).hexdigest()==pin
+r=json.loads(raw)
+b=r["bindings"][r["stopWaves"][0][0]]
+assert b["id"]==id and runtime=="/usr/bin/runc"
+root=s/"runtime/goreecloud-containers"
+def state():
+ return json.loads(subprocess.check_output([runtime,"--root",str(root),"state",id],timeout=5))
+st=state(); pid=b["processPID"]
+assert st["status"]=="running" and st["pid"]==pid and st["bundle"]==b["bundle"]
+boot=pathlib.Path("/proc/sys/kernel/random/boot_id").read_bytes()
+assert "sha256:"+hashlib.sha256(boot).hexdigest()==b["bootSHA256"]
+proc=pathlib.Path("/proc")/str(pid)
+gen=(proc/"stat").read_text().rsplit(")",1)[1].split()[19]
+assert "sha256:"+hashlib.sha256(("goreecloud-process-v1\0"+boot.decode().strip()+"\0"+str(pid)+"\0"+gen).encode()).hexdigest()==b["processSHA256"]
+def cgpath(proc):
+ raw=(proc/"cgroup").read_text().strip()
+ assert raw.startswith("0::/") and "\n" not in raw
+ base=pathlib.Path("/sys/fs/cgroup"); p=base/raw[4:]
+ assert p.resolve(strict=True)==p and p.is_relative_to(base)
+ return p
+launcher=cgpath(pathlib.Path("/proc/self"))
+scope=launcher.parent
+assert launcher.name=="launcher" and scope.name.startswith("gc-containers-canary-") and scope.name.endswith(".scope")
+cg=cgpath(proc)
+assert cg.is_relative_to(scope) and cg.name==id and not cg.is_relative_to(launcher)
+assert (scope/"memory.swap.max").read_text().strip()=="0"
+# The engine's private XDG_RUNTIME_DIR must not be used to locate the user manager.
+manager_env=dict(os.environ,XDG_RUNTIME_DIR="/run/user/"+str(os.getuid()))
+assert subprocess.check_output(["systemctl","--user","show",scope.name,"-p","OOMPolicy","--value"],env=manager_env,text=True,timeout=5).strip()=="continue"
+def read(name):
+ return (cg/name).read_text().strip()
+assert read("memory.max")=="67108864" and read("cpu.max").split()==["50000","100000"] and read("pids.max")=="32"
+assert read("cgroup.procs").split()==[str(pid)]
+def counters(name):
+ return {k:int(v) for k,v in (line.split() for line in read(name).splitlines())}
+inode=cg.stat()
+cpu=counters("cpu.stat"); mem=counters("memory.events")
+assert cgpath(proc)==cg and state()==st
+subprocess.run([runtime,"--root",str(root),"kill",id,"SIGUSR1"],check=True,timeout=5)
+until=time.monotonic()+12
+while time.monotonic()<until:
+ assert os.path.samestat(inode,cg.stat())
+ if counters("memory.events")["oom_kill"]>mem["oom_kill"]:break
+ time.sleep(.1)
+else:raise RuntimeError("guest OOM kill not observed")
+assert counters("memory.events")["max"]>mem["max"]
+assert counters("cpu.stat")["nr_throttled"]>cpu["nr_throttled"]
+print("NATIVE_GUEST_CPU_THROTTLE_AND_OOM_PASS")
+PYOOM
+  else
+   "$runtime" --root "$session/runtime/goreecloud-containers" kill "$id" SIGKILL
+  fi
   for n in {1..15};do
    if ! "$gc" stack status-local "$session" "$receipt" > "$workspace/abrupt.json" 2> "$workspace/abrupt.err";then
     if ! grep -Exq 'gcontainers: (local inventory changed|runtime binding or state changed)' "$workspace/abrupt.err";then cat "$workspace/abrupt.err" >&2;exit 1;fi

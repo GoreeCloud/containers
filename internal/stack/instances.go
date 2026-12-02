@@ -9,13 +9,14 @@ import (
 )
 
 type Instance struct {
-	ID          string   `json:"id"`
-	Service     string   `json:"service"`
-	Replica     int      `json:"replica"`
-	ImageDigest string   `json:"imageDigest"`
-	CPUMilli    int64    `json:"cpuMilli"`
-	MemoryBytes int64    `json:"memoryBytes"`
-	Requires    []string `json:"requires"`
+	ID          string      `json:"id"`
+	Service     string      `json:"service"`
+	Replica     int         `json:"replica"`
+	ImageDigest string      `json:"imageDigest"`
+	CPUMilli    int64       `json:"cpuMilli"`
+	MemoryBytes int64       `json:"memoryBytes"`
+	Requires    []string    `json:"requires"`
+	HTTPHealth  *HTTPHealth `json:"httpHealth,omitempty"`
 }
 type InstanceWave struct {
 	Number    int        `json:"number"`
@@ -73,7 +74,7 @@ func PlanInstances(s Spec) (InstancePlan, error) {
 			}
 			sort.Strings(deps)
 			for i, id := range ids[name] {
-				wave.Instances = append(wave.Instances, Instance{ID: id, Service: name, Replica: i + 1, ImageDigest: svc.Image, CPUMilli: svc.Resources.CPUMilli, MemoryBytes: svc.Resources.MemoryBytes, Requires: append([]string{}, deps...)})
+				wave.Instances = append(wave.Instances, Instance{ID: id, Service: name, Replica: i + 1, ImageDigest: svc.Image, CPUMilli: svc.Resources.CPUMilli, MemoryBytes: svc.Resources.MemoryBytes, Requires: append([]string{}, deps...), HTTPHealth: svc.HTTPHealth})
 			}
 		}
 		result.StartWaves = append(result.StartWaves, wave)

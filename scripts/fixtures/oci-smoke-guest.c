@@ -10,6 +10,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/vfs.h>
+#ifdef GC_OOM_PROBE
+#include <sys/mman.h>
+#endif
 #if defined(GC_LOCAL_IO_PROBE) || defined(GC_READINESS_LISTENER)
 #include <netinet/in.h>
 #include <string.h>
@@ -78,6 +81,24 @@ static int local_io(void) {
 #endif
 
 static volatile sig_atomic_t stop;
+#ifdef GC_OOM_PROBE
+static volatile sig_atomic_t pressure;
+static void on_pressure(int signal_number) { (void)signal_number; pressure = 1; }
+/* One bounded, explicitly signaled synthetic workload. No child creation. */
+static int resource_pressure(void) {
+    struct timespec begin, now;
+    if (clock_gettime(CLOCK_MONOTONIC, &begin)) return 61;
+    do {
+        if (clock_gettime(CLOCK_MONOTONIC, &now)) return 62;
+    } while ((now.tv_sec-begin.tv_sec)*1000000000L+now.tv_nsec-begin.tv_nsec < 1500000000L);
+    const size_t bytes = 96U*1024U*1024U;
+    volatile unsigned char *mem = mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) return 63;
+    for (size_t i=0; i<bytes; i+=4096) mem[i]=1;
+    munmap((void *)mem, bytes);
+    return 64; /* Reaching this point is NOT proof of OOM enforcement. */
+}
+#endif
 static void on_term(int signal_number) { (void)signal_number; stop = 1; }
 
 int main(void) {
@@ -103,7 +124,11 @@ int main(void) {
     int local_result=local_io();
     if(local_result)return local_result;
 #elif defined(GC_READINESS_LISTENER)
-    int listener=socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int listener=socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC
+#ifdef GC_HTTP_READY
+        | SOCK_NONBLOCK
+#endif
+        , 0);
     struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(15432),.sin_addr={.s_addr=htonl(INADDR_LOOPBACK)}};
     if(listener<0 || bind(listener,(struct sockaddr*)&a,sizeof(a)) || listen(listener,1))return 51;
 #else
@@ -114,8 +139,36 @@ int main(void) {
     struct sigaction action = {0};
     action.sa_handler = on_term;
     if (sigaction(SIGTERM, &action, 0) != 0) return 20;
+#ifdef GC_OOM_PROBE
+    action.sa_handler = on_pressure;
+    if (sigaction(SIGUSR1, &action, 0) != 0) return 60;
+#endif
+#ifdef GC_HTTP_READY
+    int responses=0;
+#endif
     /* Remain alive only after the checks; self-terminate if the caller dies. */
     for (int i = 0; i < GC_GUEST_TICKS && !stop; i++) {
+#ifdef GC_OOM_PROBE
+        if (pressure) return resource_pressure();
+#endif
+#ifdef GC_HTTP_READY
+        int peer=accept4(listener,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
+        if(peer>=0){
+            const char request[]="GET /ready HTTP/1.1\r\nHost: fixture\r\nConnection: close\r\n\r\n";
+            char req[sizeof(request)-1];size_t n=0;
+            for(int tries=0;tries<100&&n<sizeof(req);tries++){
+                ssize_t got=read(peer,req+n,sizeof(req)-n);
+                if(got>0)n+=(size_t)got;
+                else if(got==0||errno!=EAGAIN)break;
+                struct timespec wait={0,10000000L};nanosleep(&wait,NULL);
+            }
+            if(n==sizeof(req)&&memcmp(req,request,sizeof(req))==0){
+                const char *response=responses++==0?"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nwrong":"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready";
+                if(write(peer,response,strlen(response))!=(ssize_t)strlen(response)){close(peer);return 52;}
+            }
+            close(peer);
+        }else if(errno!=EAGAIN&&errno!=EINTR)return 53;
+#endif
         struct timespec delay = {0, 100000000L};
         nanosleep(&delay, 0);
     }

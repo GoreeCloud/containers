@@ -25,6 +25,15 @@ func localSession(action string, args []string, out io.Writer) error {
 	defer cancel()
 	var report any
 	switch action {
+	case "probe-health-local":
+		if len(args) != 6 || args[5] != "--experimental" {
+			return errors.New("usage: stack probe-health-local STACK SESSION RECEIPT_SHA INSTANCE_ID NSENTER_SHA --experimental")
+		}
+		spec, err := stack.Load(args[0])
+		if err != nil {
+			return err
+		}
+		report, e = stack.ReviewLocalHealth(ctx, spec, args[1], args[2], bin, args[3], args[4])
 	case "review-listener-local":
 		if len(args) != 4 {
 			return errors.New("usage: stack review-listener-local SESSION RECEIPT_SHA INSTANCE_ID PORT")

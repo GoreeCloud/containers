@@ -275,6 +275,7 @@ func parseLocalReceipt(raw []byte, pin, session, dir string) (localReceipt, erro
 }
 
 type LocalSessionReport struct {
+	HealthObservationComplete         bool   `json:"healthObservationComplete"`
 	DistinctNetworkNamespacesObserved int    `json:"distinctNetworkNamespacesObserved"`
 	ListenerObservationComplete       bool   `json:"listenerObservationComplete"`
 	LoopbackListenerObserved          bool   `json:"loopbackListenerObserved"`
@@ -432,15 +433,37 @@ func ReviewLocalConfinement(ctx context.Context, s Spec, dir, pin, binary string
 }
 
 type listenerReview struct {
-	id   string
-	port int
+	id     string
+	port   int
+	health *engine.HealthRequest
+	plan   string
 }
 
 func ReviewLocalListener(ctx context.Context, dir, pin, binary, id string, port int) (LocalSessionReport, error) {
 	if engine.ValidateID(id) != nil || port < 1024 || port > 65535 {
 		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, errors.New("exact instance and unprivileged TCP port required")
 	}
-	return manageLocalWithPolicy(ctx, dir, pin, binary, localListenerReview, nil, nil, &listenerReview{id, port}, nil)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localListenerReview, nil, nil, &listenerReview{id: id, port: port}, nil)
+}
+func ReviewLocalHealth(ctx context.Context, s Spec, dir, pin, binary, id, helper string) (LocalSessionReport, error) {
+	r := LocalSessionReport{RecoveryReviewRequired: true}
+	if engine.ValidateID(id) != nil {
+		return r, errors.New("exact health instance required")
+	}
+	plan, e := PlanInstances(s)
+	if e != nil {
+		return r, e
+	}
+	for _, w := range plan.StartWaves {
+		for _, i := range w.Instances {
+			if i.ID == id && i.HTTPHealth != nil {
+				h := i.HTTPHealth
+				p := engine.HealthRequest{Port: h.Port, Path: h.Path, BodySHA256: h.BodySHA256, TimeoutMS: h.TimeoutMS, HelperSHA256: helper}
+				return manageLocalWithPolicy(ctx, dir, pin, binary, localListenerReview, nil, nil, &listenerReview{id: id, port: p.Port, health: &p, plan: plan.PlanSHA256}, nil)
+			}
+		}
+	}
+	return r, errors.New("exact instance has no admitted HTTP health profile")
 }
 func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan, confinement *InstancePlan, listener *listenerReview, restart *restartReview) (LocalSessionReport, error) {
 	stop := action == localStop || action == localResumeStop || action == localRestartStop
@@ -673,7 +696,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			return r, errors.New("review requires all original live bindings")
 		}
 		total, loopback, confined := 0, 0, 0
-		var listenerObserved bool
+		var listenerObserved, healthComplete, healthVerified bool
 		namespaces := map[engine.NamespaceIdentity]bool{}
 		if action == localListenerReview {
 			if listener == nil {
@@ -684,9 +707,21 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 				return r, errors.New("listener target not in receipt")
 			}
 			var err error
-			listenerObserved, err = rt.ObserveBoundListener(ctx, b, listener.port)
-			if err != nil {
-				return r, err
+			if listener.health != nil {
+				r.ReadOnly = false
+				if listener.plan != rec.PlanSHA256 {
+					return r, errors.New("health plan does not match receipt")
+				}
+				obs, e := rt.ProbeBoundHTTP(ctx, b, *listener.health)
+				if e != nil {
+					return r, e
+				}
+				listenerObserved, healthComplete, healthVerified = true, true, obs.ResponseVerified
+			} else {
+				listenerObserved, err = rt.ObserveBoundListener(ctx, b, listener.port)
+				if err != nil {
+					return r, err
+				}
 			}
 		} else if action == localConfinementReview {
 			if confinement == nil || confinement.PlanSHA256 != rec.PlanSHA256 || confinement.InstanceCount != len(rec.Bindings) {
@@ -772,6 +807,16 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			return r, e
 		}
 		if action == localListenerReview {
+			if listener.health != nil {
+				r.HealthObservationComplete = healthComplete
+				r.HealthVerified = healthVerified
+				r.BindingsObserved = true
+				r.RecoveryReviewRequired = !healthVerified
+				if !healthVerified {
+					return r, errors.New("application response did not match expectation")
+				}
+				return r, nil
+			}
 			r.ListenerObservationComplete = true
 			r.LoopbackListenerObserved = listenerObserved
 			r.BindingsObserved = true
