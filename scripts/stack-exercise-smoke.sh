@@ -2,7 +2,7 @@
 # Explicit first-party synthetic image, never production; no host allocation edits.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e /usr/local/bin/runc | sha256sum -c -
 prepare="$(GC_SMOKE_RESOURCES=1 bash scripts/oci-smoke.sh --prepare-only)"
@@ -14,7 +14,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$workspace/runtime"
 gc="$workspace/gcontainers"
 ticks=300
-case "${2:-}" in --persistent-soak) ticks=900;; --natural-exit) ticks=120;; esac
+case "${2:-}" in --persistent-soak|--abrupt-guest) ticks=900;; --natural-exit) ticks=120;; esac
 gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS="$ticks" scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
 mkdir -m 700 "$workspace/sessions" "$workspace/leases" "$workspace/other-sessions"
 python3 - "$workspace" <<'PY'
@@ -88,7 +88,7 @@ PYRESTART
  echo PRELAUNCH_FAILURE_RECOVERY_PASS
  exit 0
 fi
-if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup ]];then
+if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest ]];then
  "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/local.json"
  mapfile -t values < <(python3 - "$workspace/local.json" <<'PYLOCAL'
 import json,sys
@@ -102,6 +102,48 @@ PYLOCAL
  if "$gc" stack watch-local "$session" "$receipt" 31 1;then exit 1;fi
  echo RECEIPT_BOUND_WATCH_PASS
 
+ if [[ "${2:-}" == --abrupt-guest ]];then
+  # Induce actual unexpected termination of just the first reverse-wave
+  # synthetic guest. This fixture deliberately uses the already pinned
+  # runc binary, never a host PID or an unrelated runtime root.
+  id="$(python3 - "$workspace" "$session" "$receipt" <<'PYABRUPT'
+import hashlib,json,pathlib,re,sys,os
+w,s,pin=sys.argv[1:]
+w=pathlib.Path(w);s=pathlib.Path(s)
+assert s.parent==w/"sessions" and re.fullmatch(r"stack-exercise-[0-9]+",s.name)
+raw=(s/"local-receipt.json").read_bytes()
+assert "sha256:"+hashlib.sha256(raw).hexdigest()==pin
+r=json.loads(raw);assert len(r["bindings"])==3 and len(r["stopWaves"][0])==1
+b=r["bindings"][r["stopWaves"][0][0]]
+assert re.fullmatch(r"gc-ex-[a-f0-9]{40}",b["id"])
+root=s/"runtime/goreecloud-containers";m=root/b["id"];st=m.lstat()
+assert m.is_dir() and not m.is_symlink() and st.st_uid==os.getuid() and st.st_dev==b["metadataDevice"] and st.st_ino==b["metadataInode"]
+assert pathlib.Path(b["bundle"]).parent==s/"bundles"
+print(b["id"])
+PYABRUPT
+ )"
+  test ! -e "$session/stop-intent"
+  /usr/local/bin/runc --root "$session/runtime/goreecloud-containers" kill "$id" SIGKILL
+  for n in {1..15};do
+   if ! "$gc" stack status-local "$session" "$receipt" > "$workspace/abrupt.json" 2> "$workspace/abrupt.err";then
+    if ! grep -Exq 'gcontainers: (local inventory changed|runtime binding or state changed)' "$workspace/abrupt.err";then cat "$workspace/abrupt.err" >&2;exit 1;fi
+    python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["recoveryReviewRequired"] and not r["bindingsObserved"]' < "$workspace/abrupt.json"
+    sleep 1;continue
+   fi
+   if python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"] and not r["pending"] and not r["deploymentAuthorized"]' < "$workspace/abrupt.json";then break;fi
+   sleep 1
+  done
+  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"] and not r["pending"]' < "$workspace/abrupt.json"
+  if "$gc" stack watch-local "$session" "$receipt" 1 1 > "$workspace/abrupt-watch.json";then exit 1;fi
+  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["reviewRequired"] and not r["autoRestart"]' < "$workspace/abrupt-watch.json"
+  test -f "$workspace/sessions/active-session"
+  test ! -e "$session/stop-intent"
+  "$gc" stack stop-local "$session" "$receipt" --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["cleanupVerified"] and not r["recoveryReviewRequired"]'
+  test ! -e "$workspace/sessions/active-session"
+  test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
+  echo ABRUPT_GUEST_CLEANUP_PASS
+  exit 0
+ fi
  if [[ "${2:-}" == --terminal-cleanup ]];then
   # Simulate only terminal cleanup before reservation release. All guests
   # are synthetic and explicitly stopped/deleted in receipt reverse order.
