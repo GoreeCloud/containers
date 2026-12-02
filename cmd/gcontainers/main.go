@@ -312,6 +312,7 @@ Usage:
   gcontainers volume cancel-attachment PRIVATE_STORE RESERVATION_SHA --experimental
   gcontainers volume review-staging PRIVATE_PARENT
   gcontainers volume review-staged PRIVATE_PARENT STAGE SHA256
+  gcontainers volume recover-staged PRIVATE_PARENT STAGE SHA256 NEW_PRIVATE_STORE NEW_ID --experimental
   gcontainers volume fingerprint PRIVATE_STORE ID [SHA256]
   gcontainers volume verify-backup BACKUP_DIR SHA256
   gcontainers volume backup PRIVATE_STORE ID PRIVATE_BACKUP_PARENT --experimental

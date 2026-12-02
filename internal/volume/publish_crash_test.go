@@ -174,6 +174,45 @@ func TestVolumeCopyProcessDeathLeavesNoPublishedTarget(t *testing.T) {
 		t.Fatal("staging evidence absent", e)
 	}
 	stage := filepath.Join(base, entries[0].Name())
+	// Obtain the independent content pin from the unchanged original source,
+	// not the interrupted stage. Preserve the stage even after recovery.
+	src, e := open(source)
+	if e != nil {
+		t.Fatal(e)
+	}
+	expected, e := copyPayload(ctx, src, nil)
+	src.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	dest := t.TempDir()
+	if e = os.Chmod(dest, 0700); e != nil {
+		t.Fatal(e)
+	}
+	name := entries[0].Name()
+	if _, e = RecoverStaged(ctx, base, name, "sha256:"+strings.Repeat("0", 64), dest, "recovered"); e == nil {
+		t.Fatal("wrong independent pin admitted")
+	}
+	if _, e = RecoverStaged(ctx, base, name, expected.ContentSHA256, base, "recovered"); e == nil {
+		t.Fatal("same parent admitted")
+	}
+	if n, e := Count(ctx, dest); e != nil || n != 0 {
+		t.Fatal(n, e)
+	}
+	result, e := RecoverStaged(ctx, base, name, expected.ContentSHA256, dest, "recovered")
+	if e != nil || !result.Restored || result.ApplicationConsistent || result.MountVerified || result.ContentSHA256 != expected.ContentSHA256 {
+		t.Fatal(result, e)
+	}
+	if _, e = VerifyBackup(ctx, result.Directory, expected.ContentSHA256); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = RecoverStaged(ctx, base, name, expected.ContentSHA256, dest, "recovered"); e == nil {
+		t.Fatal("existing target admitted")
+	}
+	if _, e = ReviewStaged(ctx, base, name, expected.ContentSHA256); e != nil {
+		t.Fatal("stage lost", e)
+	}
+
 	if b, e := os.ReadFile(filepath.Join(stage, "data")); e != nil || string(b) != "synthetic private data" {
 		t.Fatal("staged evidence changed", e)
 	}
