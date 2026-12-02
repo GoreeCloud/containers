@@ -97,11 +97,20 @@ func run(args []string, out io.Writer) error {
 	case "image":
 		return imageCommand(args[1:], out)
 	case "host":
+		if len(args) == 2 && args[1] == "delegation" {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			report, err := hostreadiness.InspectDelegation(ctx)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(report)
+		}
 		if len(args) == 2 && args[1] == "helpers" {
 			return helperReadiness(args[2:], out)
 		}
 		if len(args) != 2 || args[1] != "inspect" {
-			return errors.New("usage: gcontainers host inspect")
+			return errors.New("usage: gcontainers host inspect | helpers | delegation")
 		}
 		if runtime.GOOS != "linux" {
 			return errors.New("host readiness inspection supports Linux only")
@@ -285,6 +294,7 @@ Usage:
   gcontainers image import --store ABS_DIR --file ABS_BLOB --experimental
   gcontainers host helpers
   gcontainers host inspect
+  gcontainers host delegation
   gcontainers stack review-prelaunch SESSION PRELAUNCH_SHA
   gcontainers stack cancel-prelaunch SESSION PRELAUNCH_SHA --experimental
   gcontainers stack start-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT PRIVATE_LEASE_STORE --experimental
