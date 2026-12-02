@@ -72,6 +72,15 @@ func localSession(action string, args []string, out io.Writer) error {
 		watchCtx, stopWatch := context.WithTimeout(context.Background(), 6*time.Minute)
 		defer stopWatch()
 		return stack.WatchLocal(watchCtx, args[0], args[1], bin, samples, time.Duration(seconds)*time.Second, func(s stack.LocalWatchSample) error { return json.NewEncoder(out).Encode(s) })
+	case "restart-failed-local":
+		if len(args) != 8 || args[7] != "--experimental" {
+			return errors.New("usage: stack restart-failed-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE --experimental")
+		}
+		s, err := stack.Load(args[0])
+		if err != nil {
+			return err
+		}
+		report, e = stack.RestartFailedLocal(ctx, s, args[1], args[2], args[3], args[4], args[5], bin, args[6])
 	case "start-local":
 		if len(args) != 7 || args[6] != "--experimental" {
 			return errors.New("usage: stack start-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT PRIVATE_LEASE_STORE --experimental")

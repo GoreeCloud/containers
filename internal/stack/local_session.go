@@ -386,6 +386,7 @@ const (
 	localNetworkReview
 	localConfinementReview
 	localListenerReview
+	localRestartStop
 )
 
 // ReviewLocalNetwork reuses all receipt, lease, mapping, journal and
@@ -399,7 +400,7 @@ func ReviewLocalNetworkPolicy(ctx context.Context, s Spec, policy, policyPin, di
 	if e != nil {
 		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, e
 	}
-	return manageLocalWithPolicy(ctx, dir, pin, binary, localNetworkReview, &p, nil, nil)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localNetworkReview, &p, nil, nil, nil)
 }
 func matchReceiptNetworkPlan(rec localReceipt, p InstanceNetworkPlan) error {
 	if rec.PlanSHA256 != p.InstancePlanSHA256 || len(rec.Bindings) != len(p.Instances) || !imagePattern.MatchString(p.NetworkPlanSHA256) {
@@ -420,14 +421,14 @@ func matchReceiptNetworkPlan(rec localReceipt, p InstanceNetworkPlan) error {
 	return nil
 }
 func manageLocal(ctx context.Context, dir, pin, binary string, action localSessionAction) (LocalSessionReport, error) {
-	return manageLocalWithPolicy(ctx, dir, pin, binary, action, nil, nil, nil)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, action, nil, nil, nil, nil)
 }
 func ReviewLocalConfinement(ctx context.Context, s Spec, dir, pin, binary string) (LocalSessionReport, error) {
 	p, e := PlanInstances(s)
 	if e != nil {
 		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, e
 	}
-	return manageLocalWithPolicy(ctx, dir, pin, binary, localConfinementReview, nil, &p, nil)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localConfinementReview, nil, &p, nil, nil)
 }
 
 type listenerReview struct {
@@ -439,10 +440,10 @@ func ReviewLocalListener(ctx context.Context, dir, pin, binary, id string, port 
 	if engine.ValidateID(id) != nil || port < 1024 || port > 65535 {
 		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, errors.New("exact instance and unprivileged TCP port required")
 	}
-	return manageLocalWithPolicy(ctx, dir, pin, binary, localListenerReview, nil, nil, &listenerReview{id, port})
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localListenerReview, nil, nil, &listenerReview{id, port}, nil)
 }
-func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan, confinement *InstancePlan, listener *listenerReview) (LocalSessionReport, error) {
-	stop := action == localStop || action == localResumeStop
+func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan, confinement *InstancePlan, listener *listenerReview, restart *restartReview) (LocalSessionReport, error) {
+	stop := action == localStop || action == localResumeStop || action == localRestartStop
 	terminal := action == localReviewCleanup || action == localReleaseCleanup
 	applyTerminal := action == localReleaseCleanup
 	resume := action == localReviewStop || action == localResumeStop || terminal
@@ -497,6 +498,11 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	rec, e := parseLocalReceipt(raw, pin, session, dir)
 	if e != nil {
 		return r, e
+	}
+	if action == localRestartStop {
+		if restart == nil || rec.PlanSHA256 != restart.plan || rec.AdmissionSHA256 != restart.admission || rec.Mapping.Store != restart.mapping {
+			return r, errors.New("restart requires original plan, admission and mapping store")
+		}
 	}
 	if policy != nil {
 		if action != localNetworkReview {
@@ -908,6 +914,14 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	r.RecoveryReviewRequired = resume
 	if !stop {
 		return r, nil
+	}
+	if action == localRestartStop {
+		if r.Stopped < 1 || r.Running+r.Stopped != r.Expected || !r.BindingsObserved {
+			return r, errors.New("restart requires verified stopped original guest")
+		}
+		if e = restart.checkInputs(ctx); e != nil {
+			return r, e
+		}
 	}
 	// Durable intent before first signal, never automatically resume on failure.
 	r.RecoveryReviewRequired = true
