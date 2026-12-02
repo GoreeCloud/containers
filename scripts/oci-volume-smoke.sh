@@ -2,7 +2,7 @@
 # Pinned external OCI runtime fixture only. Never modifies engine mount policy.
 set -euo pipefail
 umask 077
-[[ "$#" == 1 && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && "$2" == --delegated ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 runc=/usr/local/bin/runc
 [[ "$(stat -c %u "$runc")" == 0 ]]
@@ -17,7 +17,13 @@ export XDG_RUNTIME_DIR="$w/runtime"
 mkdir -m700 "$w/volumes" "$w/state"
 "$w/gcontainers" volume create "$w/volumes" fixture --experimental >/dev/null
 mkdir "$w/bundle/rootfs/data"
-gcc -static -O2 -Wall -Wextra -Werror scripts/fixtures/oci-volume-guest.c -o "$w/bundle/rootfs/bin/probe"
+flags=()
+if [[ "${2:-}" == --delegated ]];then
+ flags=(-DGC_VOLUME_UID=1000)
+ /usr/bin/python3 -I scripts/oci-volume-mapping.py "$w" prepare
+fi
+gcc -static -O2 -Wall -Wextra -Werror "${flags[@]}" scripts/fixtures/oci-volume-guest.c -o "$w/bundle/rootfs/bin/probe"
+chmod 0555 "$w/bundle/rootfs/bin/probe"
 cp "$w/bundle/config.json" "$w/template.json"
 for phase in write verify; do
  python3 - "$w" "$phase" <<'PY'
@@ -34,9 +40,13 @@ PY
  if "$w/gcontainers" preflight "$w/bundle";then echo 'unexpected engine policy acceptance' >&2;exit 1;fi
  timeout 20s "$runc" --root "$w/state" run --bundle "$w/bundle" "gc-volume-$phase"
  test ! -e "$w/state/gc-volume-$phase"
- test ! -e "$w/volumes/fixture/denied"
+ if [[ "${2:-}" != --delegated ]];then test ! -e "$w/volumes/fixture/denied";fi
  echo "OCI_VOLUME_${phase^^}_PASS"
 done
+if [[ "${2:-}" == --delegated ]];then
+ /usr/bin/python3 -I scripts/oci-volume-mapping.py "$w" restore
+ echo DELEGATED_OCI_VOLUME_ACCESS_PASS
+fi
 python3 - "$w" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]);assert (p/"volumes/fixture/payload").read_bytes()==b"goreecloud-oci-persistent-fixture\0"

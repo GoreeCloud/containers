@@ -10,8 +10,11 @@
 #include <sys/prctl.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#ifndef GC_VOLUME_UID
+#define GC_VOLUME_UID 0
+#endif
 int main(int argc,char **argv) {
-    if(argc!=2 || getpid()!=1 || getuid()!=0 || prctl(PR_GET_NO_NEW_PRIVS,0,0,0,0)!=1 || prctl(PR_GET_SECCOMP,0,0,0,0)!=2) return 1;
+    if(argc!=2 || getpid()!=1 || getuid()!=GC_VOLUME_UID || geteuid()!=GC_VOLUME_UID || getgid()!=GC_VOLUME_UID || getegid()!=GC_VOLUME_UID || prctl(PR_GET_NO_NEW_PRIVS,0,0,0,0)!=1 || prctl(PR_GET_SECCOMP,0,0,0,0)!=2) return 1;
     struct __user_cap_header_struct h={_LINUX_CAPABILITY_VERSION_3,0};
     struct __user_cap_data_struct c[2]={0};
     if(syscall(SYS_capget,&h,c)) return 10;
