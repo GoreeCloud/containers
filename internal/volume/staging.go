@@ -215,3 +215,85 @@ func ReviewStaged(ctx context.Context, parent, stage, pin string) (StagedVerific
 	}
 	return StagedVerification{ReadOnly: true, ContentSHA256: a.ContentSHA256, Files: a.Files, Bytes: a.Bytes, ExpectedDigestMatches: true, ReviewRequired: true}, nil
 }
+
+// RecoverStaged exports a complete interrupted copy to a fresh volume in a
+// separate private store. The independently retained digest is mandatory.
+// The original stage is evidence: never rename, consume, or delete it.
+func RecoverStaged(ctx context.Context, parent, stage, pin, destination, id string) (BackupReport, error) {
+	var empty BackupReport
+	if ctx == nil || !stagePattern.MatchString(stage) || !validPin(pin) || !validID.MatchString(id) || !separate(parent, destination) {
+		return empty, errors.New("exact stage, independent digest and separate fresh destination required")
+	}
+	source, e := open(parent)
+	if e != nil {
+		return empty, e
+	}
+	defer source.Close()
+	dest, e := open(destination)
+	if e != nil {
+		return empty, e
+	}
+	defer dest.Close()
+	unlock, e := lockCopyParents(ctx, source, dest)
+	if e != nil {
+		return empty, e
+	}
+	defer unlock()
+	if e = requireNoAttachment(source); e != nil {
+		return empty, e
+	}
+	if e = requireNoAttachment(dest); e != nil {
+		return empty, e
+	}
+	n, e := countLocked(ctx, dest)
+	if e != nil || n >= MaxVolumes {
+		return empty, errors.New("recovery destination unavailable or full")
+	}
+	// Refuse ambiguous parent inventory and cross-mount stage directories.
+	if _, e = scanStages(ctx, source); e != nil {
+		return empty, e
+	}
+	parentInfo, e := source.Stat(".")
+	if e != nil {
+		return empty, e
+	}
+	before, e := source.Lstat(stage)
+	if e != nil || !privateDir(before) {
+		return empty, errors.New("private stage required")
+	}
+	payload, e := source.OpenRoot(stage)
+	if e != nil {
+		return empty, e
+	}
+	defer payload.Close()
+	pm, e := rootMount(source)
+	if e != nil {
+		return empty, e
+	}
+	sm, e := rootMount(payload)
+	if e != nil || pm != sm {
+		return empty, errors.New("stage mount boundary crossed")
+	}
+	check := func() error {
+		if e := requireNoAttachment(source); e != nil {
+			return e
+		}
+		if e := checkAttachmentStore(source, parent); e != nil {
+			return e
+		}
+		current, e := source.Stat(".")
+		if e != nil || !samePayload(parentInfo, current) {
+			return errors.New("stage parent changed")
+		}
+		current, e = source.Lstat(stage)
+		if e != nil || !samePayload(before, current) {
+			return errors.New("stage identity changed")
+		}
+		anchored, e := payload.Stat(".")
+		if e != nil || !samePayload(before, anchored) {
+			return errors.New("stage anchor changed")
+		}
+		return ctx.Err()
+	}
+	return publishCopy(ctx, payload, dest, destination, id, pin, true, check)
+}

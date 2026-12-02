@@ -37,6 +37,12 @@ func volumeCommand(args []string, out io.Writer) error {
 			return e
 		}
 		return json.NewEncoder(out).Encode(r)
+	case len(args) == 7 && args[0] == "recover-staged" && args[6] == "--experimental":
+		r, e := volume.RecoverStaged(ctx, args[1], args[2], args[3], args[4], args[5])
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(r)
 	case len(args) == 4 && args[0] == "review-staged":
 		r, e := volume.ReviewStaged(ctx, args[1], args[2], args[3])
 		if e != nil {
@@ -95,6 +101,6 @@ func volumeCommand(args []string, out io.Writer) error {
 		}
 		return json.NewEncoder(out).Encode(map[string]any{"count": n, "readOnly": true, "mountVerified": false})
 	default:
-		return errors.New("usage: volume create PRIVATE_STORE ID --experimental | inspect PRIVATE_STORE ID | count PRIVATE_STORE | verify-backup BACKUP_DIR SHA256 | review-staging PRIVATE_PARENT | review-staged PRIVATE_PARENT STAGE SHA256 | prepare/review/cancel-attachment (see help) | backup/restore (see help)")
+		return errors.New("usage: volume create PRIVATE_STORE ID --experimental | inspect PRIVATE_STORE ID | count PRIVATE_STORE | verify-backup BACKUP_DIR SHA256 | review-staging PRIVATE_PARENT | review-staged PRIVATE_PARENT STAGE SHA256 | recover-staged PRIVATE_PARENT STAGE SHA256 NEW_PRIVATE_STORE NEW_ID --experimental | prepare/review/cancel-attachment (see help) | backup/restore (see help)")
 	}
 }
