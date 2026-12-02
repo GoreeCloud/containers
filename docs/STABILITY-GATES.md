@@ -1,6 +1,6 @@
 # GoreeCloud Containers — Stable acceptance gates
 
-**Status:** experimental development review; **NOT STABLE, NOT DEPLOYED**. Last reviewed December 2, 2026. This is a release gate register, not an authorization to start workloads or a replacement for GoreeCloud's canonical Drive policies.
+**Status:** experimental development review; **NOT STABLE, NOT DEPLOYED**. Last reviewed December 2, 2026. This is a release gate register, not an authorization to start workloads or a replacement for GoreeCloud's canonical OpenCloud policies.
 
 ## Non-negotiable platform direction
 
@@ -136,3 +136,20 @@ Build only the reviewed synthetic binary with `gcc -static -O2 -Wall -Wextra -We
 `gcontainers volume recover-staged PRIVATE_PARENT STAGE SHA256 NEW_PRIVATE_STORE NEW_ID --experimental` copies a complete interrupted stage into a separate caller-owned store using the existing bounded digest, anchored directory and mount checks, ordered shared/exclusive locks, readback and atomic no-replace publication. The digest must be retained independently from the original source or a prior trusted record. The original stage remains unmodified and inaccessible to ordinary volume operations. Wrong pins, unsafe inventory, active reservations, aliases, nested paths and existing destination IDs fail closed; never infer a pin from an unknown stage to authorize recovery. The actual child-process-death test exercises recovery after a staged copy was interrupted before publication, verifies the recovered bytes against the original source pin, rejects an existing target and preserves the source evidence. Recovery is a new independent copy, not evidence of a mounted guest, application consistency, deletion authority, or permission to resume a failed deployment. Native mounted persistence and service-specific recovery remain release gates.
 
 The separate authorized VPS Mesh CLI exercise used a host-side quiesced SQLite database (100 synthetic rows) and a simulated interrupted publication. Wrong pin and duplicate target refused, independent fingerprint and SQLite integrity check passed, original bytes and interrupted stage were preserved, and all 44 existing running Docker IDs matched before/after. This is not evidence of actual target-host process death or mounted database operation.
+
+## December 2 — release-critical workstream reconciliation
+
+Integrated preview 00e1c51 contains the qualified bounded continuous supervisor, persistent per-parent budgets and cooldown, isolated three-generation recovery, whole-store storage backup and guarded capacity checks. These remain development evidence, not a Stable release. This candidate advances independent checkpoint review, policy-scoped discovery compilation, partial-launch contradiction assessment and whole-store interrupted-stage recovery.
+
+| Workstream | Remaining acceptance, not optional |
+| --- | --- |
+| Runtime | Qualified immutable execution inputs, supported runtime provenance, confinement and interrupted-launch recovery, no unsafe repair |
+| Storage | Engine-managed writable mounts, delegated ownership, live quiescence and restore on real workloads; larger data bounds and hard quota |
+| Networking | Actual private inter-service transport and DNS, explicit ingress/egress enforcement and isolation tests; discovery plan alone is not transport |
+| Supervision | Exclusive managed supervisor, durable recovery across process interruption, actual signal and reboot tests; no automatic cross-boot adoption |
+| Deployment | Persistent health ordering, real config and secret injection, exact-generation transactional rollout and rollback |
+| Images and release | Representative OCI workload coverage, registry authentication, verified provenance/signing and distribution, source rights #13 and protected main #11 |
+| MIPS | Actual authenticated Identity grant, GoreeShield privacy and Wardveil security enforcement, Mesh integration and UI accessibility |
+| Cutover | Per-workload compatibility, restore, performance, rollback, operator approval; retain incumbent deployments until accepted |
+
+Do not close milestone issues or promote the source-admission draft merely because preview CI passed. Partial launch contradictions classify the already validated journal prefix against observed inventory, not live binding proof or cleanup permission. Source rights are not established by git authorship. No public tag, production installation, cross-boot recovery, mount or network authorization follows from this candidate.

@@ -16,23 +16,27 @@ import (
 )
 
 type SessionAudit struct {
-	ReadOnly                bool   `json:"readOnly"`
-	PlanSHA256              string `json:"planSHA256"`
-	AdmissionSHA256         string `json:"admissionSHA256"`
-	Expected                int    `json:"expected"`
-	ObservedRunning         int    `json:"observedRunning"`
-	ObservedCreated         int    `json:"observedCreated"`
-	ObservedStopped         int    `json:"observedStopped"`
-	Missing                 int    `json:"missing"`
-	Uncertain               int    `json:"uncertain"`
-	Unmatched               int    `json:"unmatched"`
-	RecordedPhase           string `json:"recordedPhase"`
-	RecordedEvents          int    `json:"recordedEvents"`
-	CleanupEvidenceObserved bool   `json:"cleanupEvidenceObserved"`
-	RecoveryReviewRequired  bool   `json:"recoveryReviewRequired"`
-	AtomicSnapshot          bool   `json:"atomicSnapshot"`
-	IdentityVerified        bool   `json:"identityVerified"`
-	RecoveryAuthorized      bool   `json:"recoveryAuthorized"`
+	ReadOnly                   bool   `json:"readOnly"`
+	PlanSHA256                 string `json:"planSHA256"`
+	AdmissionSHA256            string `json:"admissionSHA256"`
+	Expected                   int    `json:"expected"`
+	ObservedRunning            int    `json:"observedRunning"`
+	ObservedCreated            int    `json:"observedCreated"`
+	ObservedStopped            int    `json:"observedStopped"`
+	Missing                    int    `json:"missing"`
+	Uncertain                  int    `json:"uncertain"`
+	Unmatched                  int    `json:"unmatched"`
+	RecordedPhase              string `json:"recordedPhase"`
+	RecordedEvents             int    `json:"recordedEvents"`
+	CleanupEvidenceObserved    bool   `json:"cleanupEvidenceObserved"`
+	RecoveryReviewRequired     bool   `json:"recoveryReviewRequired"`
+	AtomicSnapshot             bool   `json:"atomicSnapshot"`
+	IdentityVerified           bool   `json:"identityVerified"`
+	RecoveryAuthorized         bool   `json:"recoveryAuthorized"`
+	PartialLaunchReviewed      bool   `json:"partialLaunchReviewed,omitempty"`
+	ObservedBeyondLaunchIntent int    `json:"observedBeyondLaunchIntent,omitempty"`
+	MissingAfterCreateObserved int    `json:"missingAfterCreateObserved,omitempty"`
+	RunningBeforeStartIntent   int    `json:"runningBeforeStartIntent,omitempty"`
 }
 type initialSessionReceipt struct {
 	Review     ExerciseReview    `json:"review"`
@@ -259,7 +263,55 @@ func AuditSession(ctx context.Context, s Spec, admission, pin, dir, binary strin
 		out.CleanupEvidenceObserved = true
 		out.RecoveryReviewRequired = false
 	}
+	if n <= len(expectedExerciseEventsWithHealth(p, review.DependencyHealthRequired)) {
+		out.PartialLaunchReviewed = true
+		out.ObservedBeyondLaunchIntent, out.MissingAfterCreateObserved, out.RunningBeforeStartIntent = assessLaunchPrefix(p, r.RuntimeIDs, n, review.DependencyHealthRequired, inv)
+	}
 	// Persistent receipts and stop markers are a separate trust boundary;
 	// this generic audit never authorizes recovery or calls a session healthy.
 	return out, ctx.Err()
+}
+
+// Classify contradictions in an exact, already validated start prefix.
+// Absence never proves deletion or absence of a process. This is not a
+// binding or rollback authorization and never clears the recovery flag.
+func assessLaunchPrefix(p InstancePlan, ids map[string]string, n int, gated bool, inv engine.InventoryReport) (beyond, missing, runningEarly int) {
+	events := expectedExerciseEventsWithHealth(p, gated)
+	if n < 1 || n > len(events) {
+		return
+	}
+	type state struct{ intent, created, start bool }
+	states := map[string]state{}
+	for _, ev := range events[:n] {
+		for _, logical := range ev.IDs {
+			id := ids[logical]
+			v := states[id]
+			switch ev.Phase {
+			case "create-intent":
+				v.intent = true
+			case "create-observed":
+				v.created = true
+			case "start-intent":
+				v.start = true
+			}
+			states[id] = v
+		}
+	}
+	present := map[string]bool{}
+	for _, x := range inv.Entries {
+		present[x.ID] = true
+		v := states[x.ID]
+		if !v.intent {
+			beyond++
+		}
+		if x.Status == "running" && !v.start {
+			runningEarly++
+		}
+	}
+	for id, v := range states {
+		if v.created && !present[id] {
+			missing++
+		}
+	}
+	return
 }

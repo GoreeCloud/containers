@@ -56,6 +56,12 @@ func volumeCommand(args []string, out io.Writer) error {
 			return e
 		}
 		return json.NewEncoder(out).Encode(r)
+	case len(args) == 7 && args[0] == "recover-staged-set" && args[6] == "--experimental":
+		r, e := volume.RecoverStagedSet(ctx, args[1], args[2], args[3], args[4], args[5])
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(r)
 	case len(args) == 7 && args[0] == "recover-staged" && args[6] == "--experimental":
 		r, e := volume.RecoverStaged(ctx, args[1], args[2], args[3], args[4], args[5])
 		if e != nil {

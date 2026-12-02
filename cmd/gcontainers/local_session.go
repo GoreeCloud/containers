@@ -84,6 +84,15 @@ func localSession(action string, args []string, out io.Writer) error {
 		watchCtx, stopWatch := context.WithTimeout(context.Background(), 6*time.Minute)
 		defer stopWatch()
 		return stack.WatchLocal(watchCtx, args[0], args[1], bin, samples, time.Duration(seconds)*time.Second, func(s stack.LocalWatchSample) error { return json.NewEncoder(out).Encode(s) })
+	case "review-supervisor-checkpoint":
+		if len(args) != 7 {
+			return errors.New("usage: stack review-supervisor-checkpoint SPEC ADMISSION ADMISSION_SHA SESSION RECEIPT_SHA PRIVATE_LEASE_STORE CHECKPOINT_SHA")
+		}
+		s, err := stack.Load(args[0])
+		if err != nil {
+			return err
+		}
+		report, e = stack.ReviewSupervisorCheckpoint(ctx, s, args[1], args[2], args[3], args[4], args[5], args[6], bin)
 	case "supervise-continuous-local":
 		if len(args) != 11 || args[10] != "--experimental" {
 			return errors.New("usage: stack supervise-continuous-local (see help)")

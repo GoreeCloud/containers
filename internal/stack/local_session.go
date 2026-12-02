@@ -288,6 +288,7 @@ func failureSetKey(receipt string, ids []string) string {
 
 type LocalSessionReport struct {
 	stoppedSetKey                     string
+	SupervisorCheckpointSHA256        string `json:"supervisorCheckpointSHA256,omitempty"`
 	HealthObservationComplete         bool   `json:"healthObservationComplete"`
 	DistinctNetworkNamespacesObserved int    `json:"distinctNetworkNamespacesObserved"`
 	ListenerObservationComplete       bool   `json:"listenerObservationComplete"`
@@ -402,6 +403,7 @@ const (
 	localListenerReview
 	localRestartStop
 	localSupervisorStatus
+	localSupervisorRecoveryReview
 )
 
 // ReviewLocalNetwork reuses all receipt, lease, mapping, journal and
@@ -536,7 +538,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if e != nil {
 		return r, e
 	}
-	if action == localRestartStop || action == localSupervisorStatus {
+	if action == localRestartStop || action == localSupervisorStatus || action == localSupervisorRecoveryReview {
 		if e = matchSupervisorAdmission(rec, restart); e != nil {
 			return r, e
 		}
@@ -975,6 +977,58 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	r.StopResumeChecksPassed = resume
 	r.RecoveryReviewRequired = resume
 	if !stop {
+		if action == localSupervisorStatus || action == localSupervisorRecoveryReview {
+			r.RecoveryReviewRequired = true
+			if e = ctx.Err(); e != nil {
+				return r, e
+			}
+			if r.Running == r.Expected && r.Stopped == 0 {
+				boot, err := readSupervisorClock()
+				if err != nil {
+					return r, err
+				}
+				for _, b := range rec.Bindings {
+					if b.BootSHA256 != boot.boot {
+						return r, errors.New("supervisor checkpoint boot mismatch")
+					}
+				}
+				cp := supervisorCheckpoint{Version: 1, Session: dir, ReceiptSHA256: pin, PlanSHA256: rec.PlanSHA256, AdmissionSHA256: rec.AdmissionSHA256, MappingStore: rec.Mapping.Store, BootSHA256: boot.boot}
+				expected := ""
+				if action == localSupervisorRecoveryReview {
+					expected = restart.checkpointPin
+				}
+				r.SupervisorCheckpointSHA256, e = ensureSupervisorCheckpoint(root, cp, expected, action == localSupervisorStatus)
+				if e != nil {
+					r.RecoveryReviewRequired = true
+					return r, e
+				}
+				if e = check(); e != nil {
+					return r, e
+				}
+				if e = checkReceipt(); e != nil {
+					return r, e
+				}
+				if e = checkMapping(mapping, rec.Mapping, dir); e != nil {
+					return r, e
+				}
+				if e = checkLog(); e != nil {
+					return r, e
+				}
+				final, e := rt.Inventory(ctx)
+				if e != nil || !reflect.DeepEqual(after, final) {
+					return r, errors.New("inventory changed during supervisor checkpoint")
+				}
+				for _, b := range rec.Bindings {
+					status, err := rt.CheckBinding(ctx, b)
+					if err != nil || status != "running" {
+						return r, errors.New("binding changed during supervisor checkpoint")
+					}
+				}
+			} else if action == localSupervisorRecoveryReview {
+				return r, errors.New("checkpoint review requires all original running bindings")
+			}
+			r.RecoveryReviewRequired = false
+		}
 		return r, nil
 	}
 	var verifySupervisorAttempt func() error

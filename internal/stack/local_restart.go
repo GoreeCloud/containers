@@ -16,6 +16,7 @@ type restartReview struct {
 	expectedStoppedSet       string
 	budgetUsed               int
 	policy                   *SupervisorPolicy
+	checkpointPin            string
 }
 
 type RestartReport struct {
