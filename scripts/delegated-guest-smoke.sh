@@ -2,7 +2,7 @@
 # Only the reviewed first-party synthetic guest; no account or host policy edits.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && "$2" == --local-io ) ) && ( "$1" == --prepare-only || "$1" == --execute ) ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --local-io || "$2" == --listener ) ) ) && ( "$1" == --prepare-only || "$1" == --execute ) ]]
 [[ "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 prepare="$(GC_SMOKE_RESOURCES=1 bash scripts/oci-smoke.sh --prepare-only)"
@@ -10,6 +10,7 @@ workspace="$(printf '%s\n' "$prepare" | sed -n 's/^Private fixture directory: //
 [[ "$workspace" =~ ^/tmp/gcontainers-smoke\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
 trap 'echo "Delegated fixture incomplete: preserve private evidence at $workspace; no forced cleanup" >&2' ERR
 export XDG_RUNTIME_DIR="$workspace/runtime"
+go_cmd="$(command -v go)"
 export PATH=/usr/local/bin:/usr/bin:/bin
 gc="$workspace/gcontainers"
 python3 - "$workspace/bundle" "${2:-}" <<'PY'
@@ -25,6 +26,8 @@ def first(f):
 c=p/"config.json";s=json.loads(c.read_text());s["process"]["user"]={"uid":1000,"gid":1000}
 s["linux"]["uidMappings"].append(dict(containerID=1000,hostID=first("/etc/subuid"),size=1))
 s["linux"]["gidMappings"].append(dict(containerID=1000,hostID=first("/etc/subgid"),size=1))
+if sys.argv[2]=="--listener":
+ s["linux"]["seccomp"]["syscalls"][0]["names"].extend(["socket","bind","listen"])
 if sys.argv[2]=="--local-io":
  s["linux"]["seccomp"]["syscalls"][0]["names"].extend(["socket","bind","listen","getsockname","connect","accept4","unlink"])
  s["mounts"].append(dict(destination="/tmp",type="tmpfs",source="tmpfs",options=["nosuid","noexec","nodev","size=67108864","mode=1777"]))
@@ -35,6 +38,7 @@ for d in (p/"rootfs").rglob("*"):
 (p/"rootfs").chmod(0o755)
 PY
 local_flags=()
+if [[ "${2:-}" == --listener ]];then local_flags=(-DGC_READINESS_LISTENER -DGC_GUEST_TICKS=600);fi
 if [[ "${2:-}" == --local-io ]];then local_flags=(-DGC_LOCAL_IO_PROBE);fi
 gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 "${local_flags[@]}" scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
 chmod 0555 "$workspace/bundle/rootfs/bin/probe"
@@ -61,6 +65,7 @@ echo DELEGATED_PRIVATE_SNAPSHOT_PASS
 [[ "$1" == --execute ]] || exit 0
 printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e /usr/local/bin/runc | sha256sum -c -
 id="delegated-probe"
+if [[ "${2:-}" == --listener ]];then "$go_cmd" test -c -o "$workspace/listener-test" ./internal/engine;fi
 if "$gc" oci create --runtime runc --id "$id" --bundle "$snapshot" --experimental;then echo "default policy admitted delegated mapping";exit 1;fi
 "$gc" oci create --runtime runc --id "$id" --bundle "$snapshot" --delegated-guest --experimental
 "$gc" oci start --runtime runc --id "$id" --experimental
@@ -81,6 +86,10 @@ print("DELEGATED_GUEST_IDENTITY_PASS")
 PY
  "$gc" delegated-observe runc "$id" "$snapshot" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert all(r[k] for k in ("runningObserved","subordinateIdentityObserved","pidNamespaceObserved","zeroCapabilitiesObserved","noNewPrivilegesObserved","seccompFilterObserved","resourceLimitsObserved")) and not r["bundleIdentityVerified"] and not r["deploymentAuthorized"]'
 echo LIVE_DELEGATED_EVIDENCE_PASS
+if [[ "${2:-}" == --listener ]];then
+ GC_LISTENER_FIXTURE="$workspace" GC_LISTENER_BUNDLE="$snapshot" "$workspace/listener-test" -test.run '^TestActualBoundListenerFixture$' -test.v
+ echo LIVE_DELEGATED_LISTENER_PASS
+fi
 if [[ "${2:-}" == --local-io ]];then echo ISOLATED_LOOPBACK_AND_TMPFS_PASS;fi
 "$gc" oci stop --runtime runc --id "$id" --experimental
 "$gc" oci delete --runtime runc --id "$id" --experimental

@@ -25,6 +25,15 @@ func localSession(action string, args []string, out io.Writer) error {
 	defer cancel()
 	var report any
 	switch action {
+	case "review-listener-local":
+		if len(args) != 4 {
+			return errors.New("usage: stack review-listener-local SESSION RECEIPT_SHA INSTANCE_ID PORT")
+		}
+		port, err := strconv.Atoi(args[3])
+		if err != nil {
+			return errors.New("invalid TCP port")
+		}
+		report, e = stack.ReviewLocalListener(ctx, args[0], args[1], bin, args[2], port)
 	case "review-confinement-local":
 		if len(args) != 3 {
 			return errors.New("usage: stack review-confinement-local STACK SESSION RECEIPT_SHA")
