@@ -298,6 +298,9 @@ Usage:
   gcontainers image import-layout EXISTING_STORE ABS_LAYOUT INDEX_SHA MANIFEST_SHA SIZE PRIVATE_PARENT [--whiteouts] --experimental
   gcontainers image assemble-manifest EXISTING_STORE SHA256 SIZE PRIVATE_PARENT [--whiteouts] --experimental
   gcontainers image assemble PRIVATE_PARENT (ABS_FILE tar|tar+gzip SHA256 SIZE){1,8} --experimental
+  gcontainers volume prepare-attachment PRIVATE_STORE ID CONTENT_SHA INSTANCE_ID INSTANCE_PLAN_SHA --experimental
+  gcontainers volume review-attachment PRIVATE_STORE RESERVATION_SHA
+  gcontainers volume cancel-attachment PRIVATE_STORE RESERVATION_SHA --experimental
   gcontainers volume review-staging PRIVATE_PARENT
   gcontainers volume review-staged PRIVATE_PARENT STAGE SHA256
   gcontainers volume fingerprint PRIVATE_STORE ID [SHA256]

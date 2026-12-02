@@ -24,6 +24,14 @@ func Fingerprint(ctx context.Context, store, id, pin string) (Verification, erro
 		return empty, e
 	}
 	defer lock.Close()
+	if e = requireNoAttachment(r); e != nil {
+		return empty, e
+	}
+	return fingerprintLocked(ctx, r, store, id, pin)
+}
+
+func fingerprintLocked(ctx context.Context, r *os.Root, store, id, pin string) (Verification, error) {
+	var empty Verification
 	parent, e := r.Stat(".")
 	if e != nil {
 		return empty, e
