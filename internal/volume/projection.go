@@ -119,13 +119,5 @@ func exportAttachment(ctx context.Context, store, pin, instance, plan, parent, n
 		}
 		return ctx.Err()
 	}
-	// Verify the independently reserved content before creating a stage.
-	if e = check(); e != nil {
-		return empty, e
-	}
-	initial, e := copyPayload(ctx, payload, nil)
-	if e != nil || initial.ContentSHA256 != rec.ContentSHA256 {
-		return empty, errors.New("reserved payload no longer matches initial checkpoint")
-	}
 	return publishCopy(ctx, payload, dest, parent, name, rec.ContentSHA256, false, check)
 }

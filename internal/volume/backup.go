@@ -29,6 +29,7 @@ type BackupReport struct {
 	Restored              bool   `json:"restored"`
 	ApplicationConsistent bool   `json:"applicationConsistent"`
 	MountVerified         bool   `json:"mountVerified"`
+	entries               int
 }
 
 func mountIdentity(f *os.File) (uint64, error) {
@@ -232,6 +233,7 @@ func copyPayload(ctx context.Context, src, dst *os.Root) (BackupReport, error) {
 	if e = walk(".", 0); e != nil {
 		return BackupReport{}, e
 	}
+	report.entries = entries
 	report.ContentSHA256 = fmt.Sprintf("sha256:%x", h.Sum(nil))
 	return report, nil
 }
@@ -260,8 +262,14 @@ func verifyCopyReadback(ctx context.Context, src, dst *os.Root, copied BackupRep
 	return ctx.Err()
 }
 
-func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expected string, restore bool, checkSource func() error) (report BackupReport, err error) {
-	if checkSource == nil {
+func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expected string, restore bool, checkSource func() error) (BackupReport, error) {
+	return publishCopyChecked(ctx, src, base, basePath, name, expected, restore, checkSource, checkCopyCapacity)
+}
+
+// The production wrapper always uses an anchored filesystem observation;
+// the injected checker is private and exists for deterministic refusal tests.
+func publishCopyChecked(ctx context.Context, src, base *os.Root, basePath, name, expected string, restore bool, checkSource func() error, capacity func(*os.File, BackupReport, bool) error) (report BackupReport, err error) {
+	if ctx == nil || checkSource == nil || capacity == nil {
 		return report, errors.New("source identity check required")
 	}
 	if e := checkSource(); e != nil {
@@ -272,6 +280,28 @@ func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expect
 	}
 	if _, e := base.Lstat(name); !os.IsNotExist(e) {
 		return report, errors.New("publication target exists or is uncertain")
+	}
+	// Observe the entire source before allocating any destination entry.
+	original, e := copyPayload(ctx, src, nil)
+	if e != nil {
+		return report, e
+	}
+	if expected != "" && original.ContentSHA256 != expected {
+		return report, errors.New("backup content pin mismatch")
+	}
+	parent, e := base.Open(".")
+	if e != nil {
+		return report, e
+	}
+	defer parent.Close()
+	if e = checkAttachmentStore(base, basePath); e != nil {
+		return report, e
+	}
+	if e = capacity(parent, original, false); e != nil {
+		return report, e
+	}
+	if e = ctx.Err(); e != nil {
+		return report, e
 	}
 	var nonce [16]byte
 	if _, e := rand.Read(nonce[:]); e != nil {
@@ -298,11 +328,6 @@ func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expect
 	}()
 	// Persist the staging directory entry before copying any payload. A
 	// killed writer leaves a reserved non-volume name for manual review.
-	parent, e := base.Open(".")
-	if e != nil {
-		return report, e
-	}
-	defer parent.Close()
 	if e = parent.Sync(); e != nil {
 		return report, e
 	}
@@ -327,8 +352,8 @@ func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expect
 	if e != nil {
 		return BackupReport{}, e
 	}
-	if expected != "" && report.ContentSHA256 != expected {
-		return BackupReport{}, errors.New("backup content pin mismatch")
+	if report != original {
+		return BackupReport{}, errors.New("source changed after capacity preflight")
 	}
 	if e = verifyCopyReadback(ctx, src, dst, report); e != nil {
 		return BackupReport{}, e
@@ -350,6 +375,14 @@ func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expect
 		return BackupReport{}, errors.New("volume tree changed")
 	}
 	if e = parent.Sync(); e != nil {
+		return BackupReport{}, e
+	}
+	if e = ctx.Err(); e != nil {
+		return BackupReport{}, e
+	}
+	// Recheck the minimum reserve before publication. This is an
+	// advisory observation, not an allocation or quota guarantee.
+	if e = capacity(parent, original, true); e != nil {
 		return BackupReport{}, e
 	}
 	if e = ctx.Err(); e != nil {
