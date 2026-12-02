@@ -131,10 +131,8 @@ func verifyStackInputIdentity(root *os.Root, file *os.File, initial os.FileInfo,
 		return err
 	}
 	current, err := root.Lstat(name)
-	if err != nil || !os.SameFile(initial, opened) || !os.SameFile(opened, current) ||
-		!opened.Mode().IsRegular() || !current.Mode().IsRegular() ||
-		opened.Size() != initial.Size() || current.Size() != initial.Size() {
-		return errors.New("stack source pathname or size changed during read")
+	if err != nil || !regularinput.SameRevision(initial, opened) || !regularinput.SameRevision(initial, current) {
+		return errors.New("stack source revision changed during read")
 	}
 	return nil
 }
