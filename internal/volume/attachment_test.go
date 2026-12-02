@@ -118,3 +118,41 @@ func TestAttachmentChangedIdentityAndIncompleteMarker(t *testing.T) {
 		t.Fatal("incomplete marker ignored")
 	}
 }
+
+func TestAttachmentStoreAnchorRejectsPathReplacement(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("nonroot")
+	}
+	parent := t.TempDir()
+	store := filepath.Join(parent, "store")
+	if e := os.Mkdir(store, 0700); e != nil {
+		t.Fatal(e)
+	}
+	r, e := open(store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	if e = checkAttachmentStore(r, store); e != nil {
+		t.Fatal(e)
+	}
+	moved := filepath.Join(parent, "moved")
+	if e = os.Rename(store, moved); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Mkdir(store, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e = checkAttachmentStore(r, store); e == nil {
+		t.Fatal("replacement accepted")
+	}
+	if e = os.Remove(store); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink(moved, store); e != nil {
+		t.Fatal(e)
+	}
+	if e = checkAttachmentStore(r, store); e == nil {
+		t.Fatal("symlink alias accepted")
+	}
+}
