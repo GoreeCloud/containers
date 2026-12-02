@@ -62,3 +62,90 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 		t.Fatal("failed backup retained partial tree", e)
 	}
 }
+
+func TestCopyReadbackRejectsChangedSourceOrDestination(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("nonroot")
+	}
+	for _, changed := range []string{"source", "destination"} {
+		t.Run(changed, func(t *testing.T) {
+			ctx := context.Background()
+			srcPath, dstPath := t.TempDir(), t.TempDir()
+			for _, p := range []string{srcPath, dstPath} {
+				if e := os.Chmod(p, 0700); e != nil {
+					t.Fatal(e)
+				}
+			}
+			src, e := os.OpenRoot(srcPath)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer src.Close()
+			dst, e := os.OpenRoot(dstPath)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer dst.Close()
+			if e := os.WriteFile(filepath.Join(srcPath, "data"), []byte("original"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			r, e := copyPayload(ctx, src, dst)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = verifyCopyReadback(ctx, src, dst, r); e != nil {
+				t.Fatal(e)
+			}
+			path := srcPath
+			if changed == "destination" {
+				path = dstPath
+			}
+			if e = os.WriteFile(filepath.Join(path, "data"), []byte("modified"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e = verifyCopyReadback(ctx, src, dst, r); e == nil {
+				t.Fatal("modified payload accepted")
+			}
+		})
+	}
+}
+
+func TestPublishCopyRefusesChangedSourceIdentity(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("nonroot")
+	}
+	ctx := context.Background()
+	srcPath, dstPath := t.TempDir(), t.TempDir()
+	for _, p := range []string{srcPath, dstPath} {
+		if e := os.Chmod(p, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	src, e := os.OpenRoot(srcPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer src.Close()
+	dst, e := os.OpenRoot(dstPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer dst.Close()
+	if e = os.WriteFile(filepath.Join(srcPath, "data"), []byte("original"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	calls := 0
+	_, e = publishCopy(ctx, src, dst, dstPath, "new", "", false, func() error {
+		calls++
+		if calls == 2 {
+			return os.ErrNotExist
+		}
+		return nil
+	})
+	if e == nil || calls != 2 {
+		t.Fatal("changed source accepted", e, calls)
+	}
+	if _, e = os.Lstat(filepath.Join(dstPath, "new")); !os.IsNotExist(e) {
+		t.Fatal("failed copy retained tree", e)
+	}
+}
