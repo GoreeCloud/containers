@@ -275,6 +275,9 @@ func parseLocalReceipt(raw []byte, pin, session, dir string) (localReceipt, erro
 }
 
 type LocalSessionReport struct {
+	NetworkPolicyMatched          bool   `json:"networkPolicyMatched"`
+	NetworkPlanSHA256             string `json:"networkPlanSHA256,omitempty"`
+	ProposedConnections           int    `json:"proposedConnections"`
 	NetworkInterfacesObserved     int    `json:"networkInterfacesObserved"`
 	LoopbackOnlyInstances         int    `json:"loopbackOnlyInstances"`
 	NetworkObservationComplete    bool   `json:"networkObservationComplete"`
@@ -384,7 +387,35 @@ func ReviewLocalNetwork(ctx context.Context, dir, pin, binary string) (LocalSess
 	return manageLocal(ctx, dir, pin, binary, localNetworkReview)
 }
 
+func ReviewLocalNetworkPolicy(ctx context.Context, s Spec, policy, policyPin, dir, pin, binary string) (LocalSessionReport, error) {
+	p, e := CompileNetworkPlan(s, policy, policyPin)
+	if e != nil {
+		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, e
+	}
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localNetworkReview, &p)
+}
+func matchReceiptNetworkPlan(rec localReceipt, p InstanceNetworkPlan) error {
+	if rec.PlanSHA256 != p.InstancePlanSHA256 || len(rec.Bindings) != len(p.Instances) || !imagePattern.MatchString(p.NetworkPlanSHA256) {
+		return errors.New("network plan does not match receipt instance plan")
+	}
+	seen := map[string]bool{}
+	for _, id := range p.Instances {
+		if _, ok := rec.Bindings[id]; !ok || seen[id] {
+			return errors.New("network plan instance set differs from receipt")
+		}
+		seen[id] = true
+	}
+	for _, c := range p.Connections {
+		if !seen[c.FromInstance] || !seen[c.ToInstance] {
+			return errors.New("network plan connection not in receipt")
+		}
+	}
+	return nil
+}
 func manageLocal(ctx context.Context, dir, pin, binary string, action localSessionAction) (LocalSessionReport, error) {
+	return manageLocalWithPolicy(ctx, dir, pin, binary, action, nil)
+}
+func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan) (LocalSessionReport, error) {
 	stop := action == localStop || action == localResumeStop
 	terminal := action == localReviewCleanup || action == localReleaseCleanup
 	applyTerminal := action == localReleaseCleanup
@@ -440,6 +471,14 @@ func manageLocal(ctx context.Context, dir, pin, binary string, action localSessi
 	rec, e := parseLocalReceipt(raw, pin, session, dir)
 	if e != nil {
 		return r, e
+	}
+	if policy != nil {
+		if action != localNetworkReview {
+			return r, errors.New("network policy requires read-only review")
+		}
+		if e = matchReceiptNetworkPlan(rec, *policy); e != nil {
+			return r, e
+		}
 	}
 	mapping, e := acquireMappingStore(ctx, rec.Mapping.Store, filepath.Dir(dir))
 	if e != nil {
@@ -642,6 +681,14 @@ func manageLocal(ctx context.Context, dir, pin, binary string, action localSessi
 		r.NetworkObservationComplete = true
 		r.BindingsObserved = true
 		r.RecoveryReviewRequired = loopback != r.Expected
+		if policy != nil {
+			if r.RecoveryReviewRequired {
+				return r, errors.New("unexpected existing interfaces; preserve review evidence")
+			}
+			r.NetworkPolicyMatched = true
+			r.NetworkPlanSHA256 = policy.NetworkPlanSHA256
+			r.ProposedConnections = len(policy.Connections)
+		}
 		return r, nil
 	}
 	r.BindingsObserved = true
