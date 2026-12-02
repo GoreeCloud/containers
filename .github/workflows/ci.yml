@@ -22,6 +22,8 @@ jobs:
           cache: false
       - name: Format
         run: test -z "$(gofmt -l cmd internal)"
+      - name: Test privacy-minimized incumbent census (synthetic only)
+        run: python3 -B scripts/test-docker-migration-census.py -v
       - name: Test race and coverage
         run: go test -race -cover ./...
       - name: Critical fail-closed admission regressions
