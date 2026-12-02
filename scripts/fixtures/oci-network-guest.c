@@ -28,12 +28,32 @@ int main(void) {
     alarm(25);
     int allow=listener(15432),deny=listener(15433);
     if(allow<0||deny<0)return 5;
+#ifdef GC_HTTP_FIXTURE
+    const char request[]="GET /ready HTTP/1.1\r\nHost: fixture\r\nConnection: close\r\n\r\n";
+    const char *responses[]={
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 7\r\nConnection: close\r\n\r\nwaiting",
+        "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nwrong!!",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready"
+    };
+    for(int i=0;i<3;i++){
+        int peer=accept4(allow,0,0,SOCK_CLOEXEC);
+        if(peer<0)return 10;
+        char buf[sizeof request-1];size_t n=0;
+        while(n<sizeof buf){ssize_t got=read(peer,buf+n,sizeof buf-n);if(got<=0)return 11;n+=(size_t)got;}
+        if(memcmp(buf,request,sizeof buf))return 12;
+        const char *r=responses[i];size_t left=strlen(r);
+        while(left){ssize_t sent=write(peer,r,left);if(sent<=0)return 13;r+=sent;left-=(size_t)sent;}
+        close(peer);
+    }
+#else
     int peer=accept4(allow,0,0,SOCK_CLOEXEC);
     if(peer<0)return 6;
     const char msg[]="goreecloud-oci-net";
     char buf[sizeof msg];size_t n=0;
     while(n<sizeof buf){ssize_t got=read(peer,buf+n,sizeof buf-n);if(got<=0)return 7;n+=(size_t)got;}
     if(memcmp(msg,buf,sizeof msg)||write(peer,msg,sizeof msg)!=(ssize_t)sizeof msg)return 8;
-    close(peer);close(deny);close(allow);
+    close(peer);
+#endif
+    close(deny);close(allow);
     return 0;
 }

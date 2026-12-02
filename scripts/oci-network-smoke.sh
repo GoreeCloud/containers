@@ -2,7 +2,7 @@
 # First-party fixed synthetic OCI fixture; no production or host interfaces.
 set -euo pipefail
 umask 077
-[[ "$#" == 1 && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && "$2" == --http ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 runc=/usr/local/bin/runc
 [[ "$(stat -c %u "$runc")" == 0 ]]
@@ -15,7 +15,10 @@ trap 'echo "Fixture incomplete; preserve $w; guest self-expires; no forced remov
 export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$w/runtime"
 mkdir -m700 "$w/state"
-gcc -static -O2 -Wall -Wextra -Werror scripts/fixtures/oci-network-guest.c -o "$w/bundle/rootfs/bin/probe"
+mode=echo
+flags=()
+if [[ "${2:-}" == --http ]];then mode=http;flags=(-DGC_HTTP_FIXTURE);fi
+gcc -static -O2 -Wall -Wextra -Werror "${flags[@]}" scripts/fixtures/oci-network-guest.c -o "$w/bundle/rootfs/bin/probe"
 python3 - "$w/bundle/config.json" <<'PY'
 import json,pathlib,sys
 p=pathlib.Path(sys.argv[1]);s=json.loads(p.read_text())
@@ -28,9 +31,9 @@ state="$XDG_RUNTIME_DIR/goreecloud-containers"
 "$w/gcontainers" oci create --runtime runc --id gc-network-fixture --bundle "$w/bundle" --experimental
 "$w/gcontainers" oci start --runtime runc --id gc-network-fixture --experimental
 "$runc" --root "$state" state gc-network-fixture > "$w/running.json"
-python3 - "$w" "$state" "$PWD/scripts/oci-network-peer.py" <<'PYHOST'
+python3 - "$w" "$state" "$PWD/scripts/oci-network-peer.py" "$mode" <<'PYHOST'
 import json,os,pathlib,re,subprocess,sys
-w,state,helper=map(pathlib.Path,sys.argv[1:])
+w,state,helper=map(pathlib.Path,sys.argv[1:4]);mode=sys.argv[4];assert mode in ("echo","http")
 runc="/usr/local/bin/runc"
 original=json.loads((w/"running.json").read_text())
 assert original["id"]=="gc-network-fixture" and original["status"]=="running" and original["bundle"]==str(w/"bundle")
@@ -61,7 +64,7 @@ try:
     verify();assert generation()==first
     # Pass pinned namespace descriptors instead of a mutable PID path.
     # The joined helper independently verifies both exact namespace IDs.
-    subprocess.run(["/usr/bin/nsenter","--preserve-credentials","--user=/proc/self/fd/"+str(fds[0]),"--net=/proc/self/fd/"+str(fds[1]),"--","/usr/bin/python3","-I",str(helper),"--configure",host[0],host[1],guest[0],guest[1],str(os.getuid())],pass_fds=tuple(fds),timeout=15,check=True,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"})
+    subprocess.run(["/usr/bin/nsenter","--preserve-credentials","--user=/proc/self/fd/"+str(fds[0]),"--net=/proc/self/fd/"+str(fds[1]),"--","/usr/bin/python3","-I",str(helper),"--configure",host[0],host[1],guest[0],guest[1],str(os.getuid()),mode],pass_fds=tuple(fds),timeout=15,check=True,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"})
     assert host==[os.readlink("/proc/self/ns/"+kind) for kind in ("user","net")]
 finally:
     for fd in fds:os.close(fd)
