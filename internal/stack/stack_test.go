@@ -224,3 +224,34 @@ func TestStackLoadDetectsChangedOrOverlargeFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStackInputRevisionRejectsInPlaceEdit(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "stack.json")
+	if e := os.WriteFile(name, []byte("original"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	before, e := root.Lstat("stack.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	f, e := root.Open("stack.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	if e = os.WriteFile(name, []byte("modified"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chtimes(name, before.ModTime(), before.ModTime()); e != nil {
+		t.Fatal(e)
+	}
+	if e = verifyStackInputIdentity(root, f, before, "stack.json"); e == nil {
+		t.Fatal("same-length edit accepted")
+	}
+}

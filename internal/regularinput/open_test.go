@@ -50,3 +50,33 @@ func TestOpenRejectsSubstitution(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenRejectsSameLengthRewrite(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "input")
+	if e := os.WriteFile(name, []byte("original"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	before, e := root.Lstat("input")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(name, []byte("modified"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chtimes(name, before.ModTime(), before.ModTime()); e != nil {
+		t.Fatal(e)
+	}
+	f, e := Open(root, "input", before)
+	if f != nil {
+		f.Close()
+	}
+	if e == nil {
+		t.Fatal("same-length rewrite admitted")
+	}
+}
