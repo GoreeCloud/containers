@@ -31,9 +31,10 @@ type ExerciseInput struct {
 	Whiteouts        bool   `json:"whiteouts"`
 }
 type ExerciseAdmission struct {
-	PlanSHA256                   string          `json:"planSHA256"`
-	DependencyHealthHelperSHA256 string          `json:"dependencyHealthHelperSHA256,omitempty"`
-	Instances                    []ExerciseInput `json:"instances"`
+	PlanSHA256                   string            `json:"planSHA256"`
+	DependencyHealthHelperSHA256 string            `json:"dependencyHealthHelperSHA256,omitempty"`
+	Instances                    []ExerciseInput   `json:"instances"`
+	SupervisorPolicy             *SupervisorPolicy `json:"supervisorPolicy,omitempty"`
 }
 type ExerciseReview struct {
 	DependencyHealthRequired bool   `json:"dependencyHealthRequired,omitempty"`
@@ -96,6 +97,9 @@ func parseExercise(s Spec, raw []byte, pin string) (ExerciseAdmission, InstanceP
 		if _, e = dependencyHealthProfiles(p); e != nil {
 			return a, p, e
 		}
+	}
+	if a.SupervisorPolicy != nil && !a.SupervisorPolicy.valid() {
+		return a, p, errors.New("supervisor policy requires 1–2 attempts and 1–300 seconds cooldown")
 	}
 	expected := map[string]bool{}
 	var cpu, mem int64

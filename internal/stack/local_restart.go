@@ -15,19 +15,21 @@ type restartReview struct {
 	checkInputs              func(context.Context) error
 	expectedStoppedSet       string
 	budgetUsed               int
+	policy                   *SupervisorPolicy
 }
 
 type RestartReport struct {
-	OldReceiptSHA256       string         `json:"oldReceiptSHA256"`
-	PreparationVerified    bool           `json:"preparationVerified"`
-	OldCleanupVerified     bool           `json:"oldCleanupVerified"`
-	NewGeneration          ExerciseReport `json:"newGeneration"`
-	Restarted              bool           `json:"restarted"`
-	RecoveryReviewRequired bool           `json:"recoveryReviewRequired"`
-	AutoRestart            bool           `json:"autoRestart"`
-	SupervisorBudgetUsed   int            `json:"supervisorBudgetUsed,omitempty"`
-	SupervisorBudgetLimit  int            `json:"supervisorBudgetLimit,omitempty"`
-	DeploymentAuthorized   bool           `json:"deploymentAuthorized"`
+	OldReceiptSHA256          string         `json:"oldReceiptSHA256"`
+	PreparationVerified       bool           `json:"preparationVerified"`
+	OldCleanupVerified        bool           `json:"oldCleanupVerified"`
+	NewGeneration             ExerciseReport `json:"newGeneration"`
+	Restarted                 bool           `json:"restarted"`
+	RecoveryReviewRequired    bool           `json:"recoveryReviewRequired"`
+	AutoRestart               bool           `json:"autoRestart"`
+	SupervisorBudgetUsed      int            `json:"supervisorBudgetUsed,omitempty"`
+	SupervisorBudgetLimit     int            `json:"supervisorBudgetLimit,omitempty"`
+	SupervisorCooldownSeconds int            `json:"supervisorCooldownSeconds,omitempty"`
+	DeploymentAuthorized      bool           `json:"deploymentAuthorized"`
 }
 
 // RestartFailedLocal performs at most one explicitly requested whole-stack
@@ -42,11 +44,11 @@ func restartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir,
 	if ctx == nil {
 		return r, errors.New("context required")
 	}
-	_, p, _, e := LoadExercise(s, admission, pin)
+	admitted, p, _, e := LoadExercise(s, admission, pin)
 	if e != nil {
 		return r, e
 	}
-	guard := &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping, expectedStoppedSet: expectedStoppedSet}
+	guard := &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping, expectedStoppedSet: expectedStoppedSet, policy: admitted.SupervisorPolicy}
 	guard.checkInputs = func(c context.Context) error {
 		a, current, _, err := LoadExercise(s, admission, pin)
 		if err != nil || current.PlanSHA256 != guard.plan {
@@ -126,6 +128,10 @@ func restartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir,
 	if expectedStoppedSet != "" {
 		r.SupervisorBudgetLimit = supervisorBudgetLimit
 		r.SupervisorBudgetUsed = guard.budgetUsed
+		if guard.policy != nil {
+			r.SupervisorBudgetLimit = guard.policy.MaxAttempts
+			r.SupervisorCooldownSeconds = guard.policy.CooldownSeconds
+		}
 	}
 	r.OldCleanupVerified = old.CleanupVerified
 	if e != nil || !old.CleanupVerified || old.RecoveryReviewRequired {
