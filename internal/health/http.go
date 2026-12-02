@@ -32,6 +32,8 @@ type Observation struct {
 	BodyMatched      bool `json:"bodyMatched"`
 }
 
+func (p HTTPExpectation) Validate() error { return p.validate() }
+
 func (p HTTPExpectation) validate() error {
 	if !pathPattern.MatchString(p.Path) || strings.Contains(p.Path, "//") || !digestPattern.MatchString(p.BodySHA256) || p.Timeout < 100*time.Millisecond || p.Timeout > 5*time.Second {
 		return errors.New("invalid bounded HTTP expectation")

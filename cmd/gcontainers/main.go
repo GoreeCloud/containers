@@ -40,6 +40,11 @@ func run(args []string, out io.Writer) error {
 		return err
 	case "help", "--help", "-h":
 		return usage(out)
+	case "__active-health-child":
+		if len(args) != 1 {
+			return errors.New("invalid health child invocation")
+		}
+		return engine.RunActiveHealthChild(os.Stdin, out)
 	case "__kernel-probe-child":
 		if len(args) != 1 {
 			return errors.New("kernel probe child takes no arguments")
@@ -159,7 +164,7 @@ func run(args []string, out io.Writer) error {
 			}
 			return json.NewEncoder(out).Encode(report)
 		}
-		if len(args) > 1 && (args[1] == "start-local" || args[1] == "restart-failed-local" || args[1] == "supervise-local" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "review-confinement-local" || args[1] == "review-listener-local" || args[1] == "review-network-policy-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
+		if len(args) > 1 && (args[1] == "start-local" || args[1] == "restart-failed-local" || args[1] == "supervise-local" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "review-confinement-local" || args[1] == "review-listener-local" || args[1] == "probe-health-local" || args[1] == "review-network-policy-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
 			return localSession(args[1], args[2:], out)
 		}
 		if len(args) > 1 && args[1] == "audit-session" {
@@ -343,6 +348,7 @@ Usage:
   gcontainers stack finalize-start SESSION RECEIPT_SHA --experimental
   gcontainers stack watch-local SESSION RECEIPT_SHA SAMPLES INTERVAL_SECONDS
   gcontainers stack review-network-policy-local STACK POLICY POLICY_SHA SESSION RECEIPT_SHA
+  gcontainers stack probe-health-local STACK SESSION RECEIPT_SHA INSTANCE_ID NSENTER_SHA --experimental
   gcontainers stack review-listener-local SESSION RECEIPT_SHA INSTANCE_ID PORT
   gcontainers stack review-confinement-local STACK SESSION RECEIPT_SHA
   gcontainers stack review-network-local SESSION RECEIPT_SHA

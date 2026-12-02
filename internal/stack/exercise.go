@@ -371,8 +371,15 @@ func checkExerciseBundle(s *bundle.Spec, i Instance) (uint32, uint32, error) {
 		return 0, 0, errors.New("restricted exercise process policy")
 	}
 	// Exact subset of the reviewed isolated fixture's syscall allowlist.
-	// No socket, IPC, signals to other processes or process creation.
+	// No outbound connect, IPC, signals to other processes or process creation.
+	// The optional pinned loopback HTTP profile allows only the server subset.
 	allowed := strings.Fields("execve read write close exit exit_group brk mmap mprotect munmap arch_prctl set_tid_address set_robust_list rseq prlimit64 getrandom readlink readlinkat openat newfstatat fstat fstatfs getdents64 lseek getpid getuid getgid geteuid getegid prctl capget rt_sigaction rt_sigprocmask rt_sigreturn clock_nanosleep nanosleep clock_gettime gettid futex fcntl getcwd statx access faccessat2")
+	if i.HTTPHealth != nil {
+		if e := i.HTTPHealth.validate(); e != nil {
+			return 0, 0, e
+		}
+		allowed = append(allowed, "socket", "bind", "listen", "accept4")
+	}
 	known := map[string]bool{}
 	for _, n := range allowed {
 		known[n] = true

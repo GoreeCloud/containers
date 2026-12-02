@@ -16,6 +16,7 @@ type PreflightReport struct {
 	ManualReviewRequired             bool                     `json:"manualReviewRequired"`
 	SensitivePolicyReviewRequired    bool                     `json:"sensitivePolicyReviewRequired"`
 	SecretReferenceChangeCount       int                      `json:"secretReferenceChangeCount"`
+	HealthProfileChangeCount         int                      `json:"healthProfileChangeCount"`
 	ImageReferenceChangeCount        int                      `json:"imageReferenceChangeCount"`
 	ImageProvenanceVerified          bool                     `json:"imageProvenanceVerified"`
 	GoreeCloudIdentityReviewRequired bool                     `json:"goreeCloudIdentityReviewRequired"`
@@ -88,6 +89,16 @@ func ReviewPreflight(before, after Spec, expected string, budget ResourceBudget)
 		result.WardveilReviewRequired = true
 		result.ManualReviewRequired = true
 		result.Blockers = append(result.Blockers, "image reference changes require Wardveil source/provenance and GoreeShield privacy review")
+	}
+	// Explicit health admission changes affect privacy and cybersecurity.
+	result.HealthProfileChangeCount = countChangedHealthProfiles(before, after)
+	if result.HealthProfileChangeCount > 0 {
+		result.SensitivePolicyReviewRequired = true
+		result.GoreeCloudIdentityReviewRequired = true
+		result.GoreeShieldReviewRequired = true
+		result.WardveilReviewRequired = true
+		result.ManualReviewRequired = true
+		result.Blockers = append(result.Blockers, "HTTP health profile changes require GoreeCloud Identity, GoreeShield and Wardveil review")
 	}
 	// Any real stack change needs an authenticated GoreeCloud Identity
 	// operator grant. Offline source/budget checks never supply that grant.
@@ -166,4 +177,30 @@ func countChangedImageReferenceServices(before, after Spec) int {
 		}
 	}
 	return changed
+}
+
+func countChangedHealthProfiles(before, after Spec) int {
+	a, b := map[string]HTTPHealth{}, map[string]HTTPHealth{}
+	for _, s := range before.Services {
+		if s.HTTPHealth != nil {
+			a[s.Name] = *s.HTTPHealth
+		}
+	}
+	for _, s := range after.Services {
+		if s.HTTPHealth != nil {
+			b[s.Name] = *s.HTTPHealth
+		}
+	}
+	n := 0
+	for k, v := range a {
+		if next, ok := b[k]; !ok || v != next {
+			n++
+		}
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			n++
+		}
+	}
+	return n
 }

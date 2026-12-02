@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/GoreeCloud/containers/internal/health"
 	"github.com/GoreeCloud/containers/internal/jsonkey"
 	"github.com/GoreeCloud/containers/internal/regularinput"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"time"
 )
 
 const MaxBytes int64 = 1 << 20
@@ -33,12 +35,29 @@ type Spec struct {
 	} `json:"metadata"`
 	Services []Service `json:"services"`
 }
+
+// HTTPHealth explicitly admits only a private loopback response observation.
+type HTTPHealth struct {
+	Port       int    `json:"port"`
+	Path       string `json:"path"`
+	BodySHA256 string `json:"bodySHA256"`
+	TimeoutMS  int    `json:"timeoutMS"`
+}
+
+func (p HTTPHealth) validate() error {
+	if p.Port < 1024 || p.Port > 65535 || p.TimeoutMS < 100 || p.TimeoutMS > 5000 {
+		return errors.New("invalid HTTP health bounds")
+	}
+	return (health.HTTPExpectation{Path: p.Path, BodySHA256: p.BodySHA256, Timeout: time.Duration(p.TimeoutMS) * time.Millisecond}).Validate()
+}
+
 type Service struct {
-	Name       string   `json:"name"`
-	Image      string   `json:"image"`
-	Replicas   int      `json:"replicas"`
-	DependsOn  []string `json:"dependsOn"`
-	SecretRefs []string `json:"secretRefs"`
+	Name       string      `json:"name"`
+	Image      string      `json:"image"`
+	Replicas   int         `json:"replicas"`
+	DependsOn  []string    `json:"dependsOn"`
+	SecretRefs []string    `json:"secretRefs"`
+	HTTPHealth *HTTPHealth `json:"httpHealth,omitempty"`
 	Resources  struct {
 		CPUMilli    int64 `json:"cpuMilli"`
 		MemoryBytes int64 `json:"memoryBytes"`
@@ -177,6 +196,11 @@ func Validate(s Spec) error {
 		}
 		if !service.Security.RunAsNonRoot || !service.Security.ReadOnlyRootFilesystem || service.Security.Network != "isolated" {
 			return errors.New("service requires nonroot, readonly filesystem and isolated network")
+		}
+		if service.HTTPHealth != nil {
+			if e := service.HTTPHealth.validate(); e != nil {
+				return e
+			}
 		}
 		if len(service.SecretRefs) > 32 || len(service.DependsOn) > 32 {
 			return errors.New("too many service references")
