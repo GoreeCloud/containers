@@ -976,12 +976,39 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if !stop {
 		return r, nil
 	}
+	var verifySupervisorAttempt func() error
 	if action == localRestartStop {
 		if r.Stopped < 1 || r.Running+r.Stopped != r.Expected || !r.BindingsObserved {
 			return r, errors.New("restart requires verified stopped original guest")
 		}
 		if restart.expectedStoppedSet != "" && restart.expectedStoppedSet != r.stoppedSetKey {
 			return r, errors.New("supervised stopped set changed; no restart")
+		}
+		if restart.expectedStoppedSet != "" {
+			// The session and mapping leases are already held. Consume
+			// this generation's automatic attempt before preparation.
+			// An incomplete marker also prevents replay.
+			if _, e = root.Lstat(supervisorAttemptName); !os.IsNotExist(e) {
+				return r, errors.New("supervisor attempt already recorded or uncertain; manual recovery review required")
+			}
+			budgetCheck, used, err := consumeSupervisorBudget(ctx, lease.root, pin, restart.expectedStoppedSet)
+			restart.budgetUsed = used
+			if err != nil {
+				return r, err
+			}
+			attemptCheck, err := recordSupervisorAttempt(ctx, root, pin, restart.expectedStoppedSet)
+			if err != nil {
+				return r, err
+			}
+			verifySupervisorAttempt = func() error {
+				if err := lease.check(); err != nil {
+					return err
+				}
+				if err := budgetCheck(); err != nil {
+					return err
+				}
+				return attemptCheck()
+			}
 		}
 		if e = restart.checkInputs(ctx); e != nil {
 			return r, e
@@ -1022,6 +1049,11 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 
 	}
+	if verifySupervisorAttempt != nil {
+		if e = verifySupervisorAttempt(); e != nil {
+			return r, e
+		}
+	}
 	// Durable intent before first signal, never automatically resume on failure.
 	r.RecoveryReviewRequired = true
 	var f *os.File
@@ -1059,6 +1091,11 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 		if e := checkIntent(); e != nil {
 			return e
+		}
+		if verifySupervisorAttempt != nil {
+			if e := verifySupervisorAttempt(); e != nil {
+				return e
+			}
 		}
 		return checkLog()
 	}

@@ -14,6 +14,7 @@ type restartReview struct {
 	plan, admission, mapping string
 	checkInputs              func(context.Context) error
 	expectedStoppedSet       string
+	budgetUsed               int
 }
 
 type RestartReport struct {
@@ -24,6 +25,8 @@ type RestartReport struct {
 	Restarted              bool           `json:"restarted"`
 	RecoveryReviewRequired bool           `json:"recoveryReviewRequired"`
 	AutoRestart            bool           `json:"autoRestart"`
+	SupervisorBudgetUsed   int            `json:"supervisorBudgetUsed,omitempty"`
+	SupervisorBudgetLimit  int            `json:"supervisorBudgetLimit,omitempty"`
 	DeploymentAuthorized   bool           `json:"deploymentAuthorized"`
 }
 
@@ -120,6 +123,10 @@ func restartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir,
 		return c.Err()
 	}
 	old, e := manageLocalWithPolicy(ctx, dir, receipt, binary, localRestartStop, nil, nil, nil, guard)
+	if expectedStoppedSet != "" {
+		r.SupervisorBudgetLimit = supervisorBudgetLimit
+		r.SupervisorBudgetUsed = guard.budgetUsed
+	}
 	r.OldCleanupVerified = old.CleanupVerified
 	if e != nil || !old.CleanupVerified || old.RecoveryReviewRequired {
 		return r, errors.Join(e, errors.New("original generation cleanup not verified; review required"))

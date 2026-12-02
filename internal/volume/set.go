@@ -113,15 +113,6 @@ func CopySet(ctx context.Context, source, pin, parent, name string, restore bool
 	if e != nil || dn >= MaxVolumes {
 		return empty, errors.New("destination parent unavailable or full")
 	}
-	// The full store is hashed before writing, so an incorrect pin never
-	// allocates staging. publishCopy independently checks it again.
-	original, e := copyPayload(ctx, src, nil)
-	if e != nil {
-		return empty, e
-	}
-	if original.ContentSHA256 != pin {
-		return empty, errors.New("volume set digest mismatch")
-	}
 	check := func() error { return checkSet(ctx, src, source, before, n) }
 	r, e := publishCopy(ctx, src, dst, parent, name, pin, restore, check)
 	if e != nil {
