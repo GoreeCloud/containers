@@ -18,6 +18,7 @@ import (
 )
 
 const maxBackupEntries = 4096
+const maxBackupDepth = 64
 const maxBackupBytes int64 = 256 << 20
 
 type BackupReport struct {
@@ -77,6 +78,20 @@ func samePayload(a, b os.FileInfo) bool {
 	return a.Sys().(*syscall.Stat_t).Ctim == b.Sys().(*syscall.Stat_t).Ctim
 }
 
+// Check cancellation between bounded reads; a blocked filesystem read
+// itself is not made interruptible by this wrapper.
+type cancellablePayloadReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r cancellablePayloadReader) Read(p []byte) (int, error) {
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	return r.reader.Read(p)
+}
+
 // Copy a quiesced, owner-private regular-file/directory subset. The digest
 // covers normalized private modes, relative names, lengths and bytes. Never
 // follow links, cross open-file mount boundaries or copy extended metadata.
@@ -95,8 +110,11 @@ func copyPayload(ctx context.Context, src, dst *os.Root) (BackupReport, error) {
 	}
 	h := sha256.New()
 	entries := 0
-	var walk func(string) error
-	walk = func(rel string) error {
+	var walk func(string, int) error
+	walk = func(rel string, depth int) error {
+		if depth > maxBackupDepth {
+			return errors.New("volume traversal depth bound exceeded")
+		}
 		if e := ctx.Err(); e != nil {
 			return e
 		}
@@ -137,7 +155,7 @@ func copyPayload(ctx context.Context, src, dst *os.Root) (BackupReport, error) {
 			sort.Strings(names)
 			fmt.Fprintf(h, "d:%d:%s\n", len(rel), rel)
 			for _, n := range names {
-				if e = walk(filepath.Join(rel, n)); e != nil {
+				if e = walk(filepath.Join(rel, n), depth+1); e != nil {
 					return e
 				}
 			}
@@ -186,7 +204,10 @@ func copyPayload(ctx context.Context, src, dst *os.Root) (BackupReport, error) {
 			target = io.MultiWriter(out, h)
 		}
 		fmt.Fprintf(h, "f:%d:%s:600:%d\n", len(rel), rel, info.Size())
-		n, e := io.CopyN(target, in, info.Size())
+		n, e := io.CopyN(target, cancellablePayloadReader{ctx: ctx, reader: in}, info.Size())
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if e != nil || n != info.Size() {
 			return errors.New("volume file changed or truncated")
 		}
@@ -208,7 +229,7 @@ func copyPayload(ctx context.Context, src, dst *os.Root) (BackupReport, error) {
 		report.Bytes += n
 		return ctx.Err()
 	}
-	if e = walk("."); e != nil {
+	if e = walk(".", 0); e != nil {
 		return BackupReport{}, e
 	}
 	report.ContentSHA256 = fmt.Sprintf("sha256:%x", h.Sum(nil))
