@@ -101,7 +101,7 @@ PYLOCAL
  "$gc" stack watch-local "$session" "$receipt" 2 1 | python3 -c 'import json,sys;r=[json.loads(l) for l in sys.stdin];assert len(r)==2 and all(s["allRunningObserved"] and s["bindingsObserved"] and not s["healthVerified"] and not s["autoRestart"] for s in r)'
  if "$gc" stack watch-local "$session" "$receipt" 31 1;then exit 1;fi
  echo RECEIPT_BOUND_WATCH_PASS
- "$gc" stack review-network-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["networkObservationComplete"] and r["networkInterfacesObserved"]==3 and r["loopbackOnlyInstances"]==3 and r["bindingsObserved"] and not r["networkEnforced"] and not r["deploymentAuthorized"]'
+ "$gc" stack review-network-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["networkObservationComplete"] and r["distinctNetworkNamespacesObserved"]==3 and r["networkInterfacesObserved"]==3 and r["loopbackOnlyInstances"]==3 and r["bindingsObserved"] and not r["networkEnforced"] and not r["deploymentAuthorized"]'
  echo RECEIPT_BOUND_NETWORK_OBSERVATION_PASS
  python3 - "$workspace" <<'PYPOLICY'
 import json,pathlib,sys
