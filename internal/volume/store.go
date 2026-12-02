@@ -209,3 +209,44 @@ func lockStore(ctx context.Context, r *os.Root, mode int) (*os.File, error) {
 		}
 	}
 }
+
+// lockCopyParents acquires a shared source and exclusive destination lock in
+// ascending anchored (device,inode) order, regardless of request direction.
+// Refuse aliased roots before flock; no path-based lock ordering.
+func lockCopyParents(ctx context.Context, source, destination *os.Root) (func(), error) {
+	if ctx == nil || source == nil || destination == nil {
+		return nil, errors.New("two private roots required")
+	}
+	a, e := source.Stat(".")
+	if e != nil {
+		return nil, e
+	}
+	b, e := destination.Stat(".")
+	if e != nil {
+		return nil, e
+	}
+	if !privateDir(a) || !privateDir(b) || os.SameFile(a, b) {
+		return nil, errors.New("distinct private copy roots required")
+	}
+	x, ok := a.Sys().(*syscall.Stat_t)
+	y, ok2 := b.Sys().(*syscall.Stat_t)
+	if !ok || !ok2 {
+		return nil, errors.New("copy root identity unavailable")
+	}
+	first, second := source, destination
+	firstMode, secondMode := syscall.LOCK_SH, syscall.LOCK_EX
+	if x.Dev > y.Dev || (x.Dev == y.Dev && x.Ino > y.Ino) {
+		first, second = second, first
+		firstMode, secondMode = secondMode, firstMode
+	}
+	one, e := lockStore(ctx, first, firstMode)
+	if e != nil {
+		return nil, e
+	}
+	two, e := lockStore(ctx, second, secondMode)
+	if e != nil {
+		one.Close()
+		return nil, e
+	}
+	return func() { two.Close(); one.Close() }, nil
+}
