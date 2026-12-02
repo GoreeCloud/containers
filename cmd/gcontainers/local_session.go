@@ -25,6 +25,15 @@ func localSession(action string, args []string, out io.Writer) error {
 	defer cancel()
 	var report any
 	switch action {
+	case "review-network-policy-local":
+		if len(args) != 5 {
+			return errors.New("usage: stack review-network-policy-local STACK POLICY POLICY_SHA SESSION RECEIPT_SHA")
+		}
+		s, err := stack.Load(args[0])
+		if err != nil {
+			return err
+		}
+		report, e = stack.ReviewLocalNetworkPolicy(ctx, s, args[1], args[2], args[3], args[4], bin)
 	case "review-network-local":
 		if len(args) != 2 {
 			return errors.New("usage: stack review-network-local SESSION RECEIPT_SHA")

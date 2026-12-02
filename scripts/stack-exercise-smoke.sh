@@ -103,6 +103,15 @@ PYLOCAL
  echo RECEIPT_BOUND_WATCH_PASS
  "$gc" stack review-network-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["networkObservationComplete"] and r["networkInterfacesObserved"]==3 and r["loopbackOnlyInstances"]==3 and r["bindingsObserved"] and not r["networkEnforced"] and not r["deploymentAuthorized"]'
  echo RECEIPT_BOUND_NETWORK_OBSERVATION_PASS
+ python3 - "$workspace" <<'PYPOLICY'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);plan=json.loads((p/"plan.json").read_text())
+(p/"network-policy.json").write_text(json.dumps(dict(apiVersion="goreecloud.containers/v1alpha1",kind="ServiceNetworkPolicy",stackSHA256=plan["specSHA256"],rules=[{"from":"api","to":"db","protocol":"tcp","port":5432}])))
+PYPOLICY
+ policy_pin="sha256:$(sha256sum "$workspace/network-policy.json" | cut -d' ' -f1)"
+ "$gc" stack review-network-policy-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["networkPolicyMatched"] and r["proposedConnections"]==2 and r["networkObservationComplete"] and not r["networkEnforced"] and not r["deploymentAuthorized"]'
+ if "$gc" stack review-network-policy-local "$workspace/stack.json" "$workspace/network-policy.json" "sha256:$(printf '%064d' 0)" "$session" "$receipt";then exit 1;fi
+ echo RECEIPT_BOUND_POLICY_MATCH_PASS
 
  if [[ "${2:-}" == --abrupt-guest ]];then
   # Induce actual unexpected termination of just the first reverse-wave
