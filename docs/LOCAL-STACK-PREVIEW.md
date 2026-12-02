@@ -94,3 +94,7 @@ Private session receipt, startup log and stop intent now compare inode, mode, si
 ### Terminal cleanup reservation recovery
 
 `stack review-cleanup SESSION RECEIPT_SHA` and `stack release-cleanup SESSION RECEIPT_SHA --experimental` require both original reservations still present, independently pinned receipt, exact stop and terminal cleanup markers, complete startup evidence, empty repeated runtime inventory and verified absence of every original process generation. Review preserves reservations. Explicit release removes only the verified reservations, never invokes stop/delete or clears a pending marker. A crash after one reservation is released remains manual review; replay, live guests, wrong pins and ambiguous evidence refuse. The isolated fixture simulates this window, not an actual crash or reboot.
+
+### Abrupt synthetic guest interruption
+
+Run the explicitly nonproduction fixture `bash scripts/stack-exercise-smoke.sh --execute --abrupt-guest` only on the qualified laptop with the pinned runtime. It deliberately terminates one receipt-bound synthetic guest through its isolated runtime root, independently checks the remaining two live guests and one stopped guest, rejects a liveness watch without restarting, retains reservations until explicit receipt-bound cleanup, then verifies reservation release. No host PID targeting, production workload, forced deletion, runtime journal removal, automatic restart, daemon crash or power-loss claim.

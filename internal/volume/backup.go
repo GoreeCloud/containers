@@ -267,25 +267,46 @@ func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expect
 	if e := checkSource(); e != nil {
 		return report, e
 	}
-	if e := base.Mkdir(name, 0700); e != nil {
+	if !validID.MatchString(name) {
+		return report, errors.New("invalid publication name")
+	}
+	if _, e := base.Lstat(name); !os.IsNotExist(e) {
+		return report, errors.New("publication target exists or is uncertain")
+	}
+	var nonce [16]byte
+	if _, e := rand.Read(nonce[:]); e != nil {
 		return report, e
 	}
-	before, e := base.Lstat(name)
+	stage := fmt.Sprintf(".gc-copy-%x", nonce[:])
+	if e := base.Mkdir(stage, 0700); e != nil {
+		return report, e
+	}
+	before, e := base.Lstat(stage)
 	if e != nil {
 		return report, e
 	}
 	keep := false
 	defer func() {
 		if !keep {
-			current, e := base.Lstat(name)
+			current, e := base.Lstat(stage)
 			if e != nil || !os.SameFile(before, current) {
 				err = errors.Join(err, errors.New("new volume tree identity changed; review required"))
 				return
 			}
-			err = errors.Join(err, base.RemoveAll(name))
+			err = errors.Join(err, base.RemoveAll(stage))
 		}
 	}()
-	dst, e := base.OpenRoot(name)
+	// Persist the staging directory entry before copying any payload. A
+	// killed writer leaves a reserved non-volume name for manual review.
+	parent, e := base.Open(".")
+	if e != nil {
+		return report, e
+	}
+	defer parent.Close()
+	if e = parent.Sync(); e != nil {
+		return report, e
+	}
+	dst, e := base.OpenRoot(stage)
 	if e != nil {
 		return report, e
 	}
@@ -323,22 +344,38 @@ func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expect
 	if e != nil || !privateDir(current) || !os.SameFile(baseInfo, current) {
 		return BackupReport{}, errors.New("volume parent changed")
 	}
-	current, e = base.Lstat(name)
+	current, e = base.Lstat(stage)
 	observed, anchorErr := dst.Stat(".")
 	if e != nil || anchorErr != nil || !privateDir(current) || !samePayload(observed, current) || !os.SameFile(before, current) {
 		return BackupReport{}, errors.New("volume tree changed")
 	}
-	f, e := base.Open(".")
-	if e != nil {
-		return BackupReport{}, e
-	}
-	if e = errors.Join(f.Sync(), f.Close()); e != nil {
+	if e = parent.Sync(); e != nil {
 		return BackupReport{}, e
 	}
 	if e = ctx.Err(); e != nil {
 		return BackupReport{}, e
 	}
+	// Rename the fully checked tree in the same anchored directory,
+	// atomically refusing all existing destinations, including empty dirs.
+	if e = renameNoReplace(parent, stage, name); e != nil {
+		return BackupReport{}, errors.Join(errors.New("atomic no-replace publication refused"), e)
+	}
+	// Once published never remove the final tree on an uncertain sync.
 	keep = true
+	if e = parent.Sync(); e != nil {
+		return BackupReport{}, errors.New("publication durability uncertain; preserve destination and review")
+	}
+	current, e = base.Lstat(name)
+	if e != nil || !privateDir(current) || !os.SameFile(before, current) {
+		return BackupReport{}, errors.New("published volume identity uncertain; preserve evidence")
+	}
+	current, e = os.Lstat(basePath)
+	if e != nil || !privateDir(current) || !os.SameFile(baseInfo, current) {
+		return BackupReport{}, errors.New("publication parent identity uncertain; preserve evidence")
+	}
+	if e = ctx.Err(); e != nil {
+		return BackupReport{}, e
+	}
 	report.Directory = filepath.Join(basePath, name)
 	report.Restored = restore
 	return report, nil
