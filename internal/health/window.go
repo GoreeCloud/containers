@@ -19,6 +19,7 @@ type WindowReport struct {
 	Completed            int    `json:"completed"`
 	VerifiedResponses    int    `json:"verifiedResponses"`
 	FailedResponses      int    `json:"failedResponses"`
+	UnavailableSamples   int    `json:"unavailableSamples"`
 	ConsecutiveSuccesses int    `json:"consecutiveSuccesses"`
 	ConsecutiveFailures  int    `json:"consecutiveFailures"`
 	State                string `json:"state"`
@@ -53,20 +54,31 @@ func ObserveWindow(ctx context.Context, p HTTPExpectation, w Window, connect Con
 		}
 		sample, stop := context.WithTimeout(ctx, p.Timeout)
 		conn, e := connect(sample)
-		verified := false
+		var obs Observation
 		if e == nil && conn != nil {
-			obs, err := Probe(sample, conn, p)
-			verified = err == nil && obs.ResponseVerified
-		} else if conn != nil {
-			conn.Close()
+			obs, e = Probe(sample, conn, p)
+		} else {
+			if conn != nil {
+				conn.Close()
+			}
+			e = errors.New("authorized stream unavailable")
 		}
 		if sample.Err() != nil {
-			verified = false
+			e = sample.Err()
 		}
 		stop()
-		if e := ctx.Err(); e != nil {
-			return r, e
+		if ctx.Err() != nil {
+			return r, ctx.Err()
 		}
+		if e != nil {
+			// A failed transport, denied provider, timeout, or invalid framing
+			// cannot establish that the application returned a negative response.
+			r.UnavailableSamples++
+			r.ConsecutiveSuccesses = 0
+			r.ConsecutiveFailures = 0
+			return r, errors.New("health response observation unavailable")
+		}
+		verified := obs.ResponseVerified
 		r.Completed++
 		if verified {
 			r.VerifiedResponses++
