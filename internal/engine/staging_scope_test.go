@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -39,5 +41,40 @@ func TestStagingScopeOption(t *testing.T) {
 	cancel()
 	if e := verifyStagingScope(c, nil); e == nil {
 		t.Fatal("cancel ignored")
+	}
+}
+
+func TestStagingBudgetBounds(t *testing.T) {
+	dir := t.TempDir()
+	values := map[string]string{"cgroup.subtree_control": "cpu memory pids\n", "cpu.max": "200000 100000\n", "memory.max": "536870912\n", "pids.max": "128\n"}
+	write := func(k, v string) {
+		t.Helper()
+		if e := os.WriteFile(filepath.Join(dir, k), []byte(v), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for k, v := range values {
+		write(k, v)
+	}
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	before, e := stagingBudget(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct{ k, v string }{{"cpu.max", "max 100000"}, {"cpu.max", "200001 100000"}, {"cpu.max", "100000 200000"}, {"memory.max", "max"}, {"memory.max", "536870913"}, {"pids.max", "129"}, {"pids.max", "0"}, {"cgroup.subtree_control", "cpu memory"}} {
+		write(tc.k, tc.v)
+		if _, e = stagingBudget(root); e == nil {
+			t.Fatal("invalid budget accepted", tc)
+		}
+		write(tc.k, values[tc.k])
+	}
+	write("pids.max", "127")
+	after, e := stagingBudget(root)
+	if e != nil || before == after {
+		t.Fatal("budget change not observable", e)
 	}
 }

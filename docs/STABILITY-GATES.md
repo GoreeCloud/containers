@@ -107,3 +107,5 @@ GC_CANARY_EXPECTED_HOST="<verified staging host>" systemd-run --user --scope \
 ```
 
 Compare the existing workload census and verify inactive scope via the authenticated user-manager session. Preserve uncertain evidence; no forced cleanup, arbitrary images, privilege fallback, host mounts, exposed ports or service cutover. Process status checks do not reserve subordinate identities against other engines. The test is limited to a dedicated synthetic workload and opt-in scope guard, not native private network connectivity, writable persistent attachment, application-health integration, durable daemon supervision, atomic deployment or Stable acceptance.
+
+The opt-in staging guard additionally double-reads the delegated controller/outer budget evidence and checks the guest process start generation and anchored cgroup directory identity within each observation. Changed observations fail closed. This is still observational and not atomic against external privileged or same-UID changes.

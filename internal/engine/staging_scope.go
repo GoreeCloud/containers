@@ -93,38 +93,10 @@ func verifyStagingScope(ctx context.Context, state *RuntimeState) error {
 	if e != nil {
 		return e
 	}
-	enabled, e := boundedKernelRead(root, "cgroup.subtree_control")
+	// Both reads must agree, including the finite outer budget.
+	before, e := stagingBudget(root)
 	if e != nil {
 		return e
-	}
-	fields := " " + strings.Join(strings.Fields(enabled), " ") + " "
-	for _, name := range []string{"cpu", "memory", "pids"} {
-		if !strings.Contains(fields, " "+name+" ") {
-			return errors.New("staging controller not delegated")
-		}
-	}
-	// The outer bound is mandatory even if all individual guests have limits.
-	cpu, e := boundedKernelRead(root, "cpu.max")
-	if e != nil {
-		return e
-	}
-	parts := strings.Fields(cpu)
-	if len(parts) != 2 || parts[1] != "100000" {
-		return errors.New("invalid staging scope CPU limit")
-	}
-	q, e := strconv.ParseUint(parts[0], 10, 64)
-	if e != nil || q == 0 || q > 200000 {
-		return errors.New("staging CPU scope exceeds budget")
-	}
-	for n, max := range map[string]uint64{"memory.max": 512 << 20, "pids.max": 128} {
-		value, e := boundedKernelRead(root, n)
-		if e != nil {
-			return e
-		}
-		v, e := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
-		if e != nil || v == 0 || v > max {
-			return errors.New("staging scope exceeds budget")
-		}
 	}
 	if state != nil {
 		if state.PID <= 0 {
@@ -135,6 +107,14 @@ func verifyStagingScope(ctx context.Context, state *RuntimeState) error {
 			return e
 		}
 		defer proc.Close()
+		rawStat, e := boundedKernelRead(proc, "stat")
+		if e != nil {
+			return e
+		}
+		generation, e := procGeneration(rawStat, state.PID)
+		if e != nil {
+			return e
+		}
 		m, e := boundedKernelRead(proc, "cgroup")
 		if e != nil {
 			return e
@@ -148,6 +128,10 @@ func verifyStagingScope(ctx context.Context, state *RuntimeState) error {
 			return e
 		}
 		defer g.Close()
+		guestInfo, e := g.Stat(".")
+		if e != nil {
+			return e
+		}
 		members, e := boundedKernelRead(g, "cgroup.procs")
 		if e != nil {
 			return e
@@ -165,6 +149,23 @@ func verifyStagingScope(ctx context.Context, state *RuntimeState) error {
 		if e != nil || again != m {
 			return errors.New("staging guest membership changed")
 		}
+		end, e := boundedKernelRead(proc, "stat")
+		if e != nil {
+			return e
+		}
+		endGeneration, e := procGeneration(end, state.PID)
+		if e != nil || endGeneration != generation {
+			return errors.New("staging guest generation changed")
+		}
+		current, e := cg.Stat(guest)
+		if e != nil || !os.SameFile(guestInfo, current) {
+			return errors.New("staging guest cgroup identity changed")
+		}
+
+	}
+	after, e := stagingBudget(root)
+	if e != nil || before != after {
+		return errors.New("staging scope budget changed")
 	}
 	again, e := boundedKernelRead(self, "cgroup")
 	if e != nil || again != raw {
@@ -175,4 +176,49 @@ func verifyStagingScope(ctx context.Context, state *RuntimeState) error {
 		return errors.New("staging scope identity changed")
 	}
 	return ctx.Err()
+}
+
+func stagingBudget(root *os.Root) ([4]string, error) {
+	var evidence [4]string
+	enabled, e := boundedKernelRead(root, "cgroup.subtree_control")
+	if e != nil {
+		return evidence, e
+	}
+	fields := " " + strings.Join(strings.Fields(enabled), " ") + " "
+	for _, name := range []string{"cpu", "memory", "pids"} {
+		if !strings.Contains(fields, " "+name+" ") {
+			return evidence, errors.New("staging controller not delegated")
+		}
+	}
+	// The outer bound is mandatory even if all individual guests have limits.
+	cpu, e := boundedKernelRead(root, "cpu.max")
+	if e != nil {
+		return evidence, e
+	}
+	parts := strings.Fields(cpu)
+	if len(parts) != 2 || parts[1] != "100000" {
+		return evidence, errors.New("invalid staging scope CPU limit")
+	}
+	q, e := strconv.ParseUint(parts[0], 10, 64)
+	if e != nil || q == 0 || q > 200000 {
+		return evidence, errors.New("staging CPU scope exceeds budget")
+	}
+	evidence[0] = strings.Join(strings.Fields(enabled), " ")
+	evidence[1] = strings.Join(parts, " ")
+	for i, limit := range []struct {
+		name string
+		max  uint64
+	}{{"memory.max", 512 << 20}, {"pids.max", 128}} {
+		n, max := limit.name, limit.max
+		value, e := boundedKernelRead(root, n)
+		if e != nil {
+			return evidence, e
+		}
+		v, e := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+		if e != nil || v == 0 || v > max {
+			return evidence, errors.New("staging scope exceeds budget")
+		}
+		evidence[i+2] = strconv.FormatUint(v, 10)
+	}
+	return evidence, nil
 }
