@@ -223,7 +223,29 @@ func separate(a, b string) bool {
 	}
 	return true
 }
-func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expected string, restore bool) (report BackupReport, err error) {
+
+// verifyCopyReadback checks both trees against the content observed during
+// copying. This detects ordinary concurrent edits and destination corruption,
+// not atomic snapshots or malicious same-UID writes.
+func verifyCopyReadback(ctx context.Context, src, dst *os.Root, copied BackupReport) error {
+	source, e := copyPayload(ctx, src, nil)
+	if e != nil || source != copied {
+		return errors.New("source changed after volume copy")
+	}
+	destination, e := copyPayload(ctx, dst, nil)
+	if e != nil || destination != copied {
+		return errors.New("destination readback differs from volume copy")
+	}
+	return ctx.Err()
+}
+
+func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expected string, restore bool, checkSource func() error) (report BackupReport, err error) {
+	if checkSource == nil {
+		return report, errors.New("source identity check required")
+	}
+	if e := checkSource(); e != nil {
+		return report, e
+	}
 	if e := base.Mkdir(name, 0700); e != nil {
 		return report, e
 	}
@@ -266,16 +288,23 @@ func publishCopy(ctx context.Context, src, base *os.Root, basePath, name, expect
 	if expected != "" && report.ContentSHA256 != expected {
 		return BackupReport{}, errors.New("backup content pin mismatch")
 	}
+	if e = verifyCopyReadback(ctx, src, dst, report); e != nil {
+		return BackupReport{}, e
+	}
+	if e = checkSource(); e != nil {
+		return BackupReport{}, e
+	}
 	baseInfo, e := base.Stat(".")
 	if e != nil {
 		return BackupReport{}, e
 	}
 	current, e := os.Lstat(basePath)
-	if e != nil || !os.SameFile(baseInfo, current) {
+	if e != nil || !privateDir(current) || !os.SameFile(baseInfo, current) {
 		return BackupReport{}, errors.New("volume parent changed")
 	}
 	current, e = base.Lstat(name)
-	if e != nil || !os.SameFile(before, current) {
+	observed, anchorErr := dst.Stat(".")
+	if e != nil || anchorErr != nil || !privateDir(current) || !samePayload(observed, current) || !os.SameFile(before, current) {
 		return BackupReport{}, errors.New("volume tree changed")
 	}
 	f, e := base.Open(".")
@@ -337,7 +366,26 @@ func Backup(ctx context.Context, store, id, parent string) (BackupReport, error)
 	if _, e = rand.Read(nonce[:]); e != nil {
 		return BackupReport{}, e
 	}
-	return publishCopy(ctx, source, dest, parent, fmt.Sprintf("backup-%x", nonce[:]), "", false)
+	storeIdentity, e := r.Stat(".")
+	if e != nil {
+		return BackupReport{}, e
+	}
+	checkSource := func() error {
+		current, err := os.Lstat(store)
+		if err != nil || !privateDir(current) || !os.SameFile(storeIdentity, current) {
+			return errors.New("source volume store changed")
+		}
+		current, err = r.Lstat(id)
+		if err != nil || !samePayload(before, current) {
+			return errors.New("source volume changed")
+		}
+		anchored, err := source.Stat(".")
+		if err != nil || !samePayload(before, anchored) {
+			return errors.New("source volume anchor changed")
+		}
+		return ctx.Err()
+	}
+	return publishCopy(ctx, source, dest, parent, fmt.Sprintf("backup-%x", nonce[:]), "", false, checkSource)
 }
 func Restore(ctx context.Context, store, id, backup, digest string) (BackupReport, error) {
 	if ctx == nil || !validID.MatchString(id) || len(digest) != 71 || !strings.HasPrefix(digest, "sha256:") || !separate(store, backup) {
@@ -370,5 +418,20 @@ func Restore(ctx context.Context, store, id, backup, digest string) (BackupRepor
 	if count >= MaxVolumes {
 		return BackupReport{}, errors.New("volume count capacity reached")
 	}
-	return publishCopy(ctx, source, dest, store, id, digest, true)
+	identity, e := source.Stat(".")
+	if e != nil {
+		return BackupReport{}, e
+	}
+	checkSource := func() error {
+		current, err := os.Lstat(backup)
+		if err != nil || !samePayload(identity, current) {
+			return errors.New("backup source changed")
+		}
+		anchored, err := source.Stat(".")
+		if err != nil || !samePayload(identity, anchored) {
+			return errors.New("backup source anchor changed")
+		}
+		return ctx.Err()
+	}
+	return publishCopy(ctx, source, dest, store, id, digest, true, checkSource)
 }

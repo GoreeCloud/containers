@@ -89,7 +89,7 @@ Private session receipt, startup log and stop intent now compare inode, mode, si
 
 ### Receipt-bound foreground liveness watch
 
-`gcontainers stack watch-local SESSION RECEIPT_SHA SAMPLES INTERVAL_SECONDS` emits bounded aggregate NDJSON (1–30 samples, 1–10 seconds; six-minute CLI deadline). Every sample repeats exact receipt, process-generation, private evidence and inventory validation. An observation that returns after its 15-second deadline is rejected even if it reports success; invalid counts, pending recovery and non-read-only reports also fail closed. A stopped, uncertain, missing or unbound guest stops the watch with a nonzero result and review-required sample, without exposing guest IDs or restarting anything. Liveness is not application-level health or restart authorization.
+`gcontainers stack watch-local SESSION RECEIPT_SHA SAMPLES INTERVAL_SECONDS` emits bounded aggregate NDJSON (1–30 samples, 1–10 seconds; six-minute CLI deadline). Every sample repeats exact receipt, process-generation, private evidence and inventory validation. An observation that returns after its 15-second deadline is rejected even if it reports success; invalid counts, pending recovery and non-read-only reports also fail closed. A stopped, uncertain, missing or unbound guest stops the watch with a nonzero result and review-required sample, without exposing guest IDs or restarting anything. Liveness is not application-level health or restart authorization. A canceled caller or failed sample delivery exits unsuccessfully, including on the final sample; a partial stream is not a completed watch.
 
 ### Terminal cleanup reservation recovery
 

@@ -84,3 +84,31 @@ func TestLocalWatchRejectsUnsafeReports(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalWatchFinalSampleCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n := 0
+	e := watchLocal(ctx, 1, time.Second, func(context.Context) (LocalSessionReport, error) {
+		return LocalSessionReport{ReadOnly: true, Expected: 1, Running: 1, BindingsObserved: true}, nil
+	}, func(s LocalWatchSample) error {
+		n++
+		cancel()
+		return nil
+	})
+	if !errors.Is(e, context.Canceled) || n != 1 {
+		t.Fatal(e, n)
+	}
+}
+
+func TestLocalWatchDeliveryFailureDoesNotContinue(t *testing.T) {
+	sentinel := errors.New("output failure")
+	n := 0
+	e := watchLocal(context.Background(), 2, time.Second, func(context.Context) (LocalSessionReport, error) {
+		n++
+		return LocalSessionReport{ReadOnly: true, Expected: 1, Running: 1, BindingsObserved: true}, nil
+	}, func(LocalWatchSample) error { return sentinel })
+	if !errors.Is(e, sentinel) || n != 1 {
+		t.Fatal(e, n)
+	}
+}
