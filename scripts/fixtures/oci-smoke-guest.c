@@ -103,7 +103,11 @@ int main(void) {
     int local_result=local_io();
     if(local_result)return local_result;
 #elif defined(GC_READINESS_LISTENER)
-    int listener=socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int listener=socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC
+#ifdef GC_HTTP_READY
+        | SOCK_NONBLOCK
+#endif
+        , 0);
     struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(15432),.sin_addr={.s_addr=htonl(INADDR_LOOPBACK)}};
     if(listener<0 || bind(listener,(struct sockaddr*)&a,sizeof(a)) || listen(listener,1))return 51;
 #else
@@ -114,8 +118,29 @@ int main(void) {
     struct sigaction action = {0};
     action.sa_handler = on_term;
     if (sigaction(SIGTERM, &action, 0) != 0) return 20;
+#ifdef GC_HTTP_READY
+    int responses=0;
+#endif
     /* Remain alive only after the checks; self-terminate if the caller dies. */
     for (int i = 0; i < GC_GUEST_TICKS && !stop; i++) {
+#ifdef GC_HTTP_READY
+        int peer=accept4(listener,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
+        if(peer>=0){
+            const char request[]="GET /ready HTTP/1.1\r\nHost: fixture\r\nConnection: close\r\n\r\n";
+            char req[sizeof(request)-1];size_t n=0;
+            for(int tries=0;tries<100&&n<sizeof(req);tries++){
+                ssize_t got=read(peer,req+n,sizeof(req)-n);
+                if(got>0)n+=(size_t)got;
+                else if(got==0||errno!=EAGAIN)break;
+                struct timespec wait={0,10000000L};nanosleep(&wait,NULL);
+            }
+            if(n==sizeof(req)&&memcmp(req,request,sizeof(req))==0){
+                const char *response=responses++==0?"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nwrong":"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nready";
+                if(write(peer,response,strlen(response))!=(ssize_t)strlen(response)){close(peer);return 52;}
+            }
+            close(peer);
+        }else if(errno!=EAGAIN&&errno!=EINTR)return 53;
+#endif
         struct timespec delay = {0, 100000000L};
         nanosleep(&delay, 0);
     }

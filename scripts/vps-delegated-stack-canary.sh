@@ -3,7 +3,7 @@
 # No service cutover, package installation, port, host mount or privilege escalation.
 set -euo pipefail
 umask 077
-[[ "$#" == 1 && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && "$2" == --active-health ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")"
 w="$PWD"
 [[ "$w" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && ! -L "$w" && "$(stat -c %u "$w")" == "$(id -u)" && "$(stat -c %a "$w")" == 700 ]]
@@ -55,17 +55,18 @@ cp -- "$w/probe" "$w/bundle/rootfs/bin/probe"
 chmod 0500 "$w/bundle/rootfs/bin/probe"
 export XDG_RUNTIME_DIR="$w/runtime"
 gc="$w/gcontainers"
-python3 -I - "$w/bundle/config.json" <<'PY'
+python3 -I - "$w/bundle/config.json" "${2:-}" <<'PY'
 import json,os,sys
 caps={n:[] for n in ('bounding','effective','inheritable','permitted','ambient')}
 allow="execve read write close exit exit_group brk mmap mprotect munmap arch_prctl set_tid_address set_robust_list rseq prlimit64 getrandom readlink readlinkat openat newfstatat fstat fstatfs getdents64 lseek getpid getuid getgid geteuid getegid prctl capget rt_sigaction rt_sigprocmask rt_sigreturn clock_nanosleep nanosleep clock_gettime gettid futex fcntl getcwd statx access faccessat2".split()
+if sys.argv[2]=="--active-health":allow.extend(["socket","bind","listen","accept4"])
 s=dict(ociVersion='1.2.0',process=dict(args=['/bin/probe'],cwd='/',env=['PATH=/bin'],user=dict(uid=0,gid=0),capabilities=caps,noNewPrivileges=True,terminal=False),root=dict(path='rootfs',readonly=True),mounts=[dict(destination='/proc',type='proc',source='proc',options=['ro','nosuid','noexec','nodev']),dict(destination='/dev',type='tmpfs',source='tmpfs',options=['nosuid','noexec','nodev','mode=755','size=65536k']),dict(destination='/dev/pts',type='devpts',source='devpts',options=['nosuid','noexec','newinstance','ptmxmode=0666','mode=0620'])],linux=dict(namespaces=[dict(type=n) for n in ['user','pid','mount','network','ipc','uts']],uidMappings=[dict(containerID=0,hostID=os.getuid(),size=1)],gidMappings=[dict(containerID=0,hostID=os.getgid(),size=1)],seccomp=dict(defaultAction='SCMP_ACT_ERRNO',architectures=['SCMP_ARCH_X86_64'],syscalls=[dict(names=allow,action='SCMP_ACT_ALLOW')])))
 s["linux"]["resources"]={"cpu":{"quota":50000,"period":100000},"memory":{"limit":67108864},"pids":{"limit":32}}
 with open(sys.argv[1],'w') as f:json.dump(s,f)
 PY
 export GC_REQUIRE_STAGING_SCOPE=1 GC_VPS_STACK_WORKSPACE="$w"
 # Reuse the original reviewed image/plan/admission and supervision exercise.
-bash "$w/stack-exercise-smoke.sh" --execute --supervised-restart
+bash "$w/stack-exercise-smoke.sh" --execute "${2:---supervised-restart}"
 test ! -e "$w/sessions/active-session"
 test -z "$(find "$w/leases" -name 'lease-*.json' -print -quit)"
 echo VPS_DELEGATED_STACK_CANARY_PASS
