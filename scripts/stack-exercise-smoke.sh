@@ -152,8 +152,15 @@ PYINT
  fi
  if [[ "${2:-}" == --natural-exit ]];then
  for n in {1..25};do
-  "$gc" stack status-local "$session" "$receipt" > "$workspace/status.json"
-  stopped="$(python3 -c 'import json,sys;print(json.load(sys.stdin)["stopped"])' < "$workspace/status.json")"
+  if ! "$gc" stack status-local "$session" "$receipt" > "$workspace/status.json" 2> "$workspace/status.err";then
+   # Guests may exit between two observations. Require the exact known
+   # transition refusal and fail-closed report; never retry another error.
+   if ! grep -Exq 'gcontainers: (local inventory changed|runtime binding or state changed)' "$workspace/status.err";then cat "$workspace/status.err" >&2;exit 1;fi
+   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["recoveryReviewRequired"] and not r["bindingsObserved"] and not r["deploymentAuthorized"]' < "$workspace/status.json"
+   sleep 1
+   continue
+  fi
+  stopped="$(python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["bindingsObserved"] and not r["recoveryReviewRequired"];print(r["stopped"])' < "$workspace/status.json")"
   [[ "$stopped" == 3 ]] && break
   sleep 1
  done
