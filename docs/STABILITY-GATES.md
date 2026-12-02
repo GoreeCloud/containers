@@ -1,6 +1,6 @@
 # GoreeCloud Containers — Stable acceptance gates
 
-**Status:** experimental development review; **NOT STABLE, NOT DEPLOYED**. Last reviewed November 26, 2026. This is a release gate register, not an authorization to start workloads or a replacement for GoreeCloud's canonical Drive policies.
+**Status:** experimental development review; **NOT STABLE, NOT DEPLOYED**. Last reviewed December 2, 2026. This is a release gate register, not an authorization to start workloads or a replacement for GoreeCloud's canonical Drive policies.
 
 ## Non-negotiable platform direction
 
@@ -16,7 +16,7 @@ GoreeCloud Containers is the intended **first-priority container platform when i
 | Host resources | Read-only cgroup/userns capability probe; caller-supplied stack capacity math | **PARTIAL** — real isolated cgroup v2 CPU/memory/PID readback passed; saturation, swap, and wider host enforcement outstanding |
 | Native stack | JSON validator, dependency stages, fingerprint, read-only transition diff, dependency blast-radius, explicit old-plus-new budget, caller-supplied revision conflict checks, combined single-source preflight and redacted fail-closed secret-reference and OCI image-reference change reviews plus mandatory GoreeCloud Identity review on every actual spec transition and post-read source-declaration inode identity recheck | **PARTIAL** — finite concurrent Stack execution verified; persistent local preview and explicit interrupted-stop recovery in [PR #86](https://github.com/GoreeCloud/containers/pull/86), general apply, readiness, MIPS and rollback not accepted |
 | MIPS systems | Boundaries documented; offline sensitive secret/image-change flags for Identity, GoreeShield and Wardveil without granting approvals | **BLOCKED** — no implemented/proven platform integration |
-| VPS Mesh staging | No production action from this review branch | **BLOCKED** — isolated canary, service parity, observability and recovery required |
+| VPS Mesh staging | Actual single-caller rootless OCI canary with bounded dedicated delegated scope, prestart and live cgroup checks, normal cleanup | **PARTIAL** — representative delegated workloads, native mounts/networking, parity, load, recovery and operator acceptance remain open |
 
 ### M1 — Runtime security gate
 
@@ -69,3 +69,23 @@ See [persistent local Stack preview](LOCAL-STACK-PREVIEW.md) for the explicit ac
 The read-only `gcontainers host delegation` command anchors the current caller's unified cgroup on cgroup v2, checks current PID membership, domain and CPU/memory/PID controller facts, and probes directory/control-file write access without writing or moving processes. Reports no paths or PIDs. Access facts are not delegated child creation, resource enforcement, network access or deployment authorization. A missing or inconsistent membership refuses.
 
 The shared Linux regular-input admission now compares mode, ownership, link count, mtime and ctime as well as inode and size; stack declarations repeat revision checks after reading. Ordinary same-length rewrites with restored mtime are refused. This is not an immutable snapshot or atomic admission against hostile concurrent writers.
+
+
+## December 2, 2026 — isolated target-host canary (partial evidence)
+
+The protected preview at `8894b12ccc10d2acc993a454f8f6830cb9d0e184` passed the first restricted target-host lifecycle exercise on the authorized VPS Mesh (Debian Linux 6.12, amd64, nonroot). The root-owned runc 1.5.3 executable is supplied by the installed containerd.io package, and its bytes matched the reviewed SHA-256 pin. Package integrity metadata and version are observations, not independently authenticated supply-chain acceptance. No package was installed or upgraded.
+
+The first attempt created and started a fixed synthetic single-caller-mapped guest, but observed a cgroup outside the intended transient scope. That attempt is explicitly **failed**, not accepted. The self-expiring guest was observed stopped, its exact private runtime entry was deleted normally, the pending journal was empty, and an independent user-manager query confirmed the transient scope was inactive.
+
+The corrected staging procedure creates a fresh transient user scope with Delegate=yes and outer limits of 0.5 CPU, 128 MiB and 32 tasks; moves only the launcher shell into a fresh child of that scope, enables cpu/memory/pids controllers only in the empty delegated parent, and supplies explicit guest limits of 0.25 CPU, 64 MiB and 16 PIDs. The exact created init must be inside the intended scope with all three limits and membership verified **before** start; otherwise the exact created entry is removed normally and no guest entrypoint runs. The successful live guest passed all six namespace identity comparisons, caller UID/GID, PID 1, no-new-privileges, seccomp, all five empty capability sets, scoped cgroup membership and resource readback. The static guest checks read-only rootfs and socket denial before waiting. Normal stop/delete, empty pending journal, inactive transient scope and identical pre/post running Docker ID census passed.
+
+Reproduce only after verifying the authorized target, current capacity and host-specific runtime pin. Build the exact reviewed source on the development host (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o gcontainers ./cmd/gcontainers` and `gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_TICKS=200 scripts/fixtures/oci-smoke-guest.c -o probe`). Copy the reviewed script as canary.sh with those binaries and a SHA256SUMS manifest into a fresh owner-only /tmp/gc-vps-canary.* directory using an already authenticated host-key-verified transport; verify the hashes against the independently recorded build digests. From the exact authorized target and directory, use a unique user scope:
+
+```sh
+GC_CANARY_EXPECTED_HOST="<verified staging host>" systemd-run --user --scope \
+  --unit="gc-containers-canary-<unique>" -p Delegate=yes \
+  -p CPUQuota=50% -p MemoryMax=128M -p TasksMax=32 \
+  /usr/bin/bash ./canary.sh --execute
+```
+
+Record the exact scope identity and compare existing workload census before/after. Verify `systemctl --user show <unit>.scope -p ActiveState -p LoadState` through the authenticated user-manager session; a bus connection error is not evidence of inactivity. No privileged fallback, arbitrary guest images, externally exposed ports, host mounts, service cutover, or force cleanup. Failed or uncertain operations retain evidence. A runtime create error may leave a pending marker; use the existing recovery review rather than replaying automatically. Single-caller canary only: no general cgroup placement guarantee, delegated nonroot stack, persistent mounted data, network enforcement, active health admission, MIPS, source rights, production deployment or Stable acceptance.
