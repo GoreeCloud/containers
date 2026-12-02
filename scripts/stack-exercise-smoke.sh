@@ -180,6 +180,16 @@ PYABRUPT
    if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental;then exit 1;fi
    test ! -e "$session/stop-intent"
    cat "$workspace/config.saved" > "$config"
+   # A missing image blob must refuse restart before any original stop intent.
+   digest="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$workspace/layer")"
+   blob="$workspace/store/blobs/sha256/$digest"
+   test -f "$blob" && test ! -L "$blob"
+   mv -- "$blob" "$workspace/layer.saved"
+   if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental > "$workspace/restart-missing-blob.json";then exit 1;fi
+   python3 -c 'import json,sys;r=json.load(sys.stdin);assert not r["preparationVerified"] and not r["oldCleanupVerified"] and r["recoveryReviewRequired"]' < "$workspace/restart-missing-blob.json"
+   test ! -e "$session/stop-intent"
+   mv -- "$workspace/layer.saved" "$blob"
+
    "$gc" stack status-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"]'
    if [[ "${2:-}" == --supervised-restart ]];then
     "$gc" stack supervise-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" 3 2 1 --experimental > "$workspace/supervised.json"
@@ -194,7 +204,7 @@ PYSUPERVISE
    fi
    mapfile -t fresh < <(python3 - "$workspace/native-restart.json" <<'PYRESTART'
 import json,sys
-r=json.load(open(sys.argv[1]));assert r["oldCleanupVerified"] and r["restarted"] and not r["recoveryReviewRequired"] and not r["autoRestart"] and not r["deploymentAuthorized"]
+r=json.load(open(sys.argv[1]));assert r["preparationVerified"] and r["oldCleanupVerified"] and r["restarted"] and not r["recoveryReviewRequired"] and not r["autoRestart"] and not r["deploymentAuthorized"]
 n=r["newGeneration"];assert n["allRunningObserved"] and n["allDelegatedEvidenceObserved"]
 print(n["sessionDirectory"]);print(n["receiptSHA256"])
 PYRESTART
