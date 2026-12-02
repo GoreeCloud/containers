@@ -10,7 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/vfs.h>
-#ifdef GC_LOCAL_IO_PROBE
+#if defined(GC_LOCAL_IO_PROBE) || defined(GC_READINESS_LISTENER)
 #include <netinet/in.h>
 #include <string.h>
 #include <ctype.h>
@@ -102,6 +102,10 @@ int main(void) {
 #ifdef GC_LOCAL_IO_PROBE
     int local_result=local_io();
     if(local_result)return local_result;
+#elif defined(GC_READINESS_LISTENER)
+    int listener=socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(15432),.sin_addr={.s_addr=htonl(INADDR_LOOPBACK)}};
+    if(listener<0 || bind(listener,(struct sockaddr*)&a,sizeof(a)) || listen(listener,1))return 51;
 #else
     fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd >= 0) { close(fd); return 18; }

@@ -115,6 +115,10 @@ PYPOLICY
  "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3 and r["bindingsObserved"] and not r["healthVerified"] and not r["deploymentAuthorized"]'
  if "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "sha256:$(printf '%064d' 0)" >/dev/null 2>&1;then exit 1;fi
  echo RECEIPT_BOUND_CONFINEMENT_PASS
+ instance="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["startWaves"][0]["instances"][0]["id"])' "$workspace/plan.json")"
+ if "$gc" stack review-listener-local "$session" "$receipt" "$instance" 15432 > "$workspace/listener-absent.json";then exit 1;fi
+ python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["listenerObservationComplete"] and not r["loopbackListenerObserved"] and r["recoveryReviewRequired"] and not r["healthVerified"]' < "$workspace/listener-absent.json"
+ echo RECEIPT_BOUND_ABSENT_LISTENER_PASS
 
  if [[ "${2:-}" == --abrupt-guest ]];then
   # Induce actual unexpected termination of just the first reverse-wave

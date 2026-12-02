@@ -275,6 +275,8 @@ func parseLocalReceipt(raw []byte, pin, session, dir string) (localReceipt, erro
 }
 
 type LocalSessionReport struct {
+	ListenerObservationComplete    bool   `json:"listenerObservationComplete"`
+	LoopbackListenerObserved       bool   `json:"loopbackListenerObserved"`
 	ConfinementInstancesObserved   int    `json:"confinementInstancesObserved"`
 	ConfinementObservationComplete bool   `json:"confinementObservationComplete"`
 	NetworkPolicyMatched           bool   `json:"networkPolicyMatched"`
@@ -382,6 +384,7 @@ const (
 	localReleaseCleanup
 	localNetworkReview
 	localConfinementReview
+	localListenerReview
 )
 
 // ReviewLocalNetwork reuses all receipt, lease, mapping, journal and
@@ -395,7 +398,7 @@ func ReviewLocalNetworkPolicy(ctx context.Context, s Spec, policy, policyPin, di
 	if e != nil {
 		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, e
 	}
-	return manageLocalWithPolicy(ctx, dir, pin, binary, localNetworkReview, &p, nil)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localNetworkReview, &p, nil, nil)
 }
 func matchReceiptNetworkPlan(rec localReceipt, p InstanceNetworkPlan) error {
 	if rec.PlanSHA256 != p.InstancePlanSHA256 || len(rec.Bindings) != len(p.Instances) || !imagePattern.MatchString(p.NetworkPlanSHA256) {
@@ -416,16 +419,28 @@ func matchReceiptNetworkPlan(rec localReceipt, p InstanceNetworkPlan) error {
 	return nil
 }
 func manageLocal(ctx context.Context, dir, pin, binary string, action localSessionAction) (LocalSessionReport, error) {
-	return manageLocalWithPolicy(ctx, dir, pin, binary, action, nil, nil)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, action, nil, nil, nil)
 }
 func ReviewLocalConfinement(ctx context.Context, s Spec, dir, pin, binary string) (LocalSessionReport, error) {
 	p, e := PlanInstances(s)
 	if e != nil {
 		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, e
 	}
-	return manageLocalWithPolicy(ctx, dir, pin, binary, localConfinementReview, nil, &p)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localConfinementReview, nil, &p, nil)
 }
-func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan, confinement *InstancePlan) (LocalSessionReport, error) {
+
+type listenerReview struct {
+	id   string
+	port int
+}
+
+func ReviewLocalListener(ctx context.Context, dir, pin, binary, id string, port int) (LocalSessionReport, error) {
+	if engine.ValidateID(id) != nil || port < 1024 || port > 65535 {
+		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, errors.New("exact instance and unprivileged TCP port required")
+	}
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localListenerReview, nil, nil, &listenerReview{id, port})
+}
+func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan, confinement *InstancePlan, listener *listenerReview) (LocalSessionReport, error) {
 	stop := action == localStop || action == localResumeStop
 	terminal := action == localReviewCleanup || action == localReleaseCleanup
 	applyTerminal := action == localReleaseCleanup
@@ -646,12 +661,26 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if e = checkLog(); e != nil {
 		return r, e
 	}
-	if action == localNetworkReview || action == localConfinementReview {
+	if action == localNetworkReview || action == localConfinementReview || action == localListenerReview {
 		if r.Running != r.Expected || r.Stopped != 0 {
 			return r, errors.New("review requires all original live bindings")
 		}
 		total, loopback, confined := 0, 0, 0
-		if action == localConfinementReview {
+		var listenerObserved bool
+		if action == localListenerReview {
+			if listener == nil {
+				return r, errors.New("listener review target required")
+			}
+			b, ok := rec.Bindings[listener.id]
+			if !ok {
+				return r, errors.New("listener target not in receipt")
+			}
+			var err error
+			listenerObserved, err = rt.ObserveBoundListener(ctx, b, listener.port)
+			if err != nil {
+				return r, err
+			}
+		} else if action == localConfinementReview {
 			if confinement == nil || confinement.PlanSHA256 != rec.PlanSHA256 || confinement.InstanceCount != len(rec.Bindings) {
 				return r, errors.New("confinement plan does not match receipt")
 			}
@@ -729,6 +758,16 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 		if e = ctx.Err(); e != nil {
 			return r, e
+		}
+		if action == localListenerReview {
+			r.ListenerObservationComplete = true
+			r.LoopbackListenerObserved = listenerObserved
+			r.BindingsObserved = true
+			r.RecoveryReviewRequired = !listenerObserved
+			if !listenerObserved {
+				return r, errors.New("requested loopback listener not observed")
+			}
+			return r, nil
 		}
 		if action == localConfinementReview {
 			r.ConfinementInstancesObserved = confined
