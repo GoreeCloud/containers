@@ -85,21 +85,15 @@ func TestActualHTTPFixture(t *testing.T) {
 	if !names["lo"] || !names["gcb"] {
 		t.Fatal("private fixture peer required")
 	}
-	for i, want := range []bool{false, false, true} {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		conn, e := (&net.Dialer{}).DialContext(ctx, "tcp4", "192.0.2.1:15432")
-		if e != nil {
-			cancel()
-			t.Fatal(e)
-		}
-		p := expectation()
-		p.Timeout = 2 * time.Second
-		r, e := Probe(ctx, conn, p)
-		cancel()
-		if e != nil || r.ResponseVerified != want {
-			t.Fatalf("fixture response %d: %v %v", i, r, e)
-		}
+	p := expectation()
+	p.Timeout = 2 * time.Second
+	r, e := ObserveWindow(context.Background(), p, Window{Samples: 3, SuccessThreshold: 1, FailureThreshold: 3, Interval: 100 * time.Millisecond}, func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp4", "192.0.2.1:15432")
+	})
+	if e != nil || r.State != "ready" || r.Completed != 3 || r.VerifiedResponses != 1 || r.FailedResponses != 2 || r.RestartAuthorized {
+		t.Fatal(r, e)
 	}
+
 }
 
 func TestCancellationClosesDedicatedStream(t *testing.T) {
