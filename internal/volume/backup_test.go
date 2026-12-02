@@ -2,6 +2,8 @@ package volume
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,5 +149,56 @@ func TestPublishCopyRefusesChangedSourceIdentity(t *testing.T) {
 	}
 	if _, e = os.Lstat(filepath.Join(dstPath, "new")); !os.IsNotExist(e) {
 		t.Fatal("failed copy retained tree", e)
+	}
+}
+
+func TestVolumeDepthBound(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("nonroot")
+	}
+	ctx := context.Background()
+	store, backups := t.TempDir(), t.TempDir()
+	for _, p := range []string{store, backups} {
+		if e := os.Chmod(p, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := Create(ctx, store, "source"); e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(store, "source")
+	for i := 0; i < maxBackupDepth; i++ {
+		path = filepath.Join(path, "d")
+		if e := os.Mkdir(path, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e := Fingerprint(ctx, store, "source", ""); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(filepath.Join(path, "d"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Fingerprint(ctx, store, "source", ""); e == nil {
+		t.Fatal("overdepth fingerprint accepted")
+	}
+	if _, e := Backup(ctx, store, "source", backups); e == nil {
+		t.Fatal("overdepth backup accepted")
+	}
+	entries, e := os.ReadDir(backups)
+	if e != nil || len(entries) != 0 {
+		t.Fatal("partial backup retained", e)
+	}
+}
+
+type cancelAfterRead struct{ cancel context.CancelFunc }
+
+func (r cancelAfterRead) Read(p []byte) (int, error) { p[0] = 1; r.cancel(); return 1, nil }
+func TestPayloadReaderStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n, e := io.CopyN(io.Discard, cancellablePayloadReader{ctx, cancelAfterRead{cancel}}, 2)
+	if n != 1 || !errors.Is(e, context.Canceled) {
+		t.Fatal(n, e)
 	}
 }
