@@ -2,7 +2,7 @@
 # Explicit first-party synthetic image, never production; no host allocation edits.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --native-restart ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e /usr/local/bin/runc | sha256sum -c -
 prepare="$(GC_SMOKE_RESOURCES=1 bash scripts/oci-smoke.sh --prepare-only)"
@@ -14,7 +14,7 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$workspace/runtime"
 gc="$workspace/gcontainers"
 ticks=300
-case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback) ticks=900;; --natural-exit) ticks=120;; esac
+case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback|--native-restart) ticks=900;; --natural-exit) ticks=120;; esac
 gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS="$ticks" scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
 mkdir -m 700 "$workspace/sessions" "$workspace/leases" "$workspace/other-sessions"
 python3 - "$workspace" <<'PY'
@@ -88,7 +88,7 @@ PYRESTART
  echo PRELAUNCH_FAILURE_RECOVERY_PASS
  exit 0
 fi
-if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest || "${2:-}" == --replacement-rollback ]];then
+if [[ "${2:-}" == --persistent || "${2:-}" == --persistent-soak || "${2:-}" == --natural-exit || "${2:-}" == --interrupted-stop || "${2:-}" == --terminal-cleanup || "${2:-}" == --abrupt-guest || "${2:-}" == --replacement-rollback || "${2:-}" == --native-restart ]];then
  "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/local.json"
  mapfile -t values < <(python3 - "$workspace/local.json" <<'PYLOCAL'
 import json,sys
@@ -120,10 +120,14 @@ PYPOLICY
  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["listenerObservationComplete"] and not r["loopbackListenerObserved"] and r["recoveryReviewRequired"] and not r["healthVerified"]' < "$workspace/listener-absent.json"
  echo RECEIPT_BOUND_ABSENT_LISTENER_PASS
 
- if [[ "${2:-}" == --abrupt-guest ]];then
+ if [[ "${2:-}" == --abrupt-guest || "${2:-}" == --native-restart ]];then
   # Induce actual unexpected termination of just the first reverse-wave
   # synthetic guest. This fixture deliberately uses the already pinned
   # runc binary, never a host PID or an unrelated runtime root.
+  if [[ "${2:-}" == --native-restart ]];then
+   if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental;then exit 1;fi
+   test ! -e "$session/stop-intent"
+  fi
   id="$(python3 - "$workspace" "$session" "$receipt" <<'PYABRUPT'
 import hashlib,json,pathlib,re,sys,os
 w,s,pin=sys.argv[1:]
@@ -160,6 +164,36 @@ PYABRUPT
   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and not r["networkObservationComplete"] and r["recoveryReviewRequired"]' < "$workspace/abrupt-network.json"
   test -f "$workspace/sessions/active-session"
   test ! -e "$session/stop-intent"
+  if [[ "${2:-}" == --native-restart ]];then
+   if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "sha256:$(printf '%064d' 0)" "$workspace/leases" --experimental;then exit 1;fi
+   test ! -e "$session/stop-intent"
+   mkdir -m700 "$workspace/unrelated-leases"
+   if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/unrelated-leases" --experimental;then exit 1;fi
+   test ! -e "$session/stop-intent"
+   config="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["instances"][0]["configFile"])' "$workspace/admission.json")"
+   cp -- "$config" "$workspace/config.saved"
+   printf '\n' >> "$config"
+   if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental;then exit 1;fi
+   test ! -e "$session/stop-intent"
+   cat "$workspace/config.saved" > "$config"
+   "$gc" stack status-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"]'
+   "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental > "$workspace/native-restart.json"
+   mapfile -t fresh < <(python3 - "$workspace/native-restart.json" <<'PYRESTART'
+import json,sys
+r=json.load(open(sys.argv[1]));assert r["oldCleanupVerified"] and r["restarted"] and not r["recoveryReviewRequired"] and not r["autoRestart"] and not r["deploymentAuthorized"]
+n=r["newGeneration"];assert n["allRunningObserved"] and n["allDelegatedEvidenceObserved"]
+print(n["sessionDirectory"]);print(n["receiptSHA256"])
+PYRESTART
+   )
+   [[ "${fresh[0]}" != "$session" && "${fresh[1]}" != "$receipt" ]]
+   "$gc" stack review-confinement-local "$workspace/stack.json" "${fresh[0]}" "${fresh[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'
+   if "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental;then exit 1;fi
+   "$gc" stack stop-local "${fresh[0]}" "${fresh[1]}" --experimental | python3 -c 'import json,sys;assert json.load(sys.stdin)["cleanupVerified"]'
+   test ! -e "$workspace/sessions/active-session"
+   test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
+   echo NATIVE_RESTART_PASS
+   exit 0
+  fi
   "$gc" stack stop-local "$session" "$receipt" --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["cleanupVerified"] and not r["recoveryReviewRequired"]'
   test ! -e "$workspace/sessions/active-session"
   test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
