@@ -43,7 +43,7 @@ func superviseLocal(ctx context.Context, samples, threshold int, interval time.D
 		v, e := observe(c)
 		expired := c.Err()
 		stop()
-		if e != nil || expired != nil || ctx.Err() != nil || !v.ReadOnly || !v.BindingsObserved || v.Pending || v.RecoveryReviewRequired || !imagePattern.MatchString(v.ReceiptSHA256) || !imagePattern.MatchString(v.stoppedSetKey) || v.Expected < 1 || v.Expected > 4 || v.Running < 0 || v.Stopped < 0 || v.Running > v.Expected || v.Stopped > v.Expected || v.Running+v.Stopped != v.Expected {
+		if e != nil || expired != nil || ctx.Err() != nil || !validSupervisorObservation(v) {
 			return r, errors.New("supervisor observation unavailable; no restart")
 		}
 		if i == 0 {
@@ -90,4 +90,8 @@ func superviseLocal(ctx context.Context, samples, threshold int, interval time.D
 	}
 	r.RecoveryReviewRequired = false
 	return r, nil
+}
+
+func validSupervisorObservation(v LocalSessionReport) bool {
+	return !(!v.ReadOnly || !v.BindingsObserved || v.Pending || v.RecoveryReviewRequired || !imagePattern.MatchString(v.ReceiptSHA256) || !imagePattern.MatchString(v.stoppedSetKey) || v.Expected < 1 || v.Expected > 4 || v.Running < 0 || v.Stopped < 0 || v.Running > v.Expected || v.Stopped > v.Expected || v.Running+v.Stopped != v.Expected)
 }

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"github.com/GoreeCloud/containers/internal/stack"
 	"io"
+	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -81,6 +84,26 @@ func localSession(action string, args []string, out io.Writer) error {
 		watchCtx, stopWatch := context.WithTimeout(context.Background(), 6*time.Minute)
 		defer stopWatch()
 		return stack.WatchLocal(watchCtx, args[0], args[1], bin, samples, time.Duration(seconds)*time.Second, func(s stack.LocalWatchSample) error { return json.NewEncoder(out).Encode(s) })
+	case "supervise-continuous-local":
+		if len(args) != 11 || args[10] != "--experimental" {
+			return errors.New("usage: stack supervise-continuous-local (see help)")
+		}
+		s, err := stack.Load(args[0])
+		if err != nil {
+			return err
+		}
+		threshold, e1 := strconv.Atoi(args[7])
+		seconds, e2 := strconv.Atoi(args[8])
+		window, e3 := strconv.Atoi(args[9])
+		if e1 != nil || e2 != nil || e3 != nil || threshold < 2 || threshold > 5 || seconds < 1 || seconds > 5 || window < 10 || window > 3600 {
+			return errors.New("continuous supervision requires 2–5 samples, 1–5 second interval and 10–3600 second window")
+		}
+		signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		bounded, finish := context.WithTimeout(signalCtx, time.Duration(window)*time.Second)
+		defer finish()
+		encoder := json.NewEncoder(out)
+		return stack.SuperviseContinuousLocal(bounded, s, args[1], args[2], args[3], args[4], args[5], bin, args[6], threshold, time.Duration(seconds)*time.Second, func(ev stack.ContinuousEvent) error { return encoder.Encode(ev) })
 	case "supervise-local":
 		if len(args) != 11 || args[10] != "--experimental" {
 			return errors.New("usage: stack supervise-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE SAMPLES THRESHOLD INTERVAL_SECONDS --experimental")

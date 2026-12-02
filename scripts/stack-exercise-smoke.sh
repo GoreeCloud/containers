@@ -407,6 +407,11 @@ PYRESTART
      python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"]' < "$workspace/policy-stopped.json"
     }
     first="${fresh[0]}";firstpin="${fresh[1]}"
+    if "$gc" stack supervise-continuous-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$first" "$firstpin" "$workspace/unrelated-leases" 2 1 10 --experimental > "$workspace/continuous-wrong-mapping.jsonl" 2> "$workspace/continuous-wrong-mapping.err";then exit 1;fi
+    grep -Fq 'supervision requires original plan, admission and mapping store' "$workspace/continuous-wrong-mapping.err"
+    python3 -c 'import json,sys;r=[json.loads(l) for l in sys.stdin];assert len(r)==1 and r[0]["phase"]=="review-required" and r[0]["samples"]==0 and r[0]["restarts"]==0' < "$workspace/continuous-wrong-mapping.jsonl"
+    test ! -e "$first/stop-intent"
+    echo CONTINUOUS_ADMISSION_BINDING_PASS
     stop_fixture "$first" "$firstpin"
     if "$gc" stack supervise-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$first" "$firstpin" "$workspace/leases" 2 2 1 --experimental > "$workspace/cooldown-denied.json" 2> "$workspace/cooldown-denied.err";then exit 1;fi
     grep -Fq 'supervisor cooldown not satisfied' "$workspace/cooldown-denied.err"
@@ -414,26 +419,24 @@ PYRESTART
     test ! -e "$first/supervisor-attempt.json"
     test ! -e "$workspace/sessions/supervisor-budget-2.json"
     echo SUPERVISOR_COOLDOWN_DENIAL_PASS
-    remaining="$(python3 - "$workspace/sessions/supervisor-budget-1.json" <<'PYSLEEP'
-import json,sys,pathlib,math
-r=json.load(open(sys.argv[1]));t=float(pathlib.Path("/proc/uptime").read_text().split()[0])
-s=max(0,math.ceil(r["uptimeNS"]/1e9+20.02-t))
-assert s<=21
-print(s)
-PYSLEEP
-)"
-    sleep "$remaining"
-    "$gc" stack supervise-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$first" "$firstpin" "$workspace/leases" 3 2 1 --experimental > "$workspace/second-restart.json"
-    mapfile -t fresh < <(python3 - "$workspace/second-restart.json" "$workspace/sessions" <<'PYSECOND'
+    # One continuous invocation observes cooldown, restarts, follows its
+    # verified replacement and ends at a running observation boundary.
+    "$gc" stack supervise-continuous-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$first" "$firstpin" "$workspace/leases" 2 1 35 --experimental > "$workspace/continuous.jsonl"
+    mapfile -t fresh < <(python3 - "$workspace/continuous.jsonl" "$workspace/sessions" <<'PYCONTINUOUS'
 import json,sys,pathlib,hashlib
-r=json.load(open(sys.argv[1]));assert r["restartAttempted"] and not r["recoveryReviewRequired"]
-x=r["restart"];assert x["restarted"] and x["supervisorBudgetUsed"]==2 and x["supervisorBudgetLimit"]==2 and x["supervisorCooldownSeconds"]==20
+events=[json.loads(l) for l in open(sys.argv[1])]
+assert all(not r["healthVerified"] and not r["deploymentAuthorized"] for r in events)
+assert any(r["phase"]=="cooldown-deferred" for r in events)
+replacements=[r for r in events if r["phase"]=="generation-replaced"]
+assert len(replacements)==1
+n=replacements[0];assert n["restarts"]==1 and not n["recoveryReviewRequired"] and n["running"]==3
+assert events[-1]["phase"]=="monitor-ended" and events[-1]["receiptSHA256"]==n["receiptSHA256"] and not events[-1]["recoveryReviewRequired"]
 p=pathlib.Path(sys.argv[2]);a=(p/"supervisor-budget-1.json").read_bytes();b=json.loads((p/"supervisor-budget-2.json").read_bytes())
 assert b["previousSHA256"]=="sha256:"+hashlib.sha256(a).hexdigest() and b["uptimeNS"]-json.loads(a)["uptimeNS"]>=20010000000
-n=x["newGeneration"];assert n["allRunningObserved"]
 print(n["sessionDirectory"]);print(n["receiptSHA256"])
-PYSECOND
+PYCONTINUOUS
 )
+    echo CONTINUOUS_REPLACEMENT_AND_SHUTDOWN_PASS
     [[ "${fresh[0]}" != "$first" && "${fresh[1]}" != "$firstpin" ]]
     "$gc" stack review-confinement-local "$workspace/stack.json" "${fresh[0]}" "${fresh[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'
     stop_fixture "${fresh[0]}" "${fresh[1]}"

@@ -401,6 +401,7 @@ const (
 	localConfinementReview
 	localListenerReview
 	localRestartStop
+	localSupervisorStatus
 )
 
 // ReviewLocalNetwork reuses all receipt, lease, mapping, journal and
@@ -535,9 +536,9 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if e != nil {
 		return r, e
 	}
-	if action == localRestartStop {
-		if restart == nil || rec.PlanSHA256 != restart.plan || rec.AdmissionSHA256 != restart.admission || rec.Mapping.Store != restart.mapping {
-			return r, errors.New("restart requires original plan, admission and mapping store")
+	if action == localRestartStop || action == localSupervisorStatus {
+		if e = matchSupervisorAdmission(rec, restart); e != nil {
+			return r, e
 		}
 	}
 	if policy != nil {
@@ -1177,4 +1178,11 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	r.CleanupVerified = true
 	r.RecoveryReviewRequired = false
 	return r, nil
+}
+
+func matchSupervisorAdmission(rec localReceipt, want *restartReview) error {
+	if want == nil || !imagePattern.MatchString(want.plan) || !imagePattern.MatchString(want.admission) || want.mapping == "" || rec.PlanSHA256 != want.plan || rec.AdmissionSHA256 != want.admission || rec.Mapping.Store != want.mapping {
+		return errors.New("supervision requires original plan, admission and mapping store")
+	}
+	return nil
 }
