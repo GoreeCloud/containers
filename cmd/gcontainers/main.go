@@ -142,7 +142,7 @@ func run(args []string, out io.Writer) error {
 			}
 			return json.NewEncoder(out).Encode(report)
 		}
-		if len(args) > 1 && (args[1] == "start-local" || args[1] == "status-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
+		if len(args) > 1 && (args[1] == "start-local" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
 			return localSession(args[1], args[2:], out)
 		}
 		if len(args) > 1 && args[1] == "audit-session" {
@@ -319,6 +319,7 @@ Usage:
   gcontainers stack review-start SESSION RECEIPT_SHA
   gcontainers stack finalize-start SESSION RECEIPT_SHA --experimental
   gcontainers stack watch-local SESSION RECEIPT_SHA SAMPLES INTERVAL_SECONDS
+  gcontainers stack review-network-local SESSION RECEIPT_SHA
   gcontainers stack status-local SESSION RECEIPT_SHA
   gcontainers stack stop-local SESSION RECEIPT_SHA --experimental
   gcontainers stack review-stop SESSION RECEIPT_SHA

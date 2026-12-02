@@ -275,6 +275,10 @@ func parseLocalReceipt(raw []byte, pin, session, dir string) (localReceipt, erro
 }
 
 type LocalSessionReport struct {
+	NetworkInterfacesObserved     int    `json:"networkInterfacesObserved"`
+	LoopbackOnlyInstances         int    `json:"loopbackOnlyInstances"`
+	NetworkObservationComplete    bool   `json:"networkObservationComplete"`
+	NetworkEnforced               bool   `json:"networkEnforced"`
 	ReadOnly                      bool   `json:"readOnly"`
 	StopResumeChecksPassed        bool   `json:"stopResumeChecksPassed"`
 	StartFinalizationChecksPassed bool   `json:"startFinalizationChecksPassed"`
@@ -371,7 +375,14 @@ const (
 	localFinalizeStart
 	localReviewCleanup
 	localReleaseCleanup
+	localNetworkReview
 )
+
+// ReviewLocalNetwork reuses all receipt, lease, mapping, journal and
+// inventory checks, then observes each live bound process without mutation.
+func ReviewLocalNetwork(ctx context.Context, dir, pin, binary string) (LocalSessionReport, error) {
+	return manageLocal(ctx, dir, pin, binary, localNetworkReview)
+}
 
 func manageLocal(ctx context.Context, dir, pin, binary string, action localSessionAction) (LocalSessionReport, error) {
 	stop := action == localStop || action == localResumeStop
@@ -585,6 +596,53 @@ func manageLocal(ctx context.Context, dir, pin, binary string, action localSessi
 	}
 	if e = checkLog(); e != nil {
 		return r, e
+	}
+	if action == localNetworkReview {
+		if r.Running != r.Expected || r.Stopped != 0 {
+			return r, errors.New("network review requires all original live bindings")
+		}
+		total, loopback := 0, 0
+		for _, b := range rec.Bindings {
+			n, err := rt.ObserveBoundNetwork(ctx, b)
+			if err != nil {
+				return r, err
+			}
+			total += n.InterfaceCount
+			if n.LoopbackOnly {
+				loopback++
+			}
+		}
+		observed, err := rt.Inventory(ctx)
+		if err != nil || !reflect.DeepEqual(before, observed) {
+			return r, errors.New("inventory changed during network review")
+		}
+		for _, b := range rec.Bindings {
+			status, err := rt.CheckBinding(ctx, b)
+			if err != nil || status != "running" {
+				return r, errors.New("network review binding changed")
+			}
+		}
+		if e = check(); e != nil {
+			return r, e
+		}
+		if e = checkMapping(mapping, rec.Mapping, dir); e != nil {
+			return r, e
+		}
+		if e = checkReceipt(); e != nil {
+			return r, e
+		}
+		if e = checkLog(); e != nil {
+			return r, e
+		}
+		if e = ctx.Err(); e != nil {
+			return r, e
+		}
+		r.NetworkInterfacesObserved = total
+		r.LoopbackOnlyInstances = loopback
+		r.NetworkObservationComplete = true
+		r.BindingsObserved = true
+		r.RecoveryReviewRequired = loopback != r.Expected
+		return r, nil
 	}
 	r.BindingsObserved = true
 	if terminal {

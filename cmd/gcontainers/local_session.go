@@ -25,6 +25,11 @@ func localSession(action string, args []string, out io.Writer) error {
 	defer cancel()
 	var report any
 	switch action {
+	case "review-network-local":
+		if len(args) != 2 {
+			return errors.New("usage: stack review-network-local SESSION RECEIPT_SHA")
+		}
+		report, e = stack.ReviewLocalNetwork(ctx, args[0], args[1], bin)
 	case "watch-local":
 		if len(args) != 4 {
 			return errors.New("usage: stack watch-local SESSION RECEIPT_SHA SAMPLES INTERVAL_SECONDS")
