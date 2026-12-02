@@ -17,6 +17,18 @@ ADDR = "192.0.2.2"
 ALLOW, DENY = 15432, 15433
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
+if not __debug__:
+    raise SystemExit("fixture requires assertions enabled")
+
+def recv_exact(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise AssertionError("unexpected end of synthetic response")
+        data.extend(chunk)
+    return bytes(data)
+
 def ns(kind):
     return os.readlink("/proc/self/ns/" + kind)
 
@@ -39,7 +51,7 @@ def peer():
         conn, _ = allowed.accept()
         with conn:
             conn.settimeout(2)
-            assert conn.recv(len(MSG)) == MSG
+            assert recv_exact(conn, len(MSG)) == MSG
             conn.sendall(MSG)
         assert sys.stdin.readline() == "stop\n"
 
@@ -78,7 +90,7 @@ def isolated(parent_user, parent_net, caller):
             assert p.stdout.readline().strip() == "PEER_LISTENERS_READY"
             with socket.create_connection((ADDR, ALLOW), timeout=2) as s:
                 s.sendall(MSG)
-                assert s.recv(len(MSG)) == MSG
+                assert recv_exact(s, len(MSG)) == MSG
             try:
                 with socket.create_connection((ADDR, DENY), timeout=0.6):
                     raise AssertionError("denied TCP connection succeeded")
