@@ -206,3 +206,11 @@ Actual authorized VPS Mesh three-generation synthetic canary passed both supervi
 Every continuous observation reloads the original pinned admission and matches its plan, admission digest and mapping store to the exact receipt under the existing session lease before runtime observation. A mismatched admission cannot even produce a successful initial observation.
 
 Actual isolated VPS Mesh canary passed exact admission/mapping denial before first observation, cooldown deferral, verified continuous replacement, window shutdown, third-generation exhaustion refusal, final cleanup and unchanged incumbent Docker census. Twenty-one focused tests plus eight subtests, all 12 Go race packages and vet passed. Exit zero, inactive staging scope. No actual reboot, signal-delivery acceptance or permanent daemon installation.
+
+### Stable-priority recovery and discovery previews
+
+Continuous successful all-running observations create a private exclusive, fsynced supervisor-checkpoint.json binding the exact active receipt, admission, plan, mapping and boot. NDJSON observations return its digest; independent review via stack review-supervisor-checkpoint requires the original pins and complete current running bindings. It refuses missing, stale, changed or partial evidence; no automatic adoption, boot recovery or budget reset. A crash before the first verified observation of a replacement still requires manual review.
+
+The read-only stack discovery-plan command requires the independently pinned policy and network plan, then groups explicit directed instance connections by requesting instance, destination service and port. No inferred dependency permissions, host address, actual DNS record, route, transport or MIPS authorization.
+
+Actual isolated VPS Mesh canary passed independent supervisor checkpoint review and incorrect-pin refusal, exact admission binding, cooldown, continuous replacement, window shutdown, third-generation exhaustion and final cleanup. Separate actual CLI discovery plan verified deterministic per-client permitted targets and independent network-plan pin refusal, without enabling DNS or transport. Partial-launch contradiction assessment passed synthetic tests only. All 12 Go race packages and vet passed.

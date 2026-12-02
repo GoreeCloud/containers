@@ -11,6 +11,7 @@ import (
 // operational evidence, not public identifiers or a durable checkpoint.
 type ContinuousEvent struct {
 	Phase                  string `json:"phase"`
+	CheckpointSHA256       string `json:"checkpointSHA256,omitempty"`
 	SessionDirectory       string `json:"sessionDirectory"`
 	ReceiptSHA256          string `json:"receiptSHA256"`
 	Samples                int    `json:"samples"`
@@ -77,10 +78,10 @@ func superviseContinuous(ctx context.Context, g supervisorGeneration, plan, admi
 	dirs := map[string]bool{g.dir: true}
 	samples, restarts, consecutive := 0, 0, 0
 	running, stopped := 0, 0
-	var failed string
+	var failed, checkpoint string
 	knownHealthy := false
 	event := func(phase string, review bool) error {
-		return emit(ContinuousEvent{Phase: phase, SessionDirectory: g.dir, ReceiptSHA256: g.receipt, Samples: samples, Restarts: restarts, Running: running, Stopped: stopped, RecoveryReviewRequired: review})
+		return emit(ContinuousEvent{Phase: phase, CheckpointSHA256: checkpoint, SessionDirectory: g.dir, ReceiptSHA256: g.receipt, Samples: samples, Restarts: restarts, Running: running, Stopped: stopped, RecoveryReviewRequired: review})
 	}
 	fail := func(e error) error { return errors.Join(e, event("review-required", true)) }
 	for {
@@ -97,6 +98,7 @@ func superviseContinuous(ctx context.Context, g supervisorGeneration, plan, admi
 		if e != nil || expired != nil || ctx.Err() != nil || !validSupervisorObservation(v) || v.ReceiptSHA256 != g.receipt || v.Expected != expected {
 			return fail(errors.Join(e, expired, errors.New("continuous observation unavailable or changed")))
 		}
+		checkpoint = v.SupervisorCheckpointSHA256
 		samples++
 		running, stopped = v.Running, v.Stopped
 		knownHealthy = stopped == 0
@@ -140,6 +142,7 @@ func superviseContinuous(ctx context.Context, g supervisorGeneration, plan, admi
 					return fail(errors.Join(e, expired, errors.New("continuous restart requires review")))
 				}
 				g = supervisorGeneration{n.SessionDirectory, n.ReceiptSHA256}
+				checkpoint = ""
 				seen[g.receipt] = true
 				dirs[g.dir] = true
 				restarts++

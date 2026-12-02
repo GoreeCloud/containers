@@ -87,3 +87,51 @@ func TestStagingReviewRespectsActiveWriter(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestRecoverStagedWholeSet(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("rootless")
+	}
+	ctx := context.Background()
+	p, d := t.TempDir(), t.TempDir()
+	for _, dir := range []string{p, d} {
+		if e := os.Chmod(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	name := ".gc-copy-" + strings.Repeat("a", 32)
+	stage := filepath.Join(p, name)
+	if e := os.Mkdir(stage, 0700); e != nil {
+		t.Fatal(e)
+	}
+	for _, id := range []string{"database", "config"} {
+		if e := os.Mkdir(filepath.Join(stage, id), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.WriteFile(filepath.Join(stage, id, "data"), []byte(id), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	r, e := os.OpenRoot(stage)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f, e := copyPayload(ctx, r, nil)
+	r.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = RecoverStagedSet(ctx, p, name, "sha256:"+strings.Repeat("0", 64), d, "wrong"); e == nil {
+		t.Fatal("wrong pin")
+	}
+	b, e := RecoverStagedSet(ctx, p, name, f.ContentSHA256, d, "recovered")
+	if e != nil || !b.WholeStoreCopy || b.VolumeCount != 2 || !b.DigestMatches {
+		t.Fatal(b, e)
+	}
+	if _, e = FingerprintSet(ctx, filepath.Join(d, "recovered"), f.ContentSHA256); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = ReviewStaged(ctx, p, name, f.ContentSHA256); e != nil {
+		t.Fatal(e)
+	}
+}
