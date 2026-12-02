@@ -3,6 +3,8 @@ package stack
 import (
 	"context"
 	"errors"
+	"github.com/GoreeCloud/containers/internal/bundle"
+	"os"
 	"path/filepath"
 
 	"github.com/GoreeCloud/containers/internal/ociimage"
@@ -15,6 +17,7 @@ type restartReview struct {
 
 type RestartReport struct {
 	OldReceiptSHA256       string         `json:"oldReceiptSHA256"`
+	PreparationVerified    bool           `json:"preparationVerified"`
 	OldCleanupVerified     bool           `json:"oldCleanupVerified"`
 	NewGeneration          ExerciseReport `json:"newGeneration"`
 	Restarted              bool           `json:"restarted"`
@@ -41,14 +44,74 @@ func RestartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir,
 		if err != nil || current.PlanSHA256 != guard.plan {
 			return errors.New("original admission unavailable")
 		}
-		if _, err = ociimage.OpenExistingStore(store); err != nil {
+		content, err := ociimage.OpenExistingStore(store)
+		if err != nil {
 			return errors.New("original pinned data store unavailable")
 		}
+		// Prepare all bundles using the same admission pipeline before any
+		// signal. The fresh scratch is inside the exact leased old session.
+		parent, e := privateExerciseDir(dir)
+		if e != nil {
+			return e
+		}
+		scratch, e := os.MkdirTemp(dir, "restart-preparation-")
+		if e != nil {
+			return e
+		}
+		root, e := os.OpenRoot(dir)
+		if e != nil {
+			return e
+		}
+		defer root.Close()
+		info, e := privateExerciseDir(scratch)
+		if e != nil {
+			return e
+		}
+		anchor, e := root.Stat(".")
+		if e != nil || !os.SameFile(parent, anchor) {
+			return errors.New("restart preparation parent changed")
+		}
+		input := map[string]ExerciseInput{}
 		for _, i := range a.Instances {
-			if err = ociimage.ReviewPinnedConfig(c, i.ConfigFile, i.ConfigSHA256); err != nil {
-				return errors.New("original pinned config unavailable")
+			input[i.ID] = i
+		}
+		uids, gids := map[uint32]bool{}, map[uint32]bool{}
+		for _, w := range current.StartWaves {
+			for _, i := range w.Instances {
+				in := input[i.ID]
+				if err = ociimage.ReviewPinnedConfig(c, in.ConfigFile, in.ConfigSHA256); err != nil {
+					return errors.New("original pinned config unavailable")
+				}
+				b, err := content.PrepareDelegatedBundle(c, i.ImageDigest, in.ManifestSize, in.ConfigFile, in.ConfigSHA256, in.EntrypointSHA256, scratch, in.Whiteouts)
+				if err != nil {
+					return errors.New("restart preparation failed; original session preserved")
+				}
+				spec, err := bundle.Load(b.Directory)
+				if err != nil {
+					return err
+				}
+				u, g, err := checkExerciseBundle(spec, i)
+				if err != nil {
+					return err
+				}
+				if uids[u] || gids[g] {
+					return errors.New("restart preparation mapping collision")
+				}
+				uids[u], gids[g] = true, true
 			}
 		}
+		// Remove only this successfully verified, newly created scratch tree.
+		now, e := root.Lstat(filepath.Base(scratch))
+		if e != nil || !os.SameFile(info, now) {
+			return errors.New("restart preparation scratch changed")
+		}
+		if e = root.RemoveAll(filepath.Base(scratch)); e != nil {
+			return errors.New("restart preparation cleanup failed")
+		}
+		if e = syncDirectory(root); e != nil {
+			return e
+		}
+		r.PreparationVerified = true
 		return c.Err()
 	}
 	old, e := manageLocalWithPolicy(ctx, dir, receipt, binary, localRestartStop, nil, nil, nil, guard)
