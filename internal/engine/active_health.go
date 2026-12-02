@@ -87,6 +87,19 @@ func pinnedNSHelper(pin string) (*os.File, error) {
 	return f, nil
 }
 
+// VerifyHealthHelper verifies the fixed root-owned helper before a startup
+// mutation. Each active probe still independently opens and pins it.
+func VerifyHealthHelper(pin string) error {
+	if !helperDigestPattern.MatchString(pin) {
+		return errors.New("exact namespace helper pin required")
+	}
+	f, err := pinnedNSHelper(pin)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 // ProbeBoundHTTP connects only to an exact loopback listener in the live
 // receipt-bound namespace. The first-party child retains no capabilities.
 // No arbitrary address, guest command, host namespace, or network mutation.

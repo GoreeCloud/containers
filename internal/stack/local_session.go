@@ -3,8 +3,10 @@ package stack
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/GoreeCloud/containers/internal/engine"
 	"github.com/GoreeCloud/containers/internal/regularinput"
 	"io"
@@ -12,6 +14,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -274,7 +278,16 @@ func parseLocalReceipt(raw []byte, pin, session, dir string) (localReceipt, erro
 	return r, nil
 }
 
+// failureSetKey is local-only observation evidence, never a public identifier.
+// The receipt pin binds the sorted exact failed runtime IDs to one generation.
+func failureSetKey(receipt string, ids []string) string {
+	sorted := append([]string(nil), ids...)
+	sort.Strings(sorted)
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(receipt+"\x00"+strings.Join(sorted, "\x00"))))
+}
+
 type LocalSessionReport struct {
+	stoppedSetKey                     string
 	HealthObservationComplete         bool   `json:"healthObservationComplete"`
 	DistinctNetworkNamespacesObserved int    `json:"distinctNetworkNamespacesObserved"`
 	ListenerObservationComplete       bool   `json:"listenerObservationComplete"`
@@ -614,6 +627,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		expected[b.ID] = b
 	}
 	present := map[string]bool{}
+	var stoppedIDs []string
 	for _, x := range before.Entries {
 		present[x.ID] = true
 		b, ok := expected[x.ID]
@@ -628,6 +642,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			r.Running++
 		} else if status == "stopped" && !finalization {
 			r.Stopped++
+			stoppedIDs = append(stoppedIDs, b.ID)
 		} else {
 			return r, errors.New("unexpected local state")
 		}
@@ -850,6 +865,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		return r, nil
 	}
 	r.BindingsObserved = true
+	r.stoppedSetKey = failureSetKey(pin, stoppedIDs)
 	if terminal {
 		verifyTerminal := func() error {
 			if err := check(); err != nil {
@@ -963,6 +979,9 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if action == localRestartStop {
 		if r.Stopped < 1 || r.Running+r.Stopped != r.Expected || !r.BindingsObserved {
 			return r, errors.New("restart requires verified stopped original guest")
+		}
+		if restart.expectedStoppedSet != "" && restart.expectedStoppedSet != r.stoppedSetKey {
+			return r, errors.New("supervised stopped set changed; no restart")
 		}
 		if e = restart.checkInputs(ctx); e != nil {
 			return r, e

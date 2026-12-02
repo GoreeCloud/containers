@@ -24,16 +24,17 @@ func SuperviseLocal(ctx context.Context, s Spec, admission, pin, store, dir, rec
 		func(c context.Context) (LocalSessionReport, error) {
 			return ManageLocal(c, dir, receipt, binary, false)
 		},
-		func(c context.Context) (RestartReport, error) {
-			return RestartFailedLocal(c, s, admission, pin, store, dir, receipt, binary, mapping)
+		func(c context.Context, stoppedSet string) (RestartReport, error) {
+			return restartFailedLocal(c, s, admission, pin, store, dir, receipt, binary, mapping, stoppedSet)
 		})
 }
-func superviseLocal(ctx context.Context, samples, threshold int, interval time.Duration, observe func(context.Context) (LocalSessionReport, error), restart func(context.Context) (RestartReport, error)) (SupervisorReport, error) {
+func superviseLocal(ctx context.Context, samples, threshold int, interval time.Duration, observe func(context.Context) (LocalSessionReport, error), restart func(context.Context, string) (RestartReport, error)) (SupervisorReport, error) {
 	r := SupervisorReport{RecoveryReviewRequired: true}
 	if ctx == nil || observe == nil || restart == nil || samples < 2 || samples > 5 || threshold < 2 || threshold > samples || interval < time.Second || interval > 5*time.Second {
 		return r, errors.New("supervision requires 2–5 samples, 2–5 consecutive failures, 1–5 second interval")
 	}
 	expected := 0
+	var receipt, failedSet string
 	for i := 0; i < samples; i++ {
 		if e := ctx.Err(); e != nil {
 			return r, e
@@ -42,26 +43,32 @@ func superviseLocal(ctx context.Context, samples, threshold int, interval time.D
 		v, e := observe(c)
 		expired := c.Err()
 		stop()
-		if e != nil || expired != nil || ctx.Err() != nil || !v.ReadOnly || !v.BindingsObserved || v.Pending || v.RecoveryReviewRequired || v.Expected < 1 || v.Expected > 4 || v.Running < 0 || v.Stopped < 0 || v.Running > v.Expected || v.Stopped > v.Expected || v.Running+v.Stopped != v.Expected {
+		if e != nil || expired != nil || ctx.Err() != nil || !v.ReadOnly || !v.BindingsObserved || v.Pending || v.RecoveryReviewRequired || !imagePattern.MatchString(v.ReceiptSHA256) || !imagePattern.MatchString(v.stoppedSetKey) || v.Expected < 1 || v.Expected > 4 || v.Running < 0 || v.Stopped < 0 || v.Running > v.Expected || v.Stopped > v.Expected || v.Running+v.Stopped != v.Expected {
 			return r, errors.New("supervisor observation unavailable; no restart")
 		}
 		if i == 0 {
 			expected = v.Expected
-		} else if v.Expected != expected {
+			receipt = v.ReceiptSHA256
+		} else if v.Expected != expected || v.ReceiptSHA256 != receipt {
 			return r, errors.New("supervisor instance census changed")
 		}
 		r.Samples++
 		if v.Stopped > 0 {
+			if failedSet != "" && failedSet != v.stoppedSetKey {
+				return r, errors.New("stopped guest set changed; no restart")
+			}
+			failedSet = v.stoppedSetKey
 			r.ConsecutiveStoppedSamples++
 		} else {
 			r.ConsecutiveStoppedSamples = 0
+			failedSet = ""
 		}
 		if r.ConsecutiveStoppedSamples >= threshold {
 			if e = ctx.Err(); e != nil {
 				return r, e
 			}
 			r.RestartAttempted = true
-			r.Restart, e = restart(ctx)
+			r.Restart, e = restart(ctx, failedSet)
 			if e != nil || !r.Restart.Restarted || r.Restart.RecoveryReviewRequired {
 				return r, errors.Join(e, errors.New("one restart attempt requires review"))
 			}
