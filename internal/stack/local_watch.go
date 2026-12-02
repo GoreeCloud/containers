@@ -57,6 +57,11 @@ func watchLocalWithTimeout(ctx context.Context, samples int, interval, observati
 		if e := emit(sample); e != nil {
 			return e
 		}
+		// The final sample is not a successful completed watch if delivery
+		// itself canceled the caller or crossed its deadline.
+		if e := ctx.Err(); e != nil {
+			return e
+		}
 		if sample.ReviewRequired {
 			return errors.New("local workload liveness review required; no automatic restart")
 		}
