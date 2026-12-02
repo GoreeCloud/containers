@@ -315,6 +315,9 @@ Usage:
   gcontainers volume recover-staged PRIVATE_PARENT STAGE SHA256 NEW_PRIVATE_STORE NEW_ID --experimental
   gcontainers volume fingerprint PRIVATE_STORE ID [SHA256]
   gcontainers volume verify-backup BACKUP_DIR SHA256
+  gcontainers volume fingerprint-set PRIVATE_STORE [SHA256]
+  gcontainers volume backup-set PRIVATE_STORE SHA256 PRIVATE_BACKUP_PARENT NEW_SET --experimental
+  gcontainers volume restore-set BACKUP_SET SHA256 PRIVATE_RESTORE_PARENT NEW_STORE --experimental
   gcontainers volume backup PRIVATE_STORE ID PRIVATE_BACKUP_PARENT --experimental
   gcontainers volume restore PRIVATE_STORE NEW_ID BACKUP_DIR SHA256 --experimental
   gcontainers volume create PRIVATE_STORE ID --experimental
