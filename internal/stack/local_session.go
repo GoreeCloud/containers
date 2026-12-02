@@ -991,7 +991,22 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			if _, e = root.Lstat(supervisorAttemptName); !os.IsNotExist(e) {
 				return r, errors.New("supervisor attempt already recorded or uncertain; manual recovery review required")
 			}
-			budgetCheck, used, err := consumeSupervisorBudget(ctx, lease.root, pin, restart.expectedStoppedSet)
+			var clock func() (supervisorClock, error)
+			if restart.policy != nil {
+				clock = func() (supervisorClock, error) {
+					c, err := readSupervisorClock()
+					if err != nil {
+						return c, err
+					}
+					for _, b := range rec.Bindings {
+						if b.BootSHA256 != c.boot {
+							return c, errors.New("supervisor boot identity differs from receipt")
+						}
+					}
+					return c, nil
+				}
+			}
+			budgetCheck, used, err := consumeSupervisorBudgetPolicy(ctx, lease.root, pin, restart.expectedStoppedSet, restart.policy, clock)
 			restart.budgetUsed = used
 			if err != nil {
 				return r, err

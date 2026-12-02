@@ -18,6 +18,9 @@ type supervisorBudgetRecord struct {
 	ReceiptSHA256    string `json:"receiptSHA256"`
 	StoppedSetSHA256 string `json:"stoppedSetSHA256"`
 	PreviousSHA256   string `json:"previousSHA256,omitempty"`
+	PolicySHA256     string `json:"policySHA256,omitempty"`
+	BootSHA256       string `json:"bootSHA256,omitempty"`
+	UptimeNS         int64  `json:"uptimeNS,omitempty"`
 }
 type budgetObservation struct {
 	record supervisorBudgetRecord
@@ -53,8 +56,14 @@ func observeSupervisorBudget(root *os.Root) ([]budgetObservation, error) {
 		if len(records) > 0 {
 			previous = digestBytes(records[len(records)-1].raw)
 		}
-		if e != nil || !bytes.Equal(raw, canonical) || r.Version != 1 || r.Slot != slot || !imagePattern.MatchString(r.ReceiptSHA256) || !imagePattern.MatchString(r.StoppedSetSHA256) || r.StoppedSetSHA256 == failureSetKey(r.ReceiptSHA256, nil) || r.PreviousSHA256 != previous {
+		if e != nil || !bytes.Equal(raw, canonical) || !validBudgetRecordVersion(r) || r.Slot != slot || !imagePattern.MatchString(r.ReceiptSHA256) || !imagePattern.MatchString(r.StoppedSetSHA256) || r.StoppedSetSHA256 == failureSetKey(r.ReceiptSHA256, nil) || r.PreviousSHA256 != previous {
 			return nil, errors.New("invalid supervisor budget evidence")
+		}
+		if len(records) > 0 {
+			prior := records[len(records)-1].record
+			if r.Version != prior.Version || r.PolicySHA256 != prior.PolicySHA256 || r.BootSHA256 != prior.BootSHA256 || r.UptimeNS < prior.UptimeNS {
+				return nil, errors.New("supervisor policy or clock history changed")
+			}
 		}
 		for _, prior := range records {
 			if prior.record.ReceiptSHA256 == r.ReceiptSHA256 {
@@ -70,6 +79,9 @@ func observeSupervisorBudget(root *os.Root) ([]budgetObservation, error) {
 // lease. No wall-clock expiry or automatic reset, including after restart.
 // The scope is this parent, not a host-wide or adversarial same-UID policy.
 func consumeSupervisorBudget(ctx context.Context, root *os.Root, receipt, failedSet string) (func() error, int, error) {
+	return consumeSupervisorBudgetPolicy(ctx, root, receipt, failedSet, nil, nil)
+}
+func consumeSupervisorBudgetPolicy(ctx context.Context, root *os.Root, receipt, failedSet string, policy *SupervisorPolicy, clock func() (supervisorClock, error)) (func() error, int, error) {
 	if ctx == nil || root == nil || !imagePattern.MatchString(receipt) || !imagePattern.MatchString(failedSet) || failedSet == failureSetKey(receipt, nil) {
 		return nil, 0, errors.New("exact supervisor budget evidence required")
 	}
@@ -86,14 +98,42 @@ func consumeSupervisorBudget(ctx context.Context, root *os.Root, receipt, failed
 			return nil, used, errors.New("supervisor generation already consumed budget")
 		}
 	}
-	if used >= supervisorBudgetLimit {
+	limit := supervisorBudgetLimit
+	record := supervisorBudgetRecord{Version: 1, Slot: used + 1, ReceiptSHA256: receipt, StoppedSetSHA256: failedSet}
+	if policy != nil {
+		if !policy.valid() || clock == nil {
+			return nil, used, errors.New("invalid pinned supervisor policy")
+		}
+		limit = policy.MaxAttempts
+		record.Version = 2
+		record.PolicySHA256 = policy.digest()
+		c, err := clock()
+		if err != nil || !imagePattern.MatchString(c.boot) || c.uptime <= 0 {
+			return nil, used, errors.New("supervisor monotonic clock unavailable")
+		}
+		record.BootSHA256 = c.boot
+		record.UptimeNS = int64(c.uptime)
+	}
+	for _, prior := range records {
+		if record.Version != prior.record.Version || record.PolicySHA256 != prior.record.PolicySHA256 || record.BootSHA256 != prior.record.BootSHA256 {
+			return nil, used, errors.New("supervisor policy or boot changed; manual recovery review required")
+		}
+	}
+	if used >= limit {
 		return nil, used, errors.New("supervisor restart budget exhausted; manual recovery review required")
 	}
 	previous := ""
 	if used > 0 {
 		previous = digestBytes(records[used-1].raw)
 	}
-	raw, e := json.Marshal(supervisorBudgetRecord{1, used + 1, receipt, failedSet, previous})
+	if policy != nil && used > 0 {
+		elapsed := record.UptimeNS - records[used-1].record.UptimeNS
+		if elapsed < int64(policy.CooldownSeconds)*1000000000+10000000 {
+			return nil, used, errors.New("supervisor cooldown not satisfied; no restart")
+		}
+	}
+	record.PreviousSHA256 = previous
+	raw, e := json.Marshal(record)
 	if e != nil {
 		return nil, used, e
 	}
