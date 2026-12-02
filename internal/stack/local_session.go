@@ -922,6 +922,41 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		if e = restart.checkInputs(ctx); e != nil {
 			return r, e
 		}
+		if e = check(); e != nil {
+			return r, e
+		}
+		if e = checkReceipt(); e != nil {
+			return r, e
+		}
+		if e = checkLog(); e != nil {
+			return r, e
+		}
+		if e = checkMapping(mapping, rec.Mapping, dir); e != nil {
+			return r, e
+		}
+		reviewed, err := rt.Inventory(ctx)
+		if err != nil || !reflect.DeepEqual(before, reviewed) {
+			return r, errors.New("inventory changed during restart preparation")
+		}
+		for _, b := range rec.Bindings {
+			state, err := rt.CheckBinding(ctx, b)
+			if err != nil {
+				return r, err
+			}
+			found := false
+			for _, x := range before.Entries {
+				if x.ID == b.ID && x.Status == state {
+					found = true
+				}
+			}
+			if !found {
+				return r, errors.New("binding changed during restart preparation")
+			}
+		}
+		if e = ctx.Err(); e != nil {
+			return r, e
+		}
+
 	}
 	// Durable intent before first signal, never automatically resume on failure.
 	r.RecoveryReviewRequired = true
