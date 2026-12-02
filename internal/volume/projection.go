@@ -39,7 +39,7 @@ func ExportAttachment(ctx context.Context, store, pin, instance, plan, parent, n
 	if e != nil {
 		return empty, e
 	}
-	if rec.InstanceID != instance || rec.InstancePlanSHA256 != plan {
+	if rec.Version != 1 || rec.InstanceID != instance || rec.InstancePlanSHA256 != plan {
 		return empty, errors.New("reservation does not match intended instance plan")
 	}
 	before, e := source.Lstat(rec.VolumeID)

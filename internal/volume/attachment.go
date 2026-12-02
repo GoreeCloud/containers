@@ -3,6 +3,7 @@ package volume
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,23 @@ import (
 const attachmentMarker = ".gc-attachment-review"
 
 var logicalID = regexp.MustCompile("^gc-[0-9a-f]{40}$")
+var generationPattern = regexp.MustCompile("^[0-9a-f]{32}$")
+
+// Only an exact dedicated data leaf can be reviewed by this preview.
+// No mount, OCI configuration mutation or runtime authorization is implied.
+func validGuestTarget(id, target, mode string) bool {
+	return validID.MatchString(id) && target == "/data/"+id && (mode == "ro" || mode == "rw")
+}
+func validAttachmentVersion(rec attachmentRecord) bool {
+	switch rec.Version {
+	case 1:
+		return rec.GuestTarget == "" && rec.AccessMode == "" && rec.Generation == ""
+	case 2:
+		return validGuestTarget(rec.VolumeID, rec.GuestTarget, rec.AccessMode) && generationPattern.MatchString(rec.Generation)
+	default:
+		return false
+	}
+}
 
 type attachmentRecord struct {
 	Version            int    `json:"version"`
@@ -30,6 +48,9 @@ type attachmentRecord struct {
 	StoreInode         uint64 `json:"storeInode"`
 	VolumeDevice       uint64 `json:"volumeDevice"`
 	VolumeInode        uint64 `json:"volumeInode"`
+	GuestTarget        string `json:"guestTarget,omitempty"`
+	AccessMode         string `json:"accessMode,omitempty"`
+	Generation         string `json:"generation,omitempty"`
 }
 type AttachmentReview struct {
 	ReadOnly               bool   `json:"readOnly"`
@@ -40,6 +61,8 @@ type AttachmentReview struct {
 	MountAuthorized        bool   `json:"mountAuthorized"`
 	Mounted                bool   `json:"mounted"`
 	RuntimeBindingVerified bool   `json:"runtimeBindingVerified"`
+	TargetContractVerified bool   `json:"targetContractVerified,omitempty"`
+	WritableRequested      bool   `json:"writableRequested,omitempty"`
 }
 
 func requireNoAttachment(r *os.Root) error {
@@ -121,7 +144,7 @@ func readAttachment(r *os.Root, pin string) (attachmentRecord, os.FileInfo, erro
 	}
 	canonical, e := json.Marshal(rec)
 	// Exact canonical record rejects duplicates, unknown fields, trailing data.
-	if e != nil || !bytes.Equal(canonical, raw) || rec.Version != 1 || !validID.MatchString(rec.VolumeID) || !validPin(rec.ContentSHA256) || !validPin(rec.InstancePlanSHA256) || !logicalID.MatchString(rec.InstanceID) || rec.StoreInode == 0 || rec.VolumeInode == 0 {
+	if e != nil || !bytes.Equal(canonical, raw) || !validAttachmentVersion(rec) || !validID.MatchString(rec.VolumeID) || !validPin(rec.ContentSHA256) || !validPin(rec.InstancePlanSHA256) || !logicalID.MatchString(rec.InstanceID) || rec.StoreInode == 0 || rec.VolumeInode == 0 {
 		return empty, nil, errors.New("invalid attachment reservation")
 	}
 	return rec, i, nil
@@ -131,6 +154,18 @@ func readAttachment(r *os.Root, pin string) (attachmentRecord, os.FileInfo, erro
 // store operations before any future attachment. It never mounts or grants
 // runtime access. No executor consumes this version of the reservation.
 func PrepareAttachment(ctx context.Context, store, id, content, instance, plan string) (AttachmentReview, error) {
+	return prepareAttachment(ctx, store, id, content, instance, plan, "", "")
+}
+
+// PrepareTargetAttachment creates a non-executable version-2 reservation.
+// A fresh random generation prevents reuse of an earlier identical pin.
+func PrepareTargetAttachment(ctx context.Context, store, id, content, instance, plan, target, mode string) (AttachmentReview, error) {
+	if !validGuestTarget(id, target, mode) {
+		return AttachmentReview{}, errors.New("exact /data/VOLUME_ID and ro or rw required")
+	}
+	return prepareAttachment(ctx, store, id, content, instance, plan, target, mode)
+}
+func prepareAttachment(ctx context.Context, store, id, content, instance, plan, target, mode string) (AttachmentReview, error) {
 	var empty AttachmentReview
 	if ctx == nil || !validID.MatchString(id) || !validPin(content) || !logicalID.MatchString(instance) || !validPin(plan) {
 		return empty, errors.New("exact volume, content, logical instance and plan pins required")
@@ -159,7 +194,17 @@ func PrepareAttachment(ctx context.Context, store, id, content, instance, plan s
 	if e != nil || sd != ad || si != ai || vd != bd || vi != bi {
 		return empty, errors.New("attachment source identity changed")
 	}
-	rec := attachmentRecord{1, id, content, instance, plan, sd, si, vd, vi}
+	rec := attachmentRecord{Version: 1, VolumeID: id, ContentSHA256: content, InstanceID: instance, InstancePlanSHA256: plan, StoreDevice: sd, StoreInode: si, VolumeDevice: vd, VolumeInode: vi}
+	if target != "" {
+		var nonce [16]byte
+		if _, e = rand.Read(nonce[:]); e != nil {
+			return empty, e
+		}
+		rec.Version = 2
+		rec.GuestTarget = target
+		rec.AccessMode = mode
+		rec.Generation = fmt.Sprintf("%x", nonce[:])
+	}
 	raw, e := json.Marshal(rec)
 	if e != nil {
 		return empty, e
@@ -185,8 +230,9 @@ func PrepareAttachment(ctx context.Context, store, id, content, instance, plan s
 		return empty, errors.New("attachment reservation durability uncertain; preserve evidence")
 	}
 	pin := attachmentDigest(raw)
-	if _, _, e = readAttachment(r, pin); e != nil {
-		return empty, e
+	confirmed, _, e := readAttachment(r, pin)
+	if e != nil || confirmed != rec {
+		return empty, errors.New("attachment reservation readback differs; preserve evidence")
 	}
 	if e = checkAttachmentStore(r, store); e != nil {
 		return empty, errors.New("reservation published in changed store; preserve evidence")
@@ -198,12 +244,26 @@ func PrepareAttachment(ctx context.Context, store, id, content, instance, plan s
 	if e = ctx.Err(); e != nil {
 		return empty, e
 	}
-	return AttachmentReview{ReservationSHA256: pin, ReservationPresent: true, ContentVerified: true}, nil
+	return AttachmentReview{ReservationSHA256: pin, ReservationPresent: true, ContentVerified: true, TargetContractVerified: rec.Version == 2, WritableRequested: rec.AccessMode == "rw"}, nil
 }
 
 // ReviewAttachment rechecks an unchanged pre-attachment record and volume.
 // Cancel is explicitly limited to this non-executable reservation version.
 func ReviewAttachment(ctx context.Context, store, pin string, cancel bool) (AttachmentReview, error) {
+	return reviewAttachment(ctx, store, pin, cancel, nil)
+}
+
+type targetExpectation struct{ instance, plan, id, target, mode string }
+
+// ReviewTargetAttachment requires the same complete contract, including mode,
+// before review or cancellation. It does not authorize future mount execution.
+func ReviewTargetAttachment(ctx context.Context, store, pin, instance, plan, id, target, mode string, cancel bool) (AttachmentReview, error) {
+	if !logicalID.MatchString(instance) || !validPin(plan) || !validGuestTarget(id, target, mode) {
+		return AttachmentReview{}, errors.New("exact target contract required")
+	}
+	return reviewAttachment(ctx, store, pin, cancel, &targetExpectation{instance, plan, id, target, mode})
+}
+func reviewAttachment(ctx context.Context, store, pin string, cancel bool, want *targetExpectation) (AttachmentReview, error) {
 	var empty AttachmentReview
 	if ctx == nil || !validPin(pin) {
 		return empty, errors.New("exact reservation pin required")
@@ -226,6 +286,13 @@ func ReviewAttachment(ctx context.Context, store, pin string, cancel bool) (Atta
 	if e != nil {
 		return empty, e
 	}
+	if want == nil {
+		if rec.Version != 1 {
+			return empty, errors.New("target-bound reservation requires exact target review")
+		}
+	} else if rec.Version != 2 || rec.InstanceID != want.instance || rec.InstancePlanSHA256 != want.plan || rec.VolumeID != want.id || rec.GuestTarget != want.target || rec.AccessMode != want.mode {
+		return empty, errors.New("attachment target contract mismatch")
+	}
 	sd, si, vd, vi, e := attachmentIdentity(r, rec.VolumeID)
 	if e != nil || sd != rec.StoreDevice || si != rec.StoreInode || vd != rec.VolumeDevice || vi != rec.VolumeInode {
 		return empty, errors.New("reserved volume identity changed")
@@ -247,7 +314,7 @@ func ReviewAttachment(ctx context.Context, store, pin string, cancel bool) (Atta
 	if e = checkAttachmentStore(r, store); e != nil {
 		return empty, e
 	}
-	result := AttachmentReview{ReadOnly: !cancel, ReservationSHA256: pin, ReservationPresent: true, ContentVerified: true}
+	result := AttachmentReview{ReadOnly: !cancel, ReservationSHA256: pin, ReservationPresent: true, ContentVerified: true, TargetContractVerified: rec.Version == 2, WritableRequested: rec.AccessMode == "rw"}
 	if !cancel {
 		return result, nil
 	}

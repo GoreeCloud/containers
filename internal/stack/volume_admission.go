@@ -38,3 +38,16 @@ func ExportVolumeForPlan(ctx context.Context, s Spec, planPin, id, store, reserv
 	}
 	return volume.ExportAttachment(ctx, store, reservation, id, planPin, parent, name)
 }
+
+func ReserveVolumeTargetForPlan(ctx context.Context, s Spec, planPin, id, store, volumeID, content, target, mode string) (volume.AttachmentReview, error) {
+	if e := VerifyVolumeTarget(s, planPin, id); e != nil {
+		return volume.AttachmentReview{}, e
+	}
+	return volume.PrepareTargetAttachment(ctx, store, volumeID, content, id, planPin, target, mode)
+}
+func ReviewVolumeTargetForPlan(ctx context.Context, s Spec, planPin, id, store, volumeID, reservation, target, mode string, cancel bool) (volume.AttachmentReview, error) {
+	if e := VerifyVolumeTarget(s, planPin, id); e != nil {
+		return volume.AttachmentReview{}, e
+	}
+	return volume.ReviewTargetAttachment(ctx, store, reservation, id, planPin, volumeID, target, mode, cancel)
+}
