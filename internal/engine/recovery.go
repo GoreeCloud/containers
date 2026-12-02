@@ -53,8 +53,17 @@ func (e *Engine) ObserveRecovery(ctx context.Context, id string) (out RecoveryOb
 			if before != nil {
 				return errors.New("pending marker disappeared before observation")
 			}
+			if err = verifyDirs(); err != nil {
+				return err
+			}
+			if _, err = root.Lstat(name); !os.IsNotExist(err) {
+				return errors.New("pending marker appeared during empty observation")
+			}
+			if err = ctx.Err(); err != nil {
+				return err
+			}
 			out.Observation = "no_pending_mutation"
-			return verifyDirs()
+			return nil
 		}
 		if before == nil {
 			return errors.New("pending marker appeared before observation")
@@ -66,8 +75,13 @@ func (e *Engine) ObserveRecovery(ctx context.Context, id string) (out RecoveryOb
 		if err != nil {
 			out.Observation = "runtime_state_unavailable"
 		} else {
-			out.Observed = &state
-			out.Observation = "runtime_state_observed_not_reconciled"
+			confirmed, confirmErr := e.readState(ctx, id)
+			if confirmErr != nil || confirmed != state {
+				out.Observation = "runtime_state_unstable_preserve_evidence"
+			} else {
+				out.Observed = &state
+				out.Observation = "runtime_state_observed_not_reconciled"
+			}
 		}
 		again, err := ReadPendingMutation(ctx, e.StateRoot, id)
 		if err != nil || again != pending {

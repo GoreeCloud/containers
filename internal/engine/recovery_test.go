@@ -107,3 +107,34 @@ func TestRecoveryRejectsSameContentMarkerReplacement(t *testing.T) {
 		})
 	}
 }
+
+type changingRecoveryRunner struct{ calls int }
+
+func (r *changingRecoveryRunner) Run(_ context.Context, _ string, _ ...string) ([]byte, error) {
+	r.calls++
+	if r.calls == 1 {
+		return []byte(`{"id":"worker","status":"running","pid":123}`), nil
+	}
+	return []byte(`{"id":"worker","status":"stopped","pid":0}`), nil
+}
+func TestRecoveryRefusesUnstableLifecycleObservation(t *testing.T) {
+	root := journalFixture(t)
+	ctx := context.Background()
+	_, e := RunJournaledMutation(ctx, root, "worker", "start", func() ([]byte, error) { return nil, errors.New("synthetic interrupted start") })
+	if !errors.Is(e, ErrUnresolvedMutation) {
+		t.Fatal(e)
+	}
+	runner := &changingRecoveryRunner{}
+	engine, e := New("/usr/bin/runc", root, runner)
+	if e != nil {
+		t.Fatal(e)
+	}
+	report, e := engine.ObserveRecovery(ctx, "worker")
+	if e != nil || runner.calls != 2 || report.Observed != nil || report.Observation != "runtime_state_unstable_preserve_evidence" || !report.Pending.RecoveryRequired || report.RecoveryAuthorized {
+		t.Fatal(report, e, runner.calls)
+	}
+	p, e := ReadPendingMutation(ctx, root, "worker")
+	if e != nil || !p.Pending {
+		t.Fatal(p, e)
+	}
+}

@@ -17,3 +17,5 @@ The read-only recovery-summary runc|crun command aggregates at most 16 pending o
 Runtime-wide foreground watch rejects expired or internally inconsistent inventory observations, and cancellation during the final delivered sample fails closed. No workload restart, journal clearing or atomic census is implied.
 
 A Linux subprocess fault-injection regression terminates the exact test child after its journal intent is synced and its per-ID flock is held. The parent confirms the lock excludes another caller while the child is alive, becomes available after process death, and the persisted marker prevents replay. This tests genuine process death in the journal layer, not an actual OCI runtime crash, power loss or authorized recovery.
+
+Pending-operation observations require two matching decoded runtime states before reporting a lifecycle fact. A transition or failed confirmation leaves the observation unavailable and preserves the pending marker. This is not an atomic snapshot, process-generation identity proof or permission to repair.
