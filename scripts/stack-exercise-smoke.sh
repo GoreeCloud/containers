@@ -3,6 +3,20 @@
 set -euo pipefail
 umask 077
 [[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
+ [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && "${2:-}" == --supervised-restart && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
+ workspace="$GC_VPS_STACK_WORKSPACE"
+ [[ "$workspace" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
+ [[ "$(stat -Lc '%u:%g:%a' /usr/bin/runc)" == 0:0:755 ]]
+ printf '%s  %s\n' d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f /usr/bin/runc | sha256sum -c -
+ cd "$workspace"
+ sha256sum -c SHA256SUMS
+ runtime=/usr/bin/runc
+ export PATH=/usr/bin:/bin
+ export XDG_RUNTIME_DIR="$workspace/runtime"
+ gc="$workspace/gcontainers"
+ trap 'echo "Incomplete isolated stack: preserve private evidence; no forced cleanup" >&2' ERR
+else
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e /usr/local/bin/runc | sha256sum -c -
 prepare="$(GC_SMOKE_RESOURCES=1 bash scripts/oci-smoke.sh --prepare-only)"
@@ -16,6 +30,9 @@ gc="$workspace/gcontainers"
 ticks=300
 case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback|--running-replacement-rollback|--native-restart|--supervised-restart) ticks=900;; --natural-exit) ticks=120;; esac
 gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS="$ticks" scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
+
+ runtime=/usr/local/bin/runc
+fi
 mkdir -m 700 "$workspace/sessions" "$workspace/leases" "$workspace/other-sessions"
 python3 - "$workspace" <<'PY'
 import io,tarfile,json,hashlib,pathlib,sys
@@ -42,8 +59,19 @@ name=pwd.getpwuid(os.getuid()).pw_name
 def allocation(f):
  r=[(int(start),int(count)) for owner,start,count in (l.split(":") for l in pathlib.Path(f).read_text().splitlines()) if owner in (name,str(os.getuid())) and int(count)>=3]
  assert len(r)==1 and r[0][0]>=65536
+ if os.environ.get("GC_VPS_STACK_WORKSPACE"):
+  # Reserve the final three IDs only for this dedicated synthetic run.
+  return r[0][0]+r[0][1]-3
  return r[0][0]
 u,g=allocation("/etc/subuid"),allocation("/etc/subgid")
+if os.environ.get("GC_VPS_STACK_WORKSPACE"):
+ for f in pathlib.Path("/proc").glob("[0-9]*/status"):
+  try: rows=dict(l.split(":",1) for l in f.read_text().splitlines() if ":" in l)
+  except FileNotFoundError:continue
+  except ProcessLookupError:continue
+  assert not set(map(int,rows["Uid"].split()))&set(range(u,u+3))
+  assert not set(map(int,rows["Gid"].split()))&set(range(g,g+3))
+
 def pin(b):return "sha256:"+hashlib.sha256(b).hexdigest()
 entry=pin((p/"bundle/rootfs/bin/probe").read_bytes());size=(p/"manifest").stat().st_size
 instances=[]
@@ -149,7 +177,7 @@ print(b["id"])
 PYABRUPT
  )"
   test ! -e "$session/stop-intent"
-  /usr/local/bin/runc --root "$session/runtime/goreecloud-containers" kill "$id" SIGKILL
+  "$runtime" --root "$session/runtime/goreecloud-containers" kill "$id" SIGKILL
   for n in {1..15};do
    if ! "$gc" stack status-local "$session" "$receipt" > "$workspace/abrupt.json" 2> "$workspace/abrupt.err";then
     if ! grep -Exq 'gcontainers: (local inventory changed|runtime binding or state changed)' "$workspace/abrupt.err";then cat "$workspace/abrupt.err" >&2;exit 1;fi
@@ -401,7 +429,7 @@ print(b["id"])
 PYABRUPT
  )"
   test ! -e "${failed[0]}/stop-intent"
-  /usr/local/bin/runc --root "${failed[0]}/runtime/goreecloud-containers" kill "$id" SIGKILL
+  "$runtime" --root "${failed[0]}/runtime/goreecloud-containers" kill "$id" SIGKILL
    for n in {1..15};do
     if "$gc" stack status-local "${failed[0]}" "${failed[1]}" > "$workspace/replacement-abrupt.json" && python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"] and not r["pending"]' < "$workspace/replacement-abrupt.json";then break;fi
     sleep 1

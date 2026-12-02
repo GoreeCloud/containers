@@ -16,7 +16,7 @@ GoreeCloud Containers is the intended **first-priority container platform when i
 | Host resources | Read-only cgroup/userns capability probe; caller-supplied stack capacity math | **PARTIAL** — real isolated cgroup v2 CPU/memory/PID readback passed; saturation, swap, and wider host enforcement outstanding |
 | Native stack | JSON validator, dependency stages, fingerprint, read-only transition diff, dependency blast-radius, explicit old-plus-new budget, caller-supplied revision conflict checks, combined single-source preflight and redacted fail-closed secret-reference and OCI image-reference change reviews plus mandatory GoreeCloud Identity review on every actual spec transition and post-read source-declaration inode identity recheck | **PARTIAL** — finite concurrent Stack execution verified; persistent local preview and explicit interrupted-stop recovery in [PR #86](https://github.com/GoreeCloud/containers/pull/86), general apply, readiness, MIPS and rollback not accepted |
 | MIPS systems | Boundaries documented; offline sensitive secret/image-change flags for Identity, GoreeShield and Wardveil without granting approvals | **BLOCKED** — no implemented/proven platform integration |
-| VPS Mesh staging | Actual single-caller rootless OCI canary with bounded dedicated delegated scope, prestart and live cgroup checks, normal cleanup | **PARTIAL** — representative delegated workloads, native mounts/networking, parity, load, recovery and operator acceptance remain open |
+| VPS Mesh staging | Actual single-caller rootless OCI canary with bounded dedicated delegated scope, prestart and live cgroup checks, normal cleanup | **PARTIAL** — restricted delegated three-guest stack and one supervised recovery also tested; native mounts/networking, representative service parity, load and operator acceptance remain open |
 
 ### M1 — Runtime security gate
 
@@ -89,3 +89,21 @@ GC_CANARY_EXPECTED_HOST="<verified staging host>" systemd-run --user --scope \
 ```
 
 Record the exact scope identity and compare existing workload census before/after. Verify `systemctl --user show <unit>.scope -p ActiveState -p LoadState` through the authenticated user-manager session; a bus connection error is not evidence of inactivity. No privileged fallback, arbitrary guest images, externally exposed ports, host mounts, service cutover, or force cleanup. Failed or uncertain operations retain evidence. A runtime create error may leave a pending marker; use the existing recovery review rather than replaying automatically. Single-caller canary only: no general cgroup placement guarantee, delegated nonroot stack, persistent mounted data, network enforcement, active health admission, MIPS, source rights, production deployment or Stable acceptance.
+
+
+## December 2, 2026 — delegated target-host stack and bounded recovery
+
+The next isolated VPS Mesh canary reuses the pinned synthetic image, admission, mapping lease, receipt, restart preparation and foreground supervisor from `scripts/stack-exercise-smoke.sh`. The native engine now has an explicit `GC_REQUIRE_STAGING_SCOPE=1` preview guard. For actual create/start operations it derives the expected staging parent from the caller's unified kernel cgroup membership (a launcher child of a named dedicated canary scope), requires delegated CPU/memory/PID controllers and finite parent budgets no greater than 2 CPUs, 512 MiB and 128 tasks, and refuses guest membership outside that subtree. It checks the created init before start and repeats membership checks after start; existing post-create resource readback remains required. No general placement mutation or production policy is implied. The option is opt-in and not a privilege boundary against a hostile same-UID caller.
+
+The restricted actual VPS test used a fresh 2-CPU/512-MiB/128-task user scope and three delegated synthetic guests (0.5 CPU, 64 MiB, 32 PIDs each), with three unused observed subordinate identities from the existing allocations. The original two-wave stack passed receipt-bound status, network namespace separation, confinement and liveness review. An exact receipt-selected synthetic guest was terminated; two remaining running and one stopped were observed. Wrong receipt, wrong mapping store, changed config and missing image blob refused restart before any stop intent. The explicitly enabled foreground supervisor observed consecutive failure samples, prepared original pinned bundles and performed one native restart. Fresh generation confinement, stale receipt refusal, cleanup and removal of the active session and mapping leases passed. The scope became inactive and the running Docker ID census remained unchanged. No production workloads were modified.
+
+Reproduce only on the authorized host with an independently reviewed runtime pin, no overlapping subordinate identity use, sufficient capacity and independently verified transfer digests. Build the exact reviewed Go source as in the single-guest canary; compile the same static fixture with `-DGC_GUEST_ID=1000 -DGC_GUEST_TICKS=900`. Transfer the binary, probe, reviewed `scripts/vps-delegated-stack-canary.sh` as canary.sh, reviewed `scripts/stack-exercise-smoke.sh` and SHA256SUMS into a fresh private /tmp/gc-vps-canary.* directory. Run only in a unique bounded delegated user scope:
+
+```sh
+GC_CANARY_EXPECTED_HOST="<verified staging host>" systemd-run --user --scope \
+  --unit="gc-containers-canary-<unique>" -p Delegate=yes \
+  -p CPUQuota=200% -p MemoryMax=512M -p TasksMax=128 \
+  /usr/bin/bash ./canary.sh --execute
+```
+
+Compare the existing workload census and verify inactive scope via the authenticated user-manager session. Preserve uncertain evidence; no forced cleanup, arbitrary images, privilege fallback, host mounts, exposed ports or service cutover. Process status checks do not reserve subordinate identities against other engines. The test is limited to a dedicated synthetic workload and opt-in scope guard, not native private network connectivity, writable persistent attachment, application-health integration, durable daemon supervision, atomic deployment or Stable acceptance.

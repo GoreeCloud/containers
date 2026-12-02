@@ -180,6 +180,31 @@ func (e *Engine) callWithResources(ctx context.Context, resources *bundle.Resour
 		if op == "create" {
 			id = args[len(args)-1]
 		}
+		scoped, err := stagingGuardEnabled()
+		if err != nil {
+			return nil, err
+		}
+		if scoped && (op == "create" || op == "start") {
+			if op == "create" && resources == nil {
+				return nil, errors.New("staging create requires explicit resource limits")
+			}
+			if err = verifyStagingScope(ctx, nil); err != nil {
+				return nil, err
+			}
+			if op == "start" {
+				state, err := e.readState(ctx, id)
+				if err != nil || state.Status != "created" {
+					return nil, errors.New("staging start requires created state")
+				}
+				if err = verifyStagingScope(ctx, &state); err != nil {
+					return nil, err
+				}
+				again, err := e.readState(ctx, id)
+				if err != nil || again != state {
+					return nil, errors.New("staging state changed before start")
+				}
+			}
+		}
 		return RunJournaledMutation(ctx, e.StateRoot, id, op, func() ([]byte, error) {
 			var deletionRoot *os.Root
 			var deletionIdentity os.FileInfo
@@ -211,6 +236,11 @@ func (e *Engine) callWithResources(ctx context.Context, resources *bundle.Resour
 				if state.Status != "created" {
 					return nil, errors.New("post-create OCI runtime did not retain a created guest")
 				}
+				if scoped {
+					if err = verifyStagingScope(ctx, &state); err != nil {
+						return nil, err
+					}
+				}
 				if resources != nil {
 					if err := verifyResourceLimits(ctx, state, resources); err != nil {
 						return nil, err
@@ -229,6 +259,16 @@ func (e *Engine) callWithResources(ctx context.Context, resources *bundle.Resour
 				if err != nil || state.Status != "running" || state.PID <= 0 {
 					return nil, errors.New("post-start running state not verified")
 				}
+				if scoped {
+					if err = verifyStagingScope(ctx, &state); err != nil {
+						return nil, err
+					}
+					again, err := e.readState(ctx, id)
+					if err != nil || again != state {
+						return nil, errors.New("staging state changed after start")
+					}
+				}
+
 			}
 			if op == "delete" {
 				if err := verifyDeleteAbsent(ctx, deletionRoot, deletionIdentity, e.StateRoot, id); err != nil {
