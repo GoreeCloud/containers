@@ -119,7 +119,7 @@ func run(args []string, out io.Writer) error {
 		_, err = fmt.Fprintln(out, string(payload))
 		return err
 	case "stack":
-		if len(args) > 1 && (args[1] == "start-local" || args[1] == "status-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
+		if len(args) > 1 && (args[1] == "start-local" || args[1] == "status-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
 			return localSession(args[1], args[2:], out)
 		}
 		if len(args) > 1 && args[1] == "audit-session" {
@@ -261,6 +261,7 @@ Usage:
   gcontainers image import-layout EXISTING_STORE ABS_LAYOUT INDEX_SHA MANIFEST_SHA SIZE PRIVATE_PARENT [--whiteouts] --experimental
   gcontainers image assemble-manifest EXISTING_STORE SHA256 SIZE PRIVATE_PARENT [--whiteouts] --experimental
   gcontainers image assemble PRIVATE_PARENT (ABS_FILE tar|tar+gzip SHA256 SIZE){1,8} --experimental
+  gcontainers volume fingerprint PRIVATE_STORE ID [SHA256]
   gcontainers volume verify-backup BACKUP_DIR SHA256
   gcontainers volume backup PRIVATE_STORE ID PRIVATE_BACKUP_PARENT --experimental
   gcontainers volume restore PRIVATE_STORE NEW_ID BACKUP_DIR SHA256 --experimental
@@ -287,8 +288,11 @@ Usage:
   gcontainers stack review-prelaunch SESSION PRELAUNCH_SHA
   gcontainers stack cancel-prelaunch SESSION PRELAUNCH_SHA --experimental
   gcontainers stack start-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT PRIVATE_LEASE_STORE --experimental
+  gcontainers stack review-cleanup SESSION RECEIPT_SHA
+  gcontainers stack release-cleanup SESSION RECEIPT_SHA --experimental
   gcontainers stack review-start SESSION RECEIPT_SHA
   gcontainers stack finalize-start SESSION RECEIPT_SHA --experimental
+  gcontainers stack watch-local SESSION RECEIPT_SHA SAMPLES INTERVAL_SECONDS
   gcontainers stack status-local SESSION RECEIPT_SHA
   gcontainers stack stop-local SESSION RECEIPT_SHA --experimental
   gcontainers stack review-stop SESSION RECEIPT_SHA

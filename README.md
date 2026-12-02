@@ -4,7 +4,7 @@
 
 GoreeCloud Containers is being built as the eventual default containerization solution for the GoreeCloud ecosystem, with a design goal of permanently replacing Docker and Podman as the default management engines after independently verified stability. Docker, Docker Compose, and Podman remain optional, second-priority compatibility paths; none is required by the intended stable GoreeCloud Containers engine.
 
-> **Status: 0.1.0-dev / experimental foundation. Not production-ready.** A restricted rootless OCI lifecycle, private content store, digest-pinned HTTPS manifest/blob retrieval with verified cache reuse and inert ordered layer assembly, restricted separately pinned static executable bundle preparation, private volume backup/restore, explicitly scoped bearer-file retrieval, local read-only API and native Flutter Linux dashboard are implemented. General executable OCI image preparation/build, automatic registry authentication exchange and tag resolution, volume mounting, networking, daemon, Compose execution, graphical workload mutations, remote control and cluster orchestration are not implemented. Do not migrate production containers.
+> **Status: 0.1.0-dev / experimental foundation. Not production-ready.** A restricted rootless OCI lifecycle, private content store, digest-pinned HTTPS manifest/blob retrieval with verified cache reuse and inert ordered layer assembly, restricted separately pinned static executable bundle preparation, private volume backup/restore and quiesced content fingerprinting, explicitly scoped bearer-file retrieval, local read-only API and native Flutter Linux dashboard are implemented. General executable OCI image preparation/build, automatic registry authentication exchange and tag resolution, volume mounting, networking, daemon, Compose execution, graphical workload mutations, remote control and cluster orchestration are not implemented. Do not migrate production containers.
 
 ## Ecosystem deployment preference (founder direction, November 17, 2026)
 
@@ -41,6 +41,10 @@ This is a documented deployment **decision rule**, not evidence of an installati
 - Standard-library-only Go code, initial unit tests and Linux CI.
 
 The execution adapter has passed narrow first-party isolated Linux OCI lifecycle tests, including all six namespace comparisons and kernel cgroup readback, but has not passed a comprehensive independent security audit or Stable acceptance. OCI runtimes remain required for execution; this is not a from-scratch kernel runtime. Validation reduces obvious hazards, but cannot certify an arbitrary OCI bundle as safe.
+
+## Local development packaging
+
+A reproducibility check for the Linux amd64 CLI builds a caller-selected exact committed source with Go 1.27.4, no module downloads, deterministic tar/gzip metadata, a source commit record, MIT notice and SHA-256 manifests. This is a private **unsigned development artifact**, not a release, installer, update mechanism, or redistribution authorization. See [package qualification](docs/PACKAGE-PREVIEW.md).
 
 ## Build and try the read-only commands
 
@@ -177,4 +181,4 @@ See [Stack exercise](docs/STACK-EXERCISE.md) for the restricted, digest-pinned n
 
 ### Persistent local Stack preview
 
-The [persistent local Stack preview](docs/LOCAL-STACK-PREVIEW.md) adds explicit start/status/stop with pinned session receipts, process-generation and metadata binding, one active reservation per dedicated parent, cross-parent shared subordinate identity reservations, explicit interrupted-stop recovery, exact startup-event sequence validation, private evidence inode/change-time checks, reverse cleanup and fresh generation reuse. Beta qualification remains incomplete.
+The [persistent local Stack preview](docs/LOCAL-STACK-PREVIEW.md) adds explicit start/status/stop with pinned session receipts, process-generation and metadata binding, one active reservation per dedicated parent, cross-parent shared subordinate identity reservations, receipt-bound foreground liveness watch, explicit interrupted-stop and terminal reservation recovery, exact startup-event sequence validation, private evidence inode/change-time checks, reverse cleanup and fresh generation reuse. Beta qualification remains incomplete.
