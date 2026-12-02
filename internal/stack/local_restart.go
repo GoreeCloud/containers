@@ -13,6 +13,7 @@ import (
 type restartReview struct {
 	plan, admission, mapping string
 	checkInputs              func(context.Context) error
+	expectedStoppedSet       string
 }
 
 type RestartReport struct {
@@ -30,6 +31,10 @@ type RestartReport struct {
 // restart of the original admitted plan. No new plan, automatic retry, or
 // forced cleanup. Existing stop/start journals remain the recovery authority.
 func RestartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping string) (RestartReport, error) {
+	return restartFailedLocal(ctx, s, admission, pin, store, dir, receipt, binary, mapping, "")
+}
+
+func restartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping, expectedStoppedSet string) (RestartReport, error) {
 	r := RestartReport{OldReceiptSHA256: receipt, RecoveryReviewRequired: true}
 	if ctx == nil {
 		return r, errors.New("context required")
@@ -38,7 +43,7 @@ func RestartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir,
 	if e != nil {
 		return r, e
 	}
-	guard := &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping}
+	guard := &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping, expectedStoppedSet: expectedStoppedSet}
 	guard.checkInputs = func(c context.Context) error {
 		a, current, _, err := LoadExercise(s, admission, pin)
 		if err != nil || current.PlanSHA256 != guard.plan {
