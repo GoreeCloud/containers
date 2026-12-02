@@ -66,3 +66,43 @@ func TestWindowInvalidBudget(t *testing.T) {
 		t.Fatal(r, e, calls)
 	}
 }
+
+func TestUnavailableIsNotApplicationFailure(t *testing.T) {
+	for _, kind := range []string{"denied", "missing", "malformed", "timeout"} {
+		t.Run(kind, func(t *testing.T) {
+			p := expectation()
+			p.Timeout = 100 * time.Millisecond
+			calls := 0
+			first := syntheticConnect(t, []bool{false}, &calls)
+			r, e := ObserveWindow(context.Background(), p, Window{Samples: 3, SuccessThreshold: 2, FailureThreshold: 2, Interval: 100 * time.Millisecond}, func(ctx context.Context) (net.Conn, error) {
+				if calls == 0 {
+					return first(ctx)
+				}
+				calls++
+				if kind == "denied" {
+					return nil, fmt.Errorf("private provider detail")
+				}
+				if kind == "missing" {
+					return nil, nil
+				}
+				a, b := net.Pipe()
+				go func() {
+					defer b.Close()
+					req := make([]byte, len("GET /ready HTTP/1.1\r\nHost: fixture\r\nConnection: close\r\n\r\n"))
+					if _, err := io.ReadFull(b, req); err != nil {
+						return
+					}
+					if kind == "malformed" {
+						io.WriteString(b, "not HTTP")
+					} else {
+						<-ctx.Done()
+					}
+				}()
+				return a, nil
+			})
+			if e == nil || e.Error() != "health response observation unavailable" || r.State != "unknown" || r.Completed != 1 || r.FailedResponses != 1 || r.UnavailableSamples != 1 || r.ConsecutiveFailures != 0 || r.RestartAuthorized || calls != 2 {
+				t.Fatal(r, calls, e)
+			}
+		})
+	}
+}

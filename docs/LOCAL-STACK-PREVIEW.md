@@ -135,6 +135,8 @@ Bounded foreground health windows now sample dedicated authorized streams with e
 
 Receipt network observation now requires stable kernel nsfs network namespace identity distinct from the caller and every other reviewed guest. Kernel inode identities are boot-local, never serialized, not handles and not evidence of firewall enforcement. Permission denial or identity changes fail closed; no privileged fallback.
 
+Health windows distinguish a syntactically verified negative HTTP response from unavailable evidence. Provider denial, missing stream, transport failure, deadline or malformed framing terminate the foreground window as unknown, reset consecutive thresholds, and increment unavailableSamples without incrementing failedResponses. Prior completed response counts are retained; provider details are not exposed. This prevents an access or observation failure from being classified as a confirmed application failure. No restart authority is granted.
+
 ### Failed replacement and explicit rollback qualification
 
 `bash scripts/stack-exercise-smoke.sh --execute --replacement-rollback` runs an actual three-guest synthetic old generation, verifies and stops it, constructs a separately pinned changed CPU plan, simulates a corrupted new configuration delivery, and verifies no launch intent or inventory before explicit prelaunch cancellation. It then restarts the untouched old pinned plan as a fresh session, verifies all three guest resource limits and confinement, refuses replay of the old stop receipt, and cleans up normally. This qualifies a bounded explicit rollback workflow for a failed prelaunch replacement; it is not an automatic transactional executor, zero-downtime upgrade, post-launch failure recovery, or production authorization.
