@@ -51,3 +51,10 @@ func ReviewVolumeTargetForPlan(ctx context.Context, s Spec, planPin, id, store, 
 	}
 	return volume.ReviewTargetAttachment(ctx, store, reservation, id, planPin, volumeID, target, mode, cancel)
 }
+
+func CheckpointVolumeTargetForPlan(ctx context.Context, s Spec, planPin, id, store, volumeID, reservation, target, mode, parent, name string) (volume.TargetCheckpoint, error) {
+	if e := VerifyVolumeTarget(s, planPin, id); e != nil {
+		return volume.TargetCheckpoint{}, e
+	}
+	return volume.CheckpointTargetAttachment(ctx, store, reservation, id, planPin, volumeID, target, mode, parent, name)
+}

@@ -135,3 +135,87 @@ func TestVersionedVolumeTargetContract(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestTargetCheckpointRecovery(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("nonroot")
+	}
+	ctx := context.Background()
+	s, _ := policyFixture(t)
+	p, e := PlanInstances(s)
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := p.StartWaves[0].Instances[0].ID
+	store, backup, dest := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, d := range []string{store, backup, dest} {
+		if e = os.Chmod(d, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e = volume.Create(ctx, store, "state"); e != nil {
+		t.Fatal(e)
+	}
+	data := filepath.Join(store, "state", "payload")
+	if e = os.WriteFile(data, []byte("synthetic recovery data"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	content, e := volume.Fingerprint(ctx, store, "state", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	reservation, e := ReserveVolumeTargetForPlan(ctx, s, p.PlanSHA256, id, store, "state", content.ContentSHA256, "/data/state", "rw")
+	if e != nil {
+		t.Fatal(e)
+	}
+	pin := reservation.ReservationSHA256
+	for _, x := range []struct{ plan, instance, volume, target, mode, receipt string }{
+		{p.PlanSHA256, id, "state", "/data/state", "ro", pin},
+		{p.PlanSHA256, id, "other", "/data/other", "rw", pin},
+		{"sha256:" + strings.Repeat("0", 64), id, "state", "/data/state", "rw", pin},
+		{p.PlanSHA256, "gc-" + strings.Repeat("0", 40), "state", "/data/state", "rw", pin},
+		{p.PlanSHA256, id, "state", "/data/state", "rw", "sha256:" + strings.Repeat("0", 64)},
+	} {
+		if _, e = CheckpointVolumeTargetForPlan(ctx, s, x.plan, x.instance, store, x.volume, x.receipt, x.target, x.mode, backup, "checkpoint"); e == nil {
+			t.Fatal("mismatched contract accepted")
+		}
+	}
+	if e = os.WriteFile(data, []byte("changed"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = CheckpointVolumeTargetForPlan(ctx, s, p.PlanSHA256, id, store, "state", pin, "/data/state", "rw", backup, "checkpoint"); e == nil {
+		t.Fatal("changed data accepted")
+	}
+	if n, e := volume.Count(ctx, backup); e != nil || n != 0 {
+		t.Fatal(n, e)
+	}
+	if e = os.WriteFile(data, []byte("synthetic recovery data"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	b, e := CheckpointVolumeTargetForPlan(ctx, s, p.PlanSHA256, id, store, "state", pin, "/data/state", "rw", backup, "checkpoint")
+	if e != nil || !b.TargetContractVerified || !b.ReservationRetained || b.ReservationSHA256 != pin || b.MountAuthorized || b.MountVerified || b.ApplicationConsistent || b.ContentSHA256 != content.ContentSHA256 {
+		t.Fatal(b, e)
+	}
+	if _, e = volume.VerifyBackup(ctx, b.Directory, content.ContentSHA256); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = CheckpointVolumeTargetForPlan(ctx, s, p.PlanSHA256, id, store, "state", pin, "/data/state", "rw", backup, "checkpoint"); e == nil {
+		t.Fatal("overwrite")
+	}
+	if _, e = volume.Fingerprint(ctx, store, "state", ""); e == nil {
+		t.Fatal("reservation released")
+	}
+	r, e := volume.Restore(ctx, dest, "recovered", b.Directory, content.ContentSHA256)
+	if e != nil || !r.Restored {
+		t.Fatal(r, e)
+	}
+	if _, e = volume.Fingerprint(ctx, dest, "recovered", content.ContentSHA256); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = ReviewVolumeTargetForPlan(ctx, s, p.PlanSHA256, id, store, "state", pin, "/data/state", "rw", true); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = volume.Fingerprint(ctx, store, "state", content.ContentSHA256); e != nil {
+		t.Fatal(e)
+	}
+}
