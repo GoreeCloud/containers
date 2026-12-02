@@ -8,9 +8,9 @@ if [[ "${2:-}" == --oom-restart ]];then
  oom_restart=true
  set -- "$1" --supervised-restart
 fi
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart || "$2" == --active-health ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart || "$2" == --active-health || "$2" == --health-order ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
- [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "${2:-}" == --supervised-restart || "${2:-}" == --active-health ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
+ [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "${2:-}" == --supervised-restart || "${2:-}" == --active-health || "${2:-}" == --health-order ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
  workspace="$GC_VPS_STACK_WORKSPACE"
  [[ "$workspace" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
  [[ "$(stat -Lc '%u:%g:%a' /usr/bin/runc)" == 0:0:755 ]]
@@ -35,9 +35,9 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$workspace/runtime"
 gc="$workspace/gcontainers"
 ticks=300
-case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback|--running-replacement-rollback|--native-restart|--supervised-restart|--active-health) ticks=900;; --natural-exit) ticks=120;; esac
+case "${2:-}" in --persistent-soak|--abrupt-guest|--replacement-rollback|--running-replacement-rollback|--native-restart|--supervised-restart|--active-health|--health-order) ticks=900;; --natural-exit) ticks=120;; esac
 flags=()
-if [[ "${2:-}" == --active-health ]];then
+if [[ "${2:-}" == --active-health || "${2:-}" == --health-order ]];then
  flags=(-DGC_READINESS_LISTENER -DGC_HTTP_READY)
  CGO_ENABLED=0 "$go_cmd" build -o "$gc" ./cmd/gcontainers
  python3 - "$workspace/bundle/config.json" <<'PYHTTP'
@@ -66,13 +66,13 @@ m=json.dumps({"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.
 for n,b in (("layer",layer),("imageconfig",c),("manifest",m)):(p/n).write_bytes(b)
 def service(n,replicas,dep):
  r=dict(name=n,image=pin(m),replicas=replicas,dependsOn=dep,resources=dict(cpuMilli=500,memoryBytes=67108864),security=dict(runAsNonRoot=True,readOnlyRootFilesystem=True,network="isolated"))
- if sys.argv[2]=="--active-health":r["httpHealth"]=dict(port=15432,path="/ready",bodySHA256=pin(b"ready"),timeoutMS=2000)
+ if sys.argv[2] in ("--active-health","--health-order"):r["httpHealth"]=dict(port=15432,path="/ready",bodySHA256=pin(b"ready"),timeoutMS=2000)
  return r
 json.dump(dict(apiVersion="goreecloud.containers/v1alpha1",kind="Stack",metadata=dict(name="synthetic"),services=[service("db",2,[]),service("api",1,["db"])]),open(p/"stack.json","w"))
 PY
 for n in layer imageconfig manifest;do "$gc" image import --store "$workspace/store" --file "$workspace/$n" --experimental >/dev/null;done
 "$gc" stack instance-plan "$workspace/stack.json" > "$workspace/plan.json"
-python3 - "$workspace" <<'PY'
+python3 - "$workspace" "${2:-}" <<'PY'
 import json,os,pwd,sys,pathlib,hashlib,copy
 p=pathlib.Path(sys.argv[1]);plan=json.load(open(p/"plan.json"));config=json.load(open(p/"bundle/config.json"))
 name=pwd.getpwuid(os.getuid()).pw_name
@@ -101,12 +101,25 @@ for n,i in enumerate(x for w in plan["startWaves"] for x in w["instances"]):
  c["linux"]["gidMappings"].append(dict(containerID=1000,hostID=g+n,size=1))
  f=p/("config-"+str(n)+".json");raw=json.dumps(c).encode();f.write_bytes(raw)
  instances.append(dict(id=i["id"],manifestSize=size,configFile=str(f),configSHA256=pin(raw),entrypointSHA256=entry,whiteouts=False))
-raw=json.dumps(dict(planSHA256=plan["planSHA256"],instances=instances)).encode();(p/"admission.json").write_bytes(raw);(p/"admission.pin").write_text(pin(raw))
+admission=dict(planSHA256=plan["planSHA256"],instances=instances)
+if sys.argv[2]=="--health-order":
+ admission["dependencyHealthHelperSHA256"]="sha256:09ea3a612a16b59c04aa55d894a1e868deaddb8a6a9927c4f1993827a3554de1" if os.environ.get("GC_VPS_STACK_WORKSPACE") else "sha256:3354ee6a84a0c7b0a7d99fbe33333bc8e22749a29301fe5ffbfb99cc660271f2"
+raw=json.dumps(admission).encode();(p/"admission.json").write_bytes(raw);(p/"admission.pin").write_text(pin(raw))
 PY
 pin="$(cat "$workspace/admission.pin")"
 "$gc" stack review-exercise "$workspace/stack.json" "$workspace/admission.json" "$pin" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["instances"]==3 and r["waves"]==2 and r["readOnly"] and not r["deploymentAuthorized"]'
 if "$gc" stack exercise "$workspace/stack.json" "$workspace/admission.json" "sha256:$(printf '%064d' 0)" "$workspace/store" "$workspace/sessions" --experimental;then exit 1;fi
 test -z "$(find "$workspace/sessions" -mindepth 1 -maxdepth 1 -print -quit)"
+if [[ "${2:-}" == --health-order ]];then
+ python3 - "$workspace" <<'PYBADHELPER'
+import pathlib,json,hashlib,sys
+p=pathlib.Path(sys.argv[1]);a=json.loads((p/"admission.json").read_text());a["dependencyHealthHelperSHA256"]="sha256:"+"0"*64
+raw=json.dumps(a).encode();(p/"bad-helper.json").write_bytes(raw);(p/"bad-helper.pin").write_text("sha256:"+hashlib.sha256(raw).hexdigest())
+PYBADHELPER
+ if "$gc" stack exercise "$workspace/stack.json" "$workspace/bad-helper.json" "$(cat "$workspace/bad-helper.pin")" "$workspace/store" "$workspace/sessions" --experimental;then exit 1;fi
+ if "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental;then exit 1;fi
+ test -z "$(find "$workspace/sessions" -mindepth 1 -maxdepth 1 -print -quit)"
+fi
 if [[ "${2:-}" == --prelaunch-failure ]];then
  # Induce a genuine pinned configuration preparation failure, before launch.
  cp "$workspace/config-0.json" "$workspace/config-0.saved"
@@ -598,13 +611,24 @@ PYNEXT
  exit 0
 fi
 "$gc" stack exercise "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" --experimental > "$workspace/exercise.json"
-python3 - "$workspace" <<'PY'
+python3 - "$workspace" "${2:-}" <<'PY'
 import json,pathlib,sys
 p=pathlib.Path(sys.argv[1]);r=json.load(open(p/"exercise.json"));assert r["prepared"]==3 and r["completedWaves"]==2 and r["completedStopWaves"]==2 and r["allRunningObserved"] and r["allDelegatedEvidenceObserved"] and r["cleanupVerified"] and not r["recoveryReviewRequired"] and not r["deploymentAuthorized"]
 d=pathlib.Path(r["sessionDirectory"]);assert d.parent==p/"sessions"
 receipt=json.load(open(d/"receipt.json"));ids=receipt["runtimeIDs"];assert len(set(ids.values()))==3 and all(k!=v for k,v in ids.items())
 events=[json.loads(line) for line in (d/"events.ndjson").read_text().splitlines()]
 assert events[-1]["phase"]=="cleanup-verified" and len([x for x in events if x["phase"]=="running-observed"])==2
+if sys.argv[2]=="--health-order":
+ assert r["dependencyHealthRequired"] and r["dependencyHealthVerified"] and r["dependencyHealthChecks"]==2 and r["dependencyHealthNegativeResponses"]==2
+ gates=[i for i,e in enumerate(events) if e["phase"]=="dependency-health-observed"];assert len(gates)==1
+ idx=gates[0];wave=json.loads((p/"plan.json").read_text())["startWaves"][1]["number"];assert events[idx]["wave"]==wave and events[idx+1]["phase"]=="create-intent" and events[idx+1]["wave"]==wave
+ assert set(events[idx]["ids"])==set(events[idx-1]["ids"])
+ print("NATIVE_DEPENDENCY_HEALTH_ORDER_PASS")
 root=d/"runtime/goreecloud-containers";assert sorted(x.name for x in root.iterdir())==["journal","locks"] and not list((root/"journal").iterdir())
 PY
+if [[ "${2:-}" == --health-order ]];then
+ session="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["sessionDirectory"])' "$workspace/exercise.json")"
+ "$gc" stack audit-session "$workspace/stack.json" "$workspace/admission.json" "$pin" "$session" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["cleanupEvidenceObserved"] and not r["recoveryReviewRequired"] and r["recordedPhase"]=="cleanup-verified"'
+ echo NATIVE_DEPENDENCY_HEALTH_AUDIT_PASS
+fi
 echo NATIVE_STACK_EXERCISE_PASS

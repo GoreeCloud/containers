@@ -31,19 +31,24 @@ type ExerciseInput struct {
 	Whiteouts        bool   `json:"whiteouts"`
 }
 type ExerciseAdmission struct {
-	PlanSHA256 string          `json:"planSHA256"`
-	Instances  []ExerciseInput `json:"instances"`
+	PlanSHA256                   string          `json:"planSHA256"`
+	DependencyHealthHelperSHA256 string          `json:"dependencyHealthHelperSHA256,omitempty"`
+	Instances                    []ExerciseInput `json:"instances"`
 }
 type ExerciseReview struct {
-	PlanSHA256           string `json:"planSHA256"`
-	AdmissionSHA256      string `json:"admissionSHA256"`
-	Instances            int    `json:"instances"`
-	Waves                int    `json:"waves"`
-	ReadOnly             bool   `json:"readOnly"`
-	DeploymentAuthorized bool   `json:"deploymentAuthorized"`
+	DependencyHealthRequired bool   `json:"dependencyHealthRequired,omitempty"`
+	PlanSHA256               string `json:"planSHA256"`
+	AdmissionSHA256          string `json:"admissionSHA256"`
+	Instances                int    `json:"instances"`
+	Waves                    int    `json:"waves"`
+	ReadOnly                 bool   `json:"readOnly"`
+	DeploymentAuthorized     bool   `json:"deploymentAuthorized"`
 }
 type ExerciseReport struct {
-	PrelaunchSHA256 string `json:"prelaunchSHA256,omitempty"`
+	DependencyHealthChecks            int    `json:"dependencyHealthChecks"`
+	DependencyHealthNegativeResponses int    `json:"dependencyHealthNegativeResponses"`
+	DependencyHealthVerified          bool   `json:"dependencyHealthVerified"`
+	PrelaunchSHA256                   string `json:"prelaunchSHA256,omitempty"`
 	ExerciseReview
 	Persistent                   bool   `json:"persistent,omitempty"`
 	ReceiptSHA256                string `json:"receiptSHA256,omitempty"`
@@ -83,6 +88,14 @@ func parseExercise(s Spec, raw []byte, pin string) (ExerciseAdmission, InstanceP
 	}
 	if p.InstanceCount < 1 || p.InstanceCount > 4 || p.SecretReferenceCount != 0 || len(a.Instances) != p.InstanceCount {
 		return a, p, errors.New("exercise requires 1–4 instances and no secret references")
+	}
+	if a.DependencyHealthHelperSHA256 != "" {
+		if !imagePattern.MatchString(a.DependencyHealthHelperSHA256) {
+			return a, p, errors.New("invalid dependency health helper pin")
+		}
+		if _, e = dependencyHealthProfiles(p); e != nil {
+			return a, p, e
+		}
 	}
 	expected := map[string]bool{}
 	var cpu, mem int64
@@ -145,7 +158,7 @@ func LoadExercise(s Spec, name, pin string) (ExerciseAdmission, InstancePlan, Ex
 	if e != nil {
 		return a, p, empty, e
 	}
-	return a, p, ExerciseReview{PlanSHA256: p.PlanSHA256, AdmissionSHA256: pin, Instances: p.InstanceCount, Waves: len(p.StartWaves), ReadOnly: true}, nil
+	return a, p, ExerciseReview{DependencyHealthRequired: a.DependencyHealthHelperSHA256 != "", PlanSHA256: p.PlanSHA256, AdmissionSHA256: pin, Instances: p.InstanceCount, Waves: len(p.StartWaves), ReadOnly: true}, nil
 }
 
 type exerciseRuntime interface {
@@ -261,6 +274,12 @@ func executeWaves(ctx context.Context, r exerciseRuntime, p InstancePlan, dirs m
 	return stopWaves(ctx, r, p, record, report)
 }
 func startWaves(ctx context.Context, r exerciseRuntime, p InstancePlan, dirs map[string]string, record eventWriter, report *ExerciseReport) error {
+	return startWavesWithHealth(ctx, r, p, dirs, record, report, nil)
+}
+
+type dependencyHealthGate func(context.Context, []string) (int, error)
+
+func startWavesWithHealth(ctx context.Context, r exerciseRuntime, p InstancePlan, dirs map[string]string, record eventWriter, report *ExerciseReport, gate dependencyHealthGate) error {
 
 	if ctx == nil || r == nil || record == nil || report == nil {
 		return errors.New("exercise context required")
@@ -278,6 +297,20 @@ func startWaves(ctx context.Context, r exerciseRuntime, p InstancePlan, dirs map
 				}
 			}
 			ids = append(ids, i.ID)
+		}
+		if gate != nil {
+			deps := waveDependencyIDs(w)
+			if len(deps) > 0 {
+				negative, err := gate(ctx, deps)
+				report.DependencyHealthNegativeResponses += negative
+				if err != nil || ctx.Err() != nil {
+					return errors.Join(err, ctx.Err(), errors.New("dependency health gate refused; preserve session"))
+				}
+				if e := record(exerciseEvent{"dependency-health-observed", w.Number, deps}); e != nil {
+					return e
+				}
+				report.DependencyHealthChecks += len(deps)
+			}
 		}
 		if e := record(exerciseEvent{"create-intent", w.Number, ids}); e != nil {
 			return e
@@ -315,6 +348,7 @@ func startWaves(ctx context.Context, r exerciseRuntime, p InstancePlan, dirs map
 	if e := record(exerciseEvent{Phase: "all-running-observed"}); e != nil {
 		return e
 	}
+	report.DependencyHealthVerified = gate != nil && report.DependencyHealthChecks > 0
 	return nil
 }
 func stopWaves(ctx context.Context, r exerciseRuntime, p InstancePlan, record eventWriter, report *ExerciseReport) error {
@@ -436,6 +470,14 @@ func runExercise(ctx context.Context, s Spec, admissionPath, pin, storePath, par
 	}
 	report.ExerciseReview = review
 	report.ReadOnly = false
+	if a.DependencyHealthHelperSHA256 != "" {
+		if persistent {
+			return report, errors.New("health-gated persistent start requires partial-launch recovery; use finite exercise only")
+		}
+		if e = engine.VerifyHealthHelper(a.DependencyHealthHelperSHA256); e != nil {
+			return report, e
+		}
+	}
 	store, e := ociimage.OpenExistingStore(storePath)
 	if e != nil {
 		return report, e
@@ -716,7 +758,28 @@ func runExercise(ctx context.Context, s Spec, admissionPath, pin, storePath, par
 		report.RecoveryReviewRequired = false
 		return report, nil
 	}
-	if e = executeWaves(ctx, isolatedRuntime{rt: rt, ids: ids, dirs: dirs}, p, dirs, record, &report); e != nil {
+	var gate dependencyHealthGate
+	if a.DependencyHealthHelperSHA256 != "" {
+		profiles, err := dependencyHealthProfiles(p)
+		if err != nil {
+			return report, err
+		}
+		gate = func(c context.Context, deps []string) (int, error) {
+			if err := check(); err != nil {
+				return 0, err
+			}
+			n, err := probeDependencyHealth(c, rt, profiles, ids, dirs, deps, a.DependencyHealthHelperSHA256)
+			if err != nil {
+				return n, err
+			}
+			return n, check()
+		}
+	}
+	runtime := isolatedRuntime{rt: rt, ids: ids, dirs: dirs}
+	if e = startWavesWithHealth(ctx, runtime, p, dirs, record, &report, gate); e != nil {
+		return report, e
+	}
+	if e = stopWaves(ctx, runtime, p, record, &report); e != nil {
 		return report, e
 	}
 	inv, e = rt.Inventory(ctx)
