@@ -13,6 +13,18 @@ func volumeCommand(args []string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	switch {
+	case len(args) == 2 && args[0] == "review-staging":
+		r, e := volume.ReviewStaging(ctx, args[1])
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(r)
+	case len(args) == 4 && args[0] == "review-staged":
+		r, e := volume.ReviewStaged(ctx, args[1], args[2], args[3])
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(r)
 	case (len(args) == 3 || len(args) == 4) && args[0] == "fingerprint":
 		pin := ""
 		if len(args) == 4 {
@@ -65,6 +77,6 @@ func volumeCommand(args []string, out io.Writer) error {
 		}
 		return json.NewEncoder(out).Encode(map[string]any{"count": n, "readOnly": true, "mountVerified": false})
 	default:
-		return errors.New("usage: volume create PRIVATE_STORE ID --experimental | inspect PRIVATE_STORE ID | count PRIVATE_STORE | verify-backup BACKUP_DIR SHA256 | backup/restore (see help)")
+		return errors.New("usage: volume create PRIVATE_STORE ID --experimental | inspect PRIVATE_STORE ID | count PRIVATE_STORE | verify-backup BACKUP_DIR SHA256 | review-staging PRIVATE_PARENT | review-staged PRIVATE_PARENT STAGE SHA256 | backup/restore (see help)")
 	}
 }
