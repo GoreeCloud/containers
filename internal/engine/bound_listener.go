@@ -78,7 +78,20 @@ func (e *Engine) ObserveBoundListener(ctx context.Context, want InstanceBinding,
 			return errors.New("bound TCP observation unavailable")
 		}
 		defer proc.Close()
+		host, err := observedNetNamespace("/proc/self/ns/net")
+		if err != nil {
+			return err
+		}
+		guestPath := "/proc/" + strconv.FormatInt(state.PID, 10) + "/ns/net"
+		guest, err := observedNetNamespace(guestPath)
+		if err != nil || guest == host {
+			return errors.New("distinct private network namespace required")
+		}
 		read := func() (uint64, error) {
+			before, err := observedNetNamespace(guestPath)
+			if err != nil || before != guest {
+				return 0, errors.New("listener namespace changed")
+			}
 			raw, e := boundedKernelRead(proc, "net/dev")
 			if e != nil {
 				return 0, errors.New("interface observation unavailable")
@@ -91,7 +104,15 @@ func (e *Engine) ObserveBoundListener(ctx context.Context, want InstanceBinding,
 			if e != nil {
 				return 0, errors.New("TCP observation unavailable")
 			}
-			return parseLoopbackListener(tcp, port)
+			inode, err := parseLoopbackListener(tcp, port)
+			if err != nil {
+				return 0, err
+			}
+			after, err := observedNetNamespace(guestPath)
+			if err != nil || after != guest {
+				return 0, errors.New("listener namespace changed")
+			}
+			return inode, nil
 		}
 		first, err := read()
 		if err != nil {
@@ -107,6 +128,11 @@ func (e *Engine) ObserveBoundListener(ctx context.Context, want InstanceBinding,
 		}
 		if err = ctx.Err(); err != nil {
 			return err
+		}
+		last, err := observedNetNamespace(guestPath)
+		hostAfter, hostErr := observedNetNamespace("/proc/self/ns/net")
+		if err != nil || hostErr != nil || last != guest || hostAfter != host {
+			return errors.New("listener namespace changed during observation")
 		}
 		observed = first != 0
 		return nil
