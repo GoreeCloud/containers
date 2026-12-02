@@ -14,6 +14,9 @@ UMOUNT = "/usr/bin/umount"
 SCRIPT = str(pathlib.Path(__file__).resolve())
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
+if not __debug__:
+    raise SystemExit("fixture requires assertions enabled")
+
 def ns(kind):
     return os.readlink("/proc/self/ns/" + kind)
 
@@ -37,6 +40,7 @@ def isolated(user, mount, caller, workspace, phase):
     source, dest = p / "source", p / "target"
     assert source.is_dir() and dest.is_dir() and not source.is_symlink() and not dest.is_symlink()
     assert not list(dest.iterdir())
+    assert phase in ("write", "verify")
     run(MOUNT, "--bind", str(source), str(dest))
     try:
         mode = "rw" if phase == "write" else "ro"
