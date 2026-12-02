@@ -72,6 +72,21 @@ func localSession(action string, args []string, out io.Writer) error {
 		watchCtx, stopWatch := context.WithTimeout(context.Background(), 6*time.Minute)
 		defer stopWatch()
 		return stack.WatchLocal(watchCtx, args[0], args[1], bin, samples, time.Duration(seconds)*time.Second, func(s stack.LocalWatchSample) error { return json.NewEncoder(out).Encode(s) })
+	case "supervise-local":
+		if len(args) != 11 || args[10] != "--experimental" {
+			return errors.New("usage: stack supervise-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE SAMPLES THRESHOLD INTERVAL_SECONDS --experimental")
+		}
+		s, err := stack.Load(args[0])
+		if err != nil {
+			return err
+		}
+		samples, e1 := strconv.Atoi(args[7])
+		threshold, e2 := strconv.Atoi(args[8])
+		seconds, e3 := strconv.Atoi(args[9])
+		if e1 != nil || e2 != nil || e3 != nil || seconds < 1 || seconds > 5 {
+			return errors.New("invalid supervision limits")
+		}
+		report, e = stack.SuperviseLocal(ctx, s, args[1], args[2], args[3], args[4], args[5], bin, args[6], samples, threshold, time.Duration(seconds)*time.Second)
 	case "restart-failed-local":
 		if len(args) != 8 || args[7] != "--experimental" {
 			return errors.New("usage: stack restart-failed-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE --experimental")
