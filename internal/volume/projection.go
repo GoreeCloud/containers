@@ -12,6 +12,32 @@ import (
 // reserved volume. It never consumes a mount reservation or grants access
 // to the original tree. The destination must be a separate dedicated store.
 func ExportAttachment(ctx context.Context, store, pin, instance, plan, parent, name string) (BackupReport, error) {
+	return exportAttachment(ctx, store, pin, instance, plan, parent, name, nil)
+}
+
+type TargetCheckpoint struct {
+	BackupReport
+	ReservationSHA256      string `json:"reservationSHA256"`
+	TargetContractVerified bool   `json:"targetContractVerified"`
+	ReservationRetained    bool   `json:"reservationRetained"`
+	MountAuthorized        bool   `json:"mountAuthorized"`
+}
+
+// CheckpointTargetAttachment copies a quiesced v2 reservation to a distinct
+// private backup destination. Never consumes the reservation, releases its
+// exclusion, changes guest ownership, or authorizes a mount.
+func CheckpointTargetAttachment(ctx context.Context, store, pin, instance, plan, id, target, mode, parent, name string) (TargetCheckpoint, error) {
+	if !validGuestTarget(id, target, mode) {
+		return TargetCheckpoint{}, errors.New("exact target contract required")
+	}
+	r, e := exportAttachment(ctx, store, pin, instance, plan, parent, name, &targetExpectation{instance, plan, id, target, mode})
+	if e != nil {
+		return TargetCheckpoint{}, e
+	}
+	return TargetCheckpoint{BackupReport: r, ReservationSHA256: pin, TargetContractVerified: true, ReservationRetained: true}, nil
+}
+
+func exportAttachment(ctx context.Context, store, pin, instance, plan, parent, name string, want *targetExpectation) (BackupReport, error) {
 	var empty BackupReport
 	if ctx == nil || !validPin(pin) || !logicalID.MatchString(instance) || !validPin(plan) || !validID.MatchString(name) || !separate(store, parent) {
 		return empty, errors.New("exact reservation, logical instance, plan and separate private export destination required")
@@ -39,8 +65,15 @@ func ExportAttachment(ctx context.Context, store, pin, instance, plan, parent, n
 	if e != nil {
 		return empty, e
 	}
-	if rec.Version != 1 || rec.InstanceID != instance || rec.InstancePlanSHA256 != plan {
+	if rec.InstanceID != instance || rec.InstancePlanSHA256 != plan {
 		return empty, errors.New("reservation does not match intended instance plan")
+	}
+	if want == nil {
+		if rec.Version != 1 {
+			return empty, errors.New("target-bound reservation requires exact checkpoint contract")
+		}
+	} else if rec.Version != 2 || rec.VolumeID != want.id || rec.GuestTarget != want.target || rec.AccessMode != want.mode {
+		return empty, errors.New("attachment target contract mismatch")
 	}
 	before, e := source.Lstat(rec.VolumeID)
 	if e != nil || !privateDir(before) {
@@ -85,6 +118,14 @@ func ExportAttachment(ctx context.Context, store, pin, instance, plan, parent, n
 			return errors.New("reservation changed")
 		}
 		return ctx.Err()
+	}
+	// Verify the independently reserved content before creating a stage.
+	if e = check(); e != nil {
+		return empty, e
+	}
+	initial, e := copyPayload(ctx, payload, nil)
+	if e != nil || initial.ContentSHA256 != rec.ContentSHA256 {
+		return empty, errors.New("reserved payload no longer matches initial checkpoint")
 	}
 	return publishCopy(ctx, payload, dest, parent, name, rec.ContentSHA256, false, check)
 }
