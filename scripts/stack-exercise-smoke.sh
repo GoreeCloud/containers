@@ -342,6 +342,13 @@ import json,sys
 r=json.load(open(sys.argv[1]));assert r["samples"]==2 and r["consecutiveStoppedSamples"]==2 and r["restartAttempted"] and not r["recoveryReviewRequired"] and not r["healthVerified"] and not r["deploymentAuthorized"]
 print(json.dumps(r["restart"]))
 PYSUPERVISE
+    python3 - "$session/supervisor-attempt.json" "$receipt" <<'PYATTEMPT'
+import json,sys,os,stat
+p=sys.argv[1];st=os.lstat(p)
+assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode)==0o600
+r=json.load(open(p));assert set(r)=={"version","receiptSHA256","stoppedSetSHA256"} and r["version"]==1 and r["receiptSHA256"]==sys.argv[2] and len(r["stoppedSetSHA256"])==71
+PYATTEMPT
+    echo DURABLE_SUPERVISOR_ATTEMPT_PASS
     echo BOUNDED_SUPERVISOR_RESTART_PASS
    else
    "$gc" stack restart-failed-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$session" "$receipt" "$workspace/leases" --experimental > "$workspace/native-restart.json"
