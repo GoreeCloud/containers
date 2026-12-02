@@ -102,11 +102,17 @@ func validateInitialReceipt(raw []byte, p InstancePlan, review ExerciseReview, d
 	return r, nil
 }
 func expectedExerciseEvents(p InstancePlan) []exerciseEvent {
+	return expectedExerciseEventsWithHealth(p, false)
+}
+func expectedExerciseEventsWithHealth(p InstancePlan, gated bool) []exerciseEvent {
 	events := []exerciseEvent{{Phase: "session-created"}, {Phase: "all-bundles-prepared"}}
 	for _, w := range p.StartWaves {
 		ids := []string{}
 		for _, i := range w.Instances {
 			ids = append(ids, i.ID)
+		}
+		if deps := waveDependencyIDs(w); gated && len(deps) > 0 {
+			events = append(events, exerciseEvent{"dependency-health-observed", w.Number, deps})
 		}
 		for _, phase := range []string{"create-intent", "create-observed", "start-intent", "running-observed"} {
 			events = append(events, exerciseEvent{phase, w.Number, ids})
@@ -116,12 +122,15 @@ func expectedExerciseEvents(p InstancePlan) []exerciseEvent {
 	return events
 }
 func auditEvents(raw []byte, p InstancePlan) (string, int, error) {
+	return auditEventsWithHealth(raw, p, false)
+}
+func auditEventsWithHealth(raw []byte, p InstancePlan, gated bool) (string, int, error) {
 	// An incomplete line or unexpected phase cannot be interpreted as success.
 	if len(raw) == 0 || raw[len(raw)-1] != '\n' {
 		return "", 0, errors.New("incomplete session phase record")
 	}
 	lines := bytes.Split(raw[:len(raw)-1], []byte("\n"))
-	expected := expectedExerciseEvents(p)
+	expected := expectedExerciseEventsWithHealth(p, gated)
 	persistentAt := len(expected)
 	for n, w := range p.StopWaves {
 		for _, phase := range []string{"stop-intent", "stop-observed", "delete-intent", "delete-observed"} {
@@ -138,7 +147,7 @@ func auditEvents(raw []byte, p InstancePlan) (string, int, error) {
 		if e := strictAuditJSON(line, &v); e != nil {
 			return "", 0, e
 		}
-		if i == persistentAt && i == len(lines)-1 && reflect.DeepEqual(v, exerciseEvent{Phase: "persistent-running-verified"}) {
+		if !gated && i == persistentAt && i == len(lines)-1 && reflect.DeepEqual(v, exerciseEvent{Phase: "persistent-running-verified"}) {
 			return v.Phase, len(lines), nil
 		}
 		if !reflect.DeepEqual(v, expected[i]) {
@@ -192,7 +201,7 @@ func AuditSession(ctx context.Context, s Spec, admission, pin, dir, binary strin
 	if e != nil {
 		return out, e
 	}
-	phase, n, e := auditEvents(log, p)
+	phase, n, e := auditEventsWithHealth(log, p, review.DependencyHealthRequired)
 	if e != nil {
 		return out, e
 	}
