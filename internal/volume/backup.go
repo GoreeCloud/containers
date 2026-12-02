@@ -399,6 +399,12 @@ func Backup(ctx context.Context, store, id, parent string) (BackupReport, error)
 		return BackupReport{}, e
 	}
 	defer unlock()
+	if e = requireNoAttachment(dest); e != nil {
+		return BackupReport{}, e
+	}
+	if e = requireNoAttachment(r); e != nil {
+		return BackupReport{}, e
+	}
 	before, e := r.Lstat(id)
 	if e != nil || !privateDir(before) {
 		return BackupReport{}, errors.New("invalid source volume")
@@ -469,6 +475,12 @@ func Restore(ctx context.Context, store, id, backup, digest string) (BackupRepor
 		return BackupReport{}, e
 	}
 	defer unlock()
+	if e = requireNoAttachment(dest); e != nil {
+		return BackupReport{}, e
+	}
+	if e = requireNoAttachment(source); e != nil {
+		return BackupReport{}, e
+	}
 	count, e := countLocked(ctx, dest)
 	if e != nil {
 		return BackupReport{}, e
