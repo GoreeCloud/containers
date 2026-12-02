@@ -101,6 +101,8 @@ PYLOCAL
  "$gc" stack watch-local "$session" "$receipt" 2 1 | python3 -c 'import json,sys;r=[json.loads(l) for l in sys.stdin];assert len(r)==2 and all(s["allRunningObserved"] and s["bindingsObserved"] and not s["healthVerified"] and not s["autoRestart"] for s in r)'
  if "$gc" stack watch-local "$session" "$receipt" 31 1;then exit 1;fi
  echo RECEIPT_BOUND_WATCH_PASS
+ "$gc" stack review-network-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["networkObservationComplete"] and r["networkInterfacesObserved"]==3 and r["loopbackOnlyInstances"]==3 and r["bindingsObserved"] and not r["networkEnforced"] and not r["deploymentAuthorized"]'
+ echo RECEIPT_BOUND_NETWORK_OBSERVATION_PASS
 
  if [[ "${2:-}" == --abrupt-guest ]];then
   # Induce actual unexpected termination of just the first reverse-wave
@@ -136,6 +138,8 @@ PYABRUPT
   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"] and not r["pending"]' < "$workspace/abrupt.json"
   if "$gc" stack watch-local "$session" "$receipt" 1 1 > "$workspace/abrupt-watch.json";then exit 1;fi
   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["reviewRequired"] and not r["autoRestart"]' < "$workspace/abrupt-watch.json"
+  if "$gc" stack review-network-local "$session" "$receipt" > "$workspace/abrupt-network.json";then exit 1;fi
+  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and not r["networkObservationComplete"] and r["recoveryReviewRequired"]' < "$workspace/abrupt-network.json"
   test -f "$workspace/sessions/active-session"
   test ! -e "$session/stop-intent"
   "$gc" stack stop-local "$session" "$receipt" --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["cleanupVerified"] and not r["recoveryReviewRequired"]'
