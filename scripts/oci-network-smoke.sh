@@ -12,12 +12,13 @@ w="$(printf '%s\n' "$prepare" | sed -n 's/^Private fixture directory: //p')"
 [[ "$w" =~ ^/tmp/gcontainers-smoke\.[A-Za-z0-9]+$ && -d "$w" && ! -L "$w" && "$(stat -c %u "$w")" == "$(id -u)" && "$(stat -c %a "$w")" == 700 ]]
 echo "Private OCI network fixture: $w"
 trap 'echo "Fixture incomplete; preserve $w; guest self-expires; no forced removal" >&2' ERR
+go_cmd="$(command -v go)"
 export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$w/runtime"
 mkdir -m700 "$w/state"
 mode=echo
 flags=()
-if [[ "${2:-}" == --http ]];then mode=http;flags=(-DGC_HTTP_FIXTURE);fi
+if [[ "${2:-}" == --http ]];then mode=http;flags=(-DGC_HTTP_FIXTURE);"$go_cmd" test -c -o "$w/http-probe-test" ./internal/health;fi
 gcc -static -O2 -Wall -Wextra -Werror "${flags[@]}" scripts/fixtures/oci-network-guest.c -o "$w/bundle/rootfs/bin/probe"
 python3 - "$w/bundle/config.json" <<'PY'
 import json,pathlib,sys
@@ -64,7 +65,7 @@ try:
     verify();assert generation()==first
     # Pass pinned namespace descriptors instead of a mutable PID path.
     # The joined helper independently verifies both exact namespace IDs.
-    subprocess.run(["/usr/bin/nsenter","--preserve-credentials","--user=/proc/self/fd/"+str(fds[0]),"--net=/proc/self/fd/"+str(fds[1]),"--","/usr/bin/python3","-I",str(helper),"--configure",host[0],host[1],guest[0],guest[1],str(os.getuid()),mode],pass_fds=tuple(fds),timeout=15,check=True,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"})
+    subprocess.run(["/usr/bin/nsenter","--preserve-credentials","--user=/proc/self/fd/"+str(fds[0]),"--net=/proc/self/fd/"+str(fds[1]),"--","/usr/bin/python3","-I",str(helper),"--configure",host[0],host[1],guest[0],guest[1],str(os.getuid()),mode,str(w/"http-probe-test")],pass_fds=tuple(fds),timeout=15,check=True,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"})
     assert host==[os.readlink("/proc/self/ns/"+kind) for kind in ("user","net")]
 finally:
     for fd in fds:os.close(fd)
