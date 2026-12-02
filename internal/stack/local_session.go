@@ -275,29 +275,31 @@ func parseLocalReceipt(raw []byte, pin, session, dir string) (localReceipt, erro
 }
 
 type LocalSessionReport struct {
-	NetworkPolicyMatched          bool   `json:"networkPolicyMatched"`
-	NetworkPlanSHA256             string `json:"networkPlanSHA256,omitempty"`
-	ProposedConnections           int    `json:"proposedConnections"`
-	NetworkInterfacesObserved     int    `json:"networkInterfacesObserved"`
-	LoopbackOnlyInstances         int    `json:"loopbackOnlyInstances"`
-	NetworkObservationComplete    bool   `json:"networkObservationComplete"`
-	NetworkEnforced               bool   `json:"networkEnforced"`
-	ReadOnly                      bool   `json:"readOnly"`
-	StopResumeChecksPassed        bool   `json:"stopResumeChecksPassed"`
-	StartFinalizationChecksPassed bool   `json:"startFinalizationChecksPassed"`
-	StartFinalized                bool   `json:"startFinalized"`
-	ReceiptSHA256                 string `json:"receiptSHA256"`
-	Expected                      int    `json:"expected"`
-	Running                       int    `json:"running"`
-	Stopped                       int    `json:"stopped"`
-	Pending                       bool   `json:"pending"`
-	BindingsObserved              bool   `json:"bindingsObserved"`
-	MissingProcessAbsent          int    `json:"missingProcessAbsent"`
-	CleanupVerified               bool   `json:"cleanupVerified"`
-	RecoveryReviewRequired        bool   `json:"recoveryReviewRequired"`
-	TerminalCleanupChecksPassed   bool   `json:"terminalCleanupChecksPassed"`
-	HealthVerified                bool   `json:"healthVerified"`
-	DeploymentAuthorized          bool   `json:"deploymentAuthorized"`
+	ConfinementInstancesObserved   int    `json:"confinementInstancesObserved"`
+	ConfinementObservationComplete bool   `json:"confinementObservationComplete"`
+	NetworkPolicyMatched           bool   `json:"networkPolicyMatched"`
+	NetworkPlanSHA256              string `json:"networkPlanSHA256,omitempty"`
+	ProposedConnections            int    `json:"proposedConnections"`
+	NetworkInterfacesObserved      int    `json:"networkInterfacesObserved"`
+	LoopbackOnlyInstances          int    `json:"loopbackOnlyInstances"`
+	NetworkObservationComplete     bool   `json:"networkObservationComplete"`
+	NetworkEnforced                bool   `json:"networkEnforced"`
+	ReadOnly                       bool   `json:"readOnly"`
+	StopResumeChecksPassed         bool   `json:"stopResumeChecksPassed"`
+	StartFinalizationChecksPassed  bool   `json:"startFinalizationChecksPassed"`
+	StartFinalized                 bool   `json:"startFinalized"`
+	ReceiptSHA256                  string `json:"receiptSHA256"`
+	Expected                       int    `json:"expected"`
+	Running                        int    `json:"running"`
+	Stopped                        int    `json:"stopped"`
+	Pending                        bool   `json:"pending"`
+	BindingsObserved               bool   `json:"bindingsObserved"`
+	MissingProcessAbsent           int    `json:"missingProcessAbsent"`
+	CleanupVerified                bool   `json:"cleanupVerified"`
+	RecoveryReviewRequired         bool   `json:"recoveryReviewRequired"`
+	TerminalCleanupChecksPassed    bool   `json:"terminalCleanupChecksPassed"`
+	HealthVerified                 bool   `json:"healthVerified"`
+	DeploymentAuthorized           bool   `json:"deploymentAuthorized"`
 }
 
 func StartLocal(ctx context.Context, s Spec, admission, pin, store, parent, binary, mappingStore string) (ExerciseReport, error) {
@@ -379,6 +381,7 @@ const (
 	localReviewCleanup
 	localReleaseCleanup
 	localNetworkReview
+	localConfinementReview
 )
 
 // ReviewLocalNetwork reuses all receipt, lease, mapping, journal and
@@ -392,7 +395,7 @@ func ReviewLocalNetworkPolicy(ctx context.Context, s Spec, policy, policyPin, di
 	if e != nil {
 		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, e
 	}
-	return manageLocalWithPolicy(ctx, dir, pin, binary, localNetworkReview, &p)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localNetworkReview, &p, nil)
 }
 func matchReceiptNetworkPlan(rec localReceipt, p InstanceNetworkPlan) error {
 	if rec.PlanSHA256 != p.InstancePlanSHA256 || len(rec.Bindings) != len(p.Instances) || !imagePattern.MatchString(p.NetworkPlanSHA256) {
@@ -413,9 +416,16 @@ func matchReceiptNetworkPlan(rec localReceipt, p InstanceNetworkPlan) error {
 	return nil
 }
 func manageLocal(ctx context.Context, dir, pin, binary string, action localSessionAction) (LocalSessionReport, error) {
-	return manageLocalWithPolicy(ctx, dir, pin, binary, action, nil)
+	return manageLocalWithPolicy(ctx, dir, pin, binary, action, nil, nil)
 }
-func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan) (LocalSessionReport, error) {
+func ReviewLocalConfinement(ctx context.Context, s Spec, dir, pin, binary string) (LocalSessionReport, error) {
+	p, e := PlanInstances(s)
+	if e != nil {
+		return LocalSessionReport{ReadOnly: true, RecoveryReviewRequired: true}, e
+	}
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localConfinementReview, nil, &p)
+}
+func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan, confinement *InstancePlan) (LocalSessionReport, error) {
 	stop := action == localStop || action == localResumeStop
 	terminal := action == localReviewCleanup || action == localReleaseCleanup
 	applyTerminal := action == localReleaseCleanup
@@ -636,29 +646,73 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if e = checkLog(); e != nil {
 		return r, e
 	}
-	if action == localNetworkReview {
+	if action == localNetworkReview || action == localConfinementReview {
 		if r.Running != r.Expected || r.Stopped != 0 {
-			return r, errors.New("network review requires all original live bindings")
+			return r, errors.New("review requires all original live bindings")
 		}
-		total, loopback := 0, 0
-		for _, b := range rec.Bindings {
-			n, err := rt.ObserveBoundNetwork(ctx, b)
-			if err != nil {
-				return r, err
+		total, loopback, confined := 0, 0, 0
+		if action == localConfinementReview {
+			if confinement == nil || confinement.PlanSHA256 != rec.PlanSHA256 || confinement.InstanceCount != len(rec.Bindings) {
+				return r, errors.New("confinement plan does not match receipt")
 			}
-			total += n.InterfaceCount
-			if n.LoopbackOnly {
-				loopback++
+			raw, _, err := readPrivateRecord(mapping.root, rec.Mapping.Name, 4096)
+			if err != nil || digestBytes(raw) != rec.Mapping.SHA256 {
+				return r, errors.New("mapping reservation pin mismatch")
+			}
+			reserved, err := parseMappingRecord(raw)
+			if err != nil || reserved.Session != dir || len(reserved.UIDs) != len(rec.Bindings) || len(reserved.GIDs) != len(rec.Bindings) {
+				return r, errors.New("mapping reservation does not match session")
+			}
+			uids, gids := map[uint32]bool{}, map[uint32]bool{}
+			for _, id := range reserved.UIDs {
+				uids[id] = true
+			}
+			for _, id := range reserved.GIDs {
+				gids[id] = true
+			}
+			seen := map[string]bool{}
+			for _, wave := range confinement.StartWaves {
+				for _, i := range wave.Instances {
+					b, ok := rec.Bindings[i.ID]
+					if !ok || seen[i.ID] {
+						return r, errors.New("confinement instance set differs from receipt")
+					}
+					seen[i.ID] = true
+					ev, err := rt.ObserveBoundConfinement(ctx, b, i.CPUMilli, i.MemoryBytes)
+					if err != nil {
+						return r, err
+					}
+					if !uids[ev.UID] || !gids[ev.GID] {
+						return r, errors.New("observed subordinate identity outside or repeated in reservation")
+					}
+					delete(uids, ev.UID)
+					delete(gids, ev.GID)
+					confined++
+				}
+			}
+			if confined != r.Expected || len(uids) != 0 || len(gids) != 0 {
+				return r, errors.New("incomplete confinement census")
+			}
+		} else {
+			for _, b := range rec.Bindings {
+				n, err := rt.ObserveBoundNetwork(ctx, b)
+				if err != nil {
+					return r, err
+				}
+				total += n.InterfaceCount
+				if n.LoopbackOnly {
+					loopback++
+				}
 			}
 		}
 		observed, err := rt.Inventory(ctx)
 		if err != nil || !reflect.DeepEqual(before, observed) {
-			return r, errors.New("inventory changed during network review")
+			return r, errors.New("inventory changed during live review")
 		}
 		for _, b := range rec.Bindings {
 			status, err := rt.CheckBinding(ctx, b)
 			if err != nil || status != "running" {
-				return r, errors.New("network review binding changed")
+				return r, errors.New("live review binding changed")
 			}
 		}
 		if e = check(); e != nil {
@@ -675,6 +729,13 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 		if e = ctx.Err(); e != nil {
 			return r, e
+		}
+		if action == localConfinementReview {
+			r.ConfinementInstancesObserved = confined
+			r.ConfinementObservationComplete = true
+			r.BindingsObserved = true
+			r.RecoveryReviewRequired = false
+			return r, nil
 		}
 		r.NetworkInterfacesObserved = total
 		r.LoopbackOnlyInstances = loopback

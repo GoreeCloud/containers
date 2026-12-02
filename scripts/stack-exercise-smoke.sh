@@ -112,6 +112,9 @@ PYPOLICY
  "$gc" stack review-network-policy-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["networkPolicyMatched"] and r["proposedConnections"]==2 and r["networkObservationComplete"] and not r["networkEnforced"] and not r["deploymentAuthorized"]'
  if "$gc" stack review-network-policy-local "$workspace/stack.json" "$workspace/network-policy.json" "sha256:$(printf '%064d' 0)" "$session" "$receipt";then exit 1;fi
  echo RECEIPT_BOUND_POLICY_MATCH_PASS
+ "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3 and r["bindingsObserved"] and not r["healthVerified"] and not r["deploymentAuthorized"]'
+ if "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "sha256:$(printf '%064d' 0)" >/dev/null 2>&1;then exit 1;fi
+ echo RECEIPT_BOUND_CONFINEMENT_PASS
 
  if [[ "${2:-}" == --abrupt-guest ]];then
   # Induce actual unexpected termination of just the first reverse-wave
@@ -147,6 +150,8 @@ PYABRUPT
   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["bindingsObserved"] and not r["pending"]' < "$workspace/abrupt.json"
   if "$gc" stack watch-local "$session" "$receipt" 1 1 > "$workspace/abrupt-watch.json";then exit 1;fi
   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==2 and r["stopped"]==1 and r["reviewRequired"] and not r["autoRestart"]' < "$workspace/abrupt-watch.json"
+  if "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "$receipt" > "$workspace/abrupt-confinement.json";then exit 1;fi
+  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and not r["confinementObservationComplete"] and r["recoveryReviewRequired"]' < "$workspace/abrupt-confinement.json"
   if "$gc" stack review-network-local "$session" "$receipt" > "$workspace/abrupt-network.json";then exit 1;fi
   python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and not r["networkObservationComplete"] and r["recoveryReviewRequired"]' < "$workspace/abrupt-network.json"
   test -f "$workspace/sessions/active-session"
