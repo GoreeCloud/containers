@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"syscall"
 
@@ -62,6 +63,23 @@ func attachmentIdentity(r *os.Root, id string) (uint64, uint64, uint64, uint64, 
 		return 0, 0, 0, 0, errors.New("attachment identity unavailable")
 	}
 	return uint64(x.Dev), x.Ino, uint64(y.Dev), y.Ino, nil
+}
+
+// Verify the caller-visible store still names the opened private root.
+func checkAttachmentStore(r *os.Root, store string) error {
+	resolved, e := filepath.EvalSymlinks(store)
+	if e != nil || resolved != store {
+		return errors.New("attachment store path changed")
+	}
+	anchored, e := r.Stat(".")
+	if e != nil || !privateDir(anchored) {
+		return errors.New("attachment store anchor unavailable")
+	}
+	current, e := os.Lstat(store)
+	if e != nil || !privateDir(current) || !os.SameFile(anchored, current) {
+		return errors.New("attachment store path changed")
+	}
+	return nil
 }
 func attachmentDigest(raw []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) }
 func syncAttachmentParent(r *os.Root) error {
@@ -149,6 +167,9 @@ func PrepareAttachment(ctx context.Context, store, id, content, instance, plan s
 	if e = ctx.Err(); e != nil {
 		return empty, e
 	}
+	if e = checkAttachmentStore(r, store); e != nil {
+		return empty, e
+	}
 	f, e := r.OpenFile(attachmentMarker, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 	if e != nil {
 		return empty, e
@@ -166,6 +187,13 @@ func PrepareAttachment(ctx context.Context, store, id, content, instance, plan s
 	pin := attachmentDigest(raw)
 	if _, _, e = readAttachment(r, pin); e != nil {
 		return empty, e
+	}
+	if e = checkAttachmentStore(r, store); e != nil {
+		return empty, errors.New("reservation published in changed store; preserve evidence")
+	}
+	ad, ai, bd, bi, e = attachmentIdentity(r, id)
+	if e != nil || sd != ad || si != ai || vd != bd || vi != bi {
+		return empty, errors.New("reservation source changed after publication; preserve evidence")
 	}
 	if e = ctx.Err(); e != nil {
 		return empty, e
@@ -216,6 +244,9 @@ func ReviewAttachment(ctx context.Context, store, pin string, cancel bool) (Atta
 	if e = ctx.Err(); e != nil {
 		return empty, e
 	}
+	if e = checkAttachmentStore(r, store); e != nil {
+		return empty, e
+	}
 	result := AttachmentReview{ReadOnly: !cancel, ReservationSHA256: pin, ReservationPresent: true, ContentVerified: true}
 	if !cancel {
 		return result, nil
@@ -228,6 +259,9 @@ func ReviewAttachment(ctx context.Context, store, pin string, cancel bool) (Atta
 	}
 	if e = requireNoAttachment(r); e != nil {
 		return empty, e
+	}
+	if e = checkAttachmentStore(r, store); e != nil {
+		return empty, errors.New("reservation removal in changed store; review required")
 	}
 	result.ReservationPresent = false
 	result.Cancelled = true
