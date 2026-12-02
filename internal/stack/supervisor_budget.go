@@ -12,6 +12,8 @@ import (
 
 const supervisorBudgetLimit = 2
 
+var errSupervisorCooldown = errors.New("supervisor cooldown not satisfied; no restart")
+
 type supervisorBudgetRecord struct {
 	Version          int    `json:"version"`
 	Slot             int    `json:"slot"`
@@ -129,7 +131,7 @@ func consumeSupervisorBudgetPolicy(ctx context.Context, root *os.Root, receipt, 
 	if policy != nil && used > 0 {
 		elapsed := record.UptimeNS - records[used-1].record.UptimeNS
 		if elapsed < int64(policy.CooldownSeconds)*1000000000+10000000 {
-			return nil, used, errors.New("supervisor cooldown not satisfied; no restart")
+			return nil, used, errSupervisorCooldown
 		}
 	}
 	record.PreviousSHA256 = previous
