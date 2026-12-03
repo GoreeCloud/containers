@@ -21,7 +21,7 @@ r=pathlib.Path('/proc/self/cgroup').read_text().strip()
 assert r.startswith('0::/')
 base=pathlib.Path('/sys/fs/cgroup')
 p=(base/r[4:]).resolve(strict=True)
-assert p.is_relative_to(base) and p.name.startswith('gc-containers-canary-') and p.name.endswith('.scope')
+assert p.is_relative_to(base) and p.name.startswith('gc-containers-canary-') and (p.name.endswith('.scope') or (p.name.startswith('gc-containers-canary-managed-') and p.name.endswith('.service')))
 assert (p/'cpu.max').read_text().split()==['200000','100000']
 assert (p/'memory.max').read_text().strip()==str(512*1024*1024)
 assert (p/'pids.max').read_text().strip()=='128'
@@ -37,11 +37,11 @@ import pathlib
 r=pathlib.Path('/proc/self/cgroup').read_text().strip()
 assert r.startswith('0::/')
 p=pathlib.Path('/sys/fs/cgroup')/r[4:]
-assert p.resolve(strict=True)==p and p.name.startswith('gc-containers-canary-') and p.name.endswith('.scope')
+assert p.resolve(strict=True)==p and p.name.startswith('gc-containers-canary-') and (p.name.endswith('.scope') or (p.name.startswith('gc-containers-canary-managed-') and p.name.endswith('.service')))
 print(p)
 PYSCOPE
 )"
-[[ "$scope" == /sys/fs/cgroup/*/gc-containers-canary-*.scope && -d "$scope" && ! -L "$scope" ]]
+[[ ( "$scope" == /sys/fs/cgroup/*/gc-containers-canary-*.scope || "$scope" == /sys/fs/cgroup/*/gc-containers-canary-managed-*.service ) && -d "$scope" && ! -L "$scope" ]]
 test ! -e "$scope/launcher"
 mkdir -- "$scope/launcher"
 printf '%s\n' "$$" > "$scope/launcher/cgroup.procs"

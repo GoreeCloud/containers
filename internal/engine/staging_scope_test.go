@@ -78,3 +78,21 @@ func TestStagingBudgetBounds(t *testing.T) {
 		t.Fatal("budget change not observable", e)
 	}
 }
+
+func TestManagedStagingServicePath(t *testing.T) {
+	const base = "user.slice/user-1001.slice/user@1001.service/app.slice/"
+	good := base + "gc-containers-canary-managed-fixture.service"
+	p, e := stagingParent("0::/" + good + "/launcher\n")
+	if e != nil || p != good {
+		t.Fatal(p, e)
+	}
+	for _, bad := range []string{base + "gc-containers-canary-fixture.service", base + "production.service", good + "/child"} {
+		if _, e = stagingParent("0::/" + bad + "/launcher\n"); e == nil {
+			t.Fatal("foreign unit accepted")
+		}
+	}
+	t.Setenv("GC_REQUIRE_STAGING_SCOPE", "")
+	if e = VerifyManagedStaging(context.Background()); e == nil {
+		t.Fatal("missing guard accepted")
+	}
+}
