@@ -45,6 +45,8 @@ func run(args []string, out io.Writer) error {
 			return errors.New("invalid relay child invocation")
 		}
 		return engine.RunRelayPairChild(os.Stdin, out)
+	case "relay-fanout-preview":
+		return relayFanout(args[1:], out)
 	case "relay-policy-pair-preview":
 		return relayPairWithPolicy(args[1:], out, true)
 	case "relay-pair-preview":
