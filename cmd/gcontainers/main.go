@@ -468,7 +468,7 @@ Usage:
   gcontainers stack review-interrupted-volume-use PRIVATE_STORE RUN USE_INTENT_SHA
   gcontainers stack export-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE RESERVATION_SHA PRIVATE_EXPORT_PARENT NAME --experimental
   gcontainers relay-pair-preview SOURCE_ID SOURCE_BUNDLE TARGET_ID TARGET_BUNDLE HELPER_SHA --experimental
-  gcontainers relay-policy-pair-preview SOURCE_ID SOURCE_BUNDLE TARGET_ID TARGET_BUNDLE HELPER_SHA STACK POLICY POLICY_SHA NETWORK_SHA DISCOVERY_SHA RELAY_SHA --experimental
+  gcontainers relay-policy-pair-preview SOURCE_ID SOURCE_BUNDLE TARGET_ID TARGET_BUNDLE HELPER_SHA STACK POLICY POLICY_SHA NETWORK_SHA DISCOVERY_SHA RELAY_SHA [--two-connections] --experimental
   gcontainers stack network-plan STACK POLICY SHA256
   gcontainers stack discovery-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA
   gcontainers stack relay-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA DISCOVERY_SHA
