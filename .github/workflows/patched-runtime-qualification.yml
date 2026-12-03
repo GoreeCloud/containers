@@ -66,3 +66,36 @@ jobs:
           GOPROXY: off
           GOSUMDB: off
         run: bash scripts/oci-smoke.sh --execute
+      - name: Observe CPU, memory and PID limits in a delegated test unit
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 ]]
+          d="$(mktemp -d /tmp/gc-vps-canary.XXXXXXXX)"
+          # Reuse the reviewed canary, adjusting only the VM-local trusted
+          # runtime receipt and systemd unit type. Leave VPS tooling alone.
+          python3 - "$d/canary.sh" <<'PY'
+          import pathlib,sys
+          src=pathlib.Path('scripts/vps-isolated-canary.sh').read_text()
+          assert src.count('/usr/bin/runc') == 2 and src.count("d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f") == 1
+          assert src.count(".scope") == 3
+          out=src.replace('/usr/bin/runc','/usr/local/bin/runc').replace('d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f','84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4').replace(".scope",".service")
+          out=out.replace('export PATH=/usr/bin:/bin','export PATH=/usr/local/bin:/usr/bin:/bin')
+          pathlib.Path(sys.argv[1]).write_text(out)
+          PY
+          CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
+          gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_TICKS=200 scripts/fixtures/oci-smoke-guest.c -o "$d/probe"
+          (cd "$d"; sha256sum gcontainers probe canary.sh > SHA256SUMS)
+          unit="gc-containers-canary-${d##*.}"
+          sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" \
+            -p Type=exec -p Delegate=yes -p CPUQuota=50% -p MemoryMax=128M -p TasksMax=32 \
+            -p RuntimeMaxSec=90 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute
+          state="$(systemctl show "$unit.service" --property=ActiveState --value)"
+          [[ "$state" == inactive || "$state" == failed && 1 == 0 ]]
+          echo 'DISPOSABLE_VM_DELEGATED_CGROUP_PASS'
