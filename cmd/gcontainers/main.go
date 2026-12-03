@@ -136,6 +136,34 @@ func run(args []string, out io.Writer) error {
 		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume" || args[1] == "reserve-volume-target" || args[1] == "review-volume-target" || args[1] == "cancel-volume-target" || args[1] == "checkpoint-volume-target") {
 			return stackVolume(args[1:], out)
 		}
+		if len(args) > 1 && args[1] == "dns-address-plan" {
+			if len(args) != 8 {
+				return errors.New("usage: stack dns-address-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA DISCOVERY_SHA CIDR")
+			}
+			s, e := stack.Load(args[2])
+			if e != nil {
+				return e
+			}
+			r, e := stack.CompileDNSAddressPlan(s, args[3], args[4], args[5], args[6], args[7])
+			if e != nil {
+				return e
+			}
+			return json.NewEncoder(out).Encode(r)
+		}
+		if len(args) > 1 && args[1] == "dns-query-preview" {
+			if len(args) != 11 {
+				return errors.New("usage: stack dns-query-preview STACK POLICY POLICY_SHA NETWORK_PLAN_SHA DISCOVERY_SHA CIDR ADDRESS_PLAN_SHA LOGICAL_CALLER QUERY_HEX")
+			}
+			s, e := stack.Load(args[2])
+			if e != nil {
+				return e
+			}
+			r, e := stack.ResolveDNSPreview(s, args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10])
+			if e != nil {
+				return e
+			}
+			return json.NewEncoder(out).Encode(r)
+		}
 		if len(args) > 1 && args[1] == "discovery-plan" {
 			if len(args) != 6 {
 				return errors.New("usage: stack discovery-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA")
@@ -390,6 +418,8 @@ Usage:
   gcontainers stack export-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE RESERVATION_SHA PRIVATE_EXPORT_PARENT NAME --experimental
   gcontainers stack network-plan STACK POLICY SHA256
   gcontainers stack discovery-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA
+  gcontainers stack dns-address-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA DISCOVERY_SHA CIDR
+  gcontainers stack dns-query-preview STACK POLICY POLICY_SHA NETWORK_PLAN_SHA DISCOVERY_SHA CIDR ADDRESS_PLAN_SHA LOGICAL_CALLER QUERY_HEX
   gcontainers stack network-review STACK POLICY SHA256
   gcontainers stack instance-plan SPEC [--expected-plan-sha256 DIGEST]
   gcontainers stack validate NATIVE_STACK_JSON
