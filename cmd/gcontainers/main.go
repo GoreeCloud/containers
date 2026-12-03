@@ -59,6 +59,8 @@ func run(args []string, out io.Writer) error {
 		return application(args[1:], out)
 	case "local-query":
 		return localQuery(args[1:], out)
+	case "serve-tls-preview":
+		return tlsPreview(args[1:], out)
 	case "serve-local":
 		return localAPI(args[1:])
 	case "doctor":
@@ -368,6 +370,7 @@ Usage:
   gcontainers volume create PRIVATE_STORE ID --experimental
   gcontainers volume inspect PRIVATE_STORE ID
   gcontainers volume count PRIVATE_STORE
+  gcontainers serve-tls-preview SOCKET CERT KEY CLIENT_CA CLIENT_SHA SCOPES PORT --experimental
   gcontainers serve-local ABS_SOCKET [--runtime runc|crun] --experimental
   gcontainers local-query ABS_SOCKET health|journal|runtime-summary|host-resources
   gcontainers wait runc|crun ID SECONDS
