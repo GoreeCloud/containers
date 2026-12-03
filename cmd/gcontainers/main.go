@@ -136,6 +136,20 @@ func run(args []string, out io.Writer) error {
 		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume" || args[1] == "reserve-volume-target" || args[1] == "review-volume-target" || args[1] == "cancel-volume-target" || args[1] == "checkpoint-volume-target") {
 			return stackVolume(args[1:], out)
 		}
+		if len(args) > 1 && args[1] == "discovery-plan" {
+			if len(args) != 6 {
+				return errors.New("usage: stack discovery-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA")
+			}
+			spec, e := stack.Load(args[2])
+			if e != nil {
+				return e
+			}
+			r, e := stack.CompileServiceDiscovery(spec, args[3], args[4], args[5])
+			if e != nil {
+				return e
+			}
+			return json.NewEncoder(out).Encode(r)
+		}
 		if len(args) > 1 && args[1] == "network-plan" {
 			if len(args) != 5 {
 				return errors.New("usage: stack network-plan STACK POLICY SHA256")
@@ -164,7 +178,7 @@ func run(args []string, out io.Writer) error {
 			}
 			return json.NewEncoder(out).Encode(report)
 		}
-		if len(args) > 1 && (args[1] == "start-local" || args[1] == "restart-failed-local" || args[1] == "supervise-local" || args[1] == "supervise-continuous-local" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "review-confinement-local" || args[1] == "review-listener-local" || args[1] == "probe-health-local" || args[1] == "review-network-policy-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
+		if len(args) > 1 && (args[1] == "start-local" || args[1] == "restart-failed-local" || args[1] == "supervise-local" || args[1] == "supervise-continuous-local" || args[1] == "review-supervisor-checkpoint" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "review-confinement-local" || args[1] == "review-listener-local" || args[1] == "probe-health-local" || args[1] == "review-network-policy-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
 			return localSession(args[1], args[2:], out)
 		}
 		if len(args) > 1 && args[1] == "audit-session" {
@@ -313,6 +327,7 @@ Usage:
   gcontainers volume review-staging PRIVATE_PARENT
   gcontainers volume review-staged PRIVATE_PARENT STAGE SHA256
   gcontainers volume recover-staged PRIVATE_PARENT STAGE SHA256 NEW_PRIVATE_STORE NEW_ID --experimental
+  gcontainers volume recover-staged-set PRIVATE_PARENT STAGE SHA256 PRIVATE_RESTORE_PARENT NEW_STORE --experimental
   gcontainers volume fingerprint PRIVATE_STORE ID [SHA256]
   gcontainers volume verify-backup BACKUP_DIR SHA256
   gcontainers volume fingerprint-set PRIVATE_STORE [SHA256]
@@ -345,6 +360,7 @@ Usage:
   gcontainers stack cancel-prelaunch SESSION PRELAUNCH_SHA --experimental
   gcontainers stack supervise-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE SAMPLES THRESHOLD INTERVAL_SECONDS --experimental
   gcontainers stack supervise-continuous-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE THRESHOLD INTERVAL_SECONDS WINDOW_SECONDS --experimental
+  gcontainers stack review-supervisor-checkpoint SPEC ADMISSION ADMISSION_SHA SESSION RECEIPT_SHA PRIVATE_LEASE_STORE CHECKPOINT_SHA
   gcontainers stack restart-failed-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE --experimental
   gcontainers stack start-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT PRIVATE_LEASE_STORE --experimental
   gcontainers stack review-cleanup SESSION RECEIPT_SHA
@@ -372,6 +388,7 @@ Usage:
   gcontainers stack checkpoint-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID RESERVATION_SHA /data/VOLUME_ID ro|rw PRIVATE_BACKUP_PARENT NAME --experimental
   gcontainers stack export-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE RESERVATION_SHA PRIVATE_EXPORT_PARENT NAME --experimental
   gcontainers stack network-plan STACK POLICY SHA256
+  gcontainers stack discovery-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA
   gcontainers stack network-review STACK POLICY SHA256
   gcontainers stack instance-plan SPEC [--expected-plan-sha256 DIGEST]
   gcontainers stack validate NATIVE_STACK_JSON

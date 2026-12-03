@@ -220,7 +220,14 @@ func ReviewStaged(ctx context.Context, parent, stage, pin string) (StagedVerific
 // separate private store. The independently retained digest is mandatory.
 // The original stage is evidence: never rename, consume, or delete it.
 func RecoverStaged(ctx context.Context, parent, stage, pin, destination, id string) (BackupReport, error) {
-	var empty BackupReport
+	r, e := recoverStaged(ctx, parent, stage, pin, destination, id, false)
+	return r.BackupReport, e
+}
+func RecoverStagedSet(ctx context.Context, parent, stage, pin, destination, id string) (VolumeSetReport, error) {
+	return recoverStaged(ctx, parent, stage, pin, destination, id, true)
+}
+func recoverStaged(ctx context.Context, parent, stage, pin, destination, id string, whole bool) (VolumeSetReport, error) {
+	var empty VolumeSetReport
 	if ctx == nil || !stagePattern.MatchString(stage) || !validPin(pin) || !validID.MatchString(id) || !separate(parent, destination) {
 		return empty, errors.New("exact stage, independent digest and separate fresh destination required")
 	}
@@ -274,7 +281,20 @@ func RecoverStaged(ctx context.Context, parent, stage, pin, destination, id stri
 	if e != nil || pm != sm {
 		return empty, errors.New("stage mount boundary crossed")
 	}
+	count := 0
+	if whole {
+		count, e = countLocked(ctx, payload)
+		if e != nil || count == 0 {
+			return empty, errors.New("complete nonempty staged volume set required")
+		}
+	}
 	check := func() error {
+		if whole {
+			n, err := countLocked(ctx, payload)
+			if err != nil || n != count {
+				return errors.New("staged set inventory changed")
+			}
+		}
 		if e := requireNoAttachment(source); e != nil {
 			return e
 		}
@@ -295,5 +315,9 @@ func RecoverStaged(ctx context.Context, parent, stage, pin, destination, id stri
 		}
 		return ctx.Err()
 	}
-	return publishCopy(ctx, payload, dest, destination, id, pin, true, check)
+	r, e := publishCopy(ctx, payload, dest, destination, id, pin, true, check)
+	if e != nil {
+		return empty, e
+	}
+	return VolumeSetReport{BackupReport: r, VolumeCount: count, DigestMatches: true, WholeStoreCopy: whole}, nil
 }

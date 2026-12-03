@@ -2,6 +2,7 @@ package stack
 
 import (
 	"encoding/json"
+	"github.com/GoreeCloud/containers/internal/engine"
 	"strings"
 	"testing"
 )
@@ -35,5 +36,29 @@ func TestAuditExactEventPrefix(t *testing.T) {
 	raw := render(events)
 	if _, _, e := auditEvents(raw[:len(raw)-1], p); e == nil {
 		t.Fatal("partial record accepted")
+	}
+}
+
+func TestPartialLaunchContradictions(t *testing.T) {
+	_, p := exerciseSpec(t)
+	ids := map[string]string{}
+	for _, w := range p.StartWaves {
+		for _, i := range w.Instances {
+			ids[i.ID] = i.ID
+		}
+	}
+	first := p.StartWaves[0].Instances[0].ID
+	inv := engine.InventoryReport{Entries: []engine.InventoryEntry{{ID: first, Status: "running"}}}
+	a, b, c := assessLaunchPrefix(p, ids, 2, false, inv)
+	if a != 1 || b != 0 || c != 1 {
+		t.Fatal(a, b, c)
+	}
+	a, b, c = assessLaunchPrefix(p, ids, 4, false, engine.InventoryReport{})
+	if a != 0 || b != len(p.StartWaves[0].Instances) || c != 0 {
+		t.Fatal(a, b, c)
+	}
+	a, b, c = assessLaunchPrefix(p, ids, 5, false, inv)
+	if a != 0 || c != 0 || b != len(p.StartWaves[0].Instances)-1 {
+		t.Fatal(a, b, c)
 	}
 }

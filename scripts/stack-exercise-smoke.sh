@@ -436,6 +436,19 @@ assert b["previousSHA256"]=="sha256:"+hashlib.sha256(a).hexdigest() and b["uptim
 print(n["sessionDirectory"]);print(n["receiptSHA256"])
 PYCONTINUOUS
 )
+    checkpoint="$(python3 - "$workspace/continuous.jsonl" "${fresh[0]}" <<'PYCHECKPOINT'
+import json,sys,pathlib,hashlib,stat
+events=[json.loads(l) for l in open(sys.argv[1])]
+r=events[-1];pin=r["checkpointSHA256"];p=pathlib.Path(sys.argv[2])/"supervisor-checkpoint.json"
+assert stat.S_IMODE(p.stat().st_mode)==0o600 and not p.is_symlink()
+assert "sha256:"+hashlib.sha256(p.read_bytes()).hexdigest()==pin
+c=json.loads(p.read_bytes());assert c["receiptSHA256"]==r["receiptSHA256"] and c["session"]==r["sessionDirectory"]
+print(pin)
+PYCHECKPOINT
+)"
+    "$gc" stack review-supervisor-checkpoint "$workspace/stack.json" "$workspace/admission.json" "$pin" "${fresh[0]}" "${fresh[1]}" "$workspace/leases" "$checkpoint" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["bindingsObserved"] and r["running"]==3 and not r["recoveryReviewRequired"]'
+    if "$gc" stack review-supervisor-checkpoint "$workspace/stack.json" "$workspace/admission.json" "$pin" "${fresh[0]}" "${fresh[1]}" "$workspace/leases" "sha256:$(printf '%064d' 0)" > "$workspace/checkpoint-denied.json";then exit 1;fi
+    echo SUPERVISOR_CHECKPOINT_REVIEW_PASS
     echo CONTINUOUS_REPLACEMENT_AND_SHUTDOWN_PASS
     [[ "${fresh[0]}" != "$first" && "${fresh[1]}" != "$firstpin" ]]
     "$gc" stack review-confinement-local "$workspace/stack.json" "${fresh[0]}" "${fresh[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'
