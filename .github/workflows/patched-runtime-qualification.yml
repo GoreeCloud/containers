@@ -1,0 +1,101 @@
+name: Patched isolated OCI runtime qualification
+on:
+  pull_request:
+    branches: [review/source-admission-20261125]
+permissions:
+  contents: read
+jobs:
+  patched-oci:
+    if: github.repository == 'GoreeCloud/containers' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/patched-runtime-gate-20261203'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - name: Verify and stage runc in this disposable GitHub VM only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+          # No policy relaxation if this runner does not support unprivileged user namespaces.
+          unshare --user --map-root-user true
+          test ! -e /usr/local/bin/runc && test ! -L /usr/local/bin/runc
+          d="$(mktemp -d "${RUNNER_TEMP}/gc-runc.XXXXXXXX")"
+          mkdir -m700 "$d/gnupg"
+          export GNUPGHOME="$d/gnupg"
+          curl=(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --max-redirs 3 --max-time 45 --max-filesize 10000000)
+          url=https://github.com/opencontainers/runc/releases/download/v1.6.0
+          "${curl[@]}" "$url/runc.amd64" -o "$d/runc"
+          "${curl[@]}" "$url/runc.amd64.asc" -o "$d/runc.asc"
+          "${curl[@]}" https://raw.githubusercontent.com/opencontainers/runc/v1.6.0/runc.keyring -o "$d/runc.keyring"
+          test "$(git hash-object "$d/runc.keyring")" = 5e6ab68acb4be80d8c6967add3dbad65c24d494f
+          (
+            cd "$d"
+            printf '%s\n' \
+              '84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4  runc' \
+              'a4ee904f26402b970bbb31eec3774137aa62ef4cf136044ae845a2cbeeb334ad  runc.asc' \
+              | sha256sum --strict --check
+          )
+          gpg --batch --no-auto-key-retrieve --import "$d/runc.keyring"
+          gpg --batch --no-auto-key-retrieve --status-fd 1 --verify "$d/runc.asc" "$d/runc" >"$d/status"
+          test "$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print $3}' "$d/status")" = C2428CD75720FACDCF76B6EA17DE5ECB75A1100E
+          # Standard images can make /usr/local paths group-writable. Within
+          # this disposable VM only, make the parents satisfy engine trust.
+          # Do not change the application trust policy or any real host.
+          for dir in /usr/local /usr/local/bin; do
+            [[ -d "$dir" && ! -L "$dir" && "$(realpath -e "$dir")" == "$dir" ]]
+            sudo -n chown root:root -- "$dir"
+            sudo -n chmod go-w -- "$dir"
+            mode="$(stat -c '%a' "$dir")"
+            [[ "$(stat -c '%u' "$dir")" == 0 ]] && (( (8#$mode & 0022) == 0 ))
+            stat -c 'trusted runtime parent: %n %u:%g %a' "$dir"
+          done
+          sudo -n install -o root -g root -m 0755 -- "$d/runc" /usr/local/bin/runc
+          test "$(stat -c '%u:%g:%a' /usr/local/bin/runc)" = 0:0:755
+          printf '%s  %s\n' 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 /usr/local/bin/runc | sha256sum --strict --check
+          /usr/local/bin/runc --version
+      - name: Run the synthetic rootless workload through the normal engine CLI
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        run: bash scripts/oci-smoke.sh --execute
+      - name: Observe CPU, memory and PID limits in a delegated test unit
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 ]]
+          d="$(mktemp -d /tmp/gc-vps-canary.XXXXXXXX)"
+          # Reuse the reviewed canary, adjusting only the VM-local trusted
+          # runtime receipt and systemd unit type. Leave VPS tooling alone.
+          python3 - "$d/canary.sh" <<'PY'
+          import pathlib,sys
+          src=pathlib.Path('scripts/vps-isolated-canary.sh').read_text()
+          assert src.count('/usr/bin/runc') == 2 and src.count("d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f") == 1
+          assert src.count(".scope") == 3
+          out=src.replace('/usr/bin/runc','/usr/local/bin/runc').replace('d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f','84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4').replace(".scope",".service")
+          out=out.replace('export PATH=/usr/bin:/bin','export PATH=/usr/local/bin:/usr/bin:/bin')
+          pathlib.Path(sys.argv[1]).write_text(out)
+          PY
+          CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
+          gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_TICKS=200 scripts/fixtures/oci-smoke-guest.c -o "$d/probe"
+          (cd "$d"; sha256sum gcontainers probe canary.sh > SHA256SUMS)
+          unit="gc-containers-canary-${d##*.}"
+          sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" \
+            -p Type=exec -p Delegate=yes -p CPUQuota=50% -p MemoryMax=128M -p TasksMax=32 \
+            -p RuntimeMaxSec=90 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute
+          state="$(systemctl show "$unit.service" --property=ActiveState --value)"
+          [[ "$state" == inactive || "$state" == failed && 1 == 0 ]]
+          echo 'DISPOSABLE_VM_DELEGATED_CGROUP_PASS'
