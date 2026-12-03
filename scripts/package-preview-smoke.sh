@@ -15,4 +15,34 @@ tar -xzf "$a" -C "$workspace/unpacked" --no-same-owner
 if bash scripts/package-preview.sh "$(printf '%040d' 0)" "$workspace"; then exit 1; fi
 mkdir -m 755 "$workspace/public"
 if bash scripts/package-preview.sh "$commit" "$workspace/public"; then exit 1; fi
+# Exercise the exact committed package with the reviewed installer.
+mkdir -m700 "$workspace/installation"
+archive_pin="$(sha256sum "$a" | cut -d' ' -f1)"
+installer="$PWD/scripts/install-preview.py"
+installed="$workspace/installation/gcontainers-preview"
+reject() { if "$@" >/dev/null 2>&1; then echo "Unexpected preview installer acceptance" >&2; exit 1; fi; }
+reject python3 -I "$installer" install "$workspace/installation" "$a" "$(printf '%064d' 0)" "$commit"
+reject python3 -I "$installer" install "$workspace/installation" "$a" "$archive_pin" "$(printf '%040d' 0)"
+test ! -e "$installed"
+result="$(python3 -I "$installer" install "$workspace/installation" "$a" "$archive_pin" "$commit")"
+pin="$(printf '%s\n' "$result" | sed -n 's/^installationSHA256=//p')"
+[[ "$pin" =~ ^[a-f0-9]{64}$ ]]
+test "$("$installed/gcontainers" version)" = 0.1.0-dev
+reject python3 -I "$installer" install "$workspace/installation" "$a" "$archive_pin" "$commit"
+reject python3 -I "$installer" remove "$workspace/installation" "$commit" "$(printf '%064d' 0)"
+printf 'unrelated synthetic data' > "$workspace/installation/sibling"
+printf 'unexpected file' > "$installed/extra"
+reject python3 -I "$installer" remove "$workspace/installation" "$commit" "$pin"
+test -f "$installed/extra"
+rm -- "$installed/extra"
+cp -- "$installed/LICENSE" "$workspace/license-copy"
+printf 'changed' >> "$installed/LICENSE"
+reject python3 -I "$installer" remove "$workspace/installation" "$commit" "$pin"
+cat "$workspace/license-copy" > "$installed/LICENSE"
+python3 -I "$installer" remove "$workspace/installation" "$commit" "$pin"
+test ! -e "$installed"
+test "$(cat "$workspace/installation/sibling")" = 'unrelated synthetic data'
+test "$(find "$workspace/installation" -mindepth 1 -maxdepth 1 -printf '%f\n')" = sibling
+reject python3 -I "$installer" remove "$workspace/installation" "$commit" "$pin"
+echo PRIVATE_PREVIEW_INSTALL_REMOVE_PASS
 echo REPRODUCIBLE_PREVIEW_PACKAGE_PASS
