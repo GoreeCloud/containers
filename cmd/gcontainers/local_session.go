@@ -111,7 +111,18 @@ func localSession(action string, args []string, out io.Writer) error {
 			return err
 		}
 		report, e = stack.ReviewSupervisorCheckpoint(ctx, s, args[1], args[2], args[3], args[4], args[5], args[6], bin)
-	case "supervise-continuous-local":
+	case "supervise-continuous-local", "resume-supervisor-local":
+		checkpoint := ""
+		if action == "resume-supervisor-local" {
+			if len(args) != 12 {
+				return errors.New("usage: stack resume-supervisor-local (see help)")
+			}
+			checkpoint = args[7]
+			if checkpoint == "" {
+				return errors.New("exact supervisor checkpoint pin required")
+			}
+			args = append(append([]string{}, args[:7]...), args[8:]...)
+		}
 		if len(args) != 11 || args[10] != "--experimental" {
 			return errors.New("usage: stack supervise-continuous-local (see help)")
 		}
@@ -130,6 +141,9 @@ func localSession(action string, args []string, out io.Writer) error {
 		bounded, finish := context.WithTimeout(signalCtx, time.Duration(window)*time.Second)
 		defer finish()
 		encoder := json.NewEncoder(out)
+		if action == "resume-supervisor-local" {
+			return stack.ResumeContinuousLocal(bounded, s, args[1], args[2], args[3], args[4], args[5], bin, args[6], checkpoint, threshold, time.Duration(seconds)*time.Second, func(ev stack.ContinuousEvent) error { return encoder.Encode(ev) })
+		}
 		return stack.SuperviseContinuousLocal(bounded, s, args[1], args[2], args[3], args[4], args[5], bin, args[6], threshold, time.Duration(seconds)*time.Second, func(ev stack.ContinuousEvent) error { return encoder.Encode(ev) })
 	case "supervise-local":
 		if len(args) != 11 || args[10] != "--experimental" {
