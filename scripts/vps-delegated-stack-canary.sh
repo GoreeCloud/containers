@@ -3,7 +3,7 @@
 # No service cutover, package installation, port, host mount or privilege escalation.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --active-health || "$2" == --health-order || "$2" == --oom-restart || "$2" == --policy-restart ) ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --active-health || "$2" == --health-order || "$2" == --oom-restart || "$2" == --policy-restart || "$2" == --catalog-lifecycle ) ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")"
 w="$PWD"
 [[ "$w" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && ! -L "$w" && "$(stat -c %u "$w")" == "$(id -u)" && "$(stat -c %a "$w")" == 700 ]]
