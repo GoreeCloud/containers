@@ -45,6 +45,17 @@ jobs:
           gpg --batch --no-auto-key-retrieve --import "$d/runc.keyring"
           gpg --batch --no-auto-key-retrieve --status-fd 1 --verify "$d/runc.asc" "$d/runc" >"$d/status"
           test "$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print $3}' "$d/status")" = C2428CD75720FACDCF76B6EA17DE5ECB75A1100E
+          # Standard images can make /usr/local paths group-writable. Within
+          # this disposable VM only, make the parents satisfy engine trust.
+          # Do not change the application trust policy or any real host.
+          for dir in /usr/local /usr/local/bin; do
+            [[ -d "$dir" && ! -L "$dir" && "$(realpath -e "$dir")" == "$dir" ]]
+            sudo -n chown root:root -- "$dir"
+            sudo -n chmod go-w -- "$dir"
+            mode="$(stat -c '%a' "$dir")"
+            [[ "$(stat -c '%u' "$dir")" == 0 ]] && (( (8#$mode & 0022) == 0 ))
+            stat -c 'trusted runtime parent: %n %u:%g %a' "$dir"
+          done
           sudo -n install -o root -g root -m 0755 -- "$d/runc" /usr/local/bin/runc
           test "$(stat -c '%u:%g:%a' /usr/local/bin/runc)" = 0:0:755
           printf '%s  %s\n' 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 /usr/local/bin/runc | sha256sum --strict --check
