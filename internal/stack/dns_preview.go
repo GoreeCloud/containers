@@ -1,13 +1,12 @@
 package stack
 
 import (
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/GoreeCloud/containers/internal/privatedns"
 	"net/netip"
 	"sort"
-	"strings"
 )
 
 // DNSAddressPlan is an inert proposal. It neither reserves addresses nor
@@ -123,87 +122,22 @@ func resolveDNSQuery(p DNSAddressPlan, d ServiceDiscoveryPlan, caller string, q 
 	if _, ok := known[caller]; !ok {
 		return empty, errors.New("unknown logical caller")
 	}
-	if len(q) < 17 || len(q) > 512 {
-		return empty, errors.New("invalid DNS question size")
-	}
-	flags := binary.BigEndian.Uint16(q[2:4])
-	if flags & ^uint16(0x0100) != 0 || binary.BigEndian.Uint16(q[4:6]) != 1 || binary.BigEndian.Uint16(q[6:8]) != 0 || binary.BigEndian.Uint16(q[8:10]) != 0 || binary.BigEndian.Uint16(q[10:12]) != 0 {
-		return empty, errors.New("unsupported DNS query header")
-	}
-	off := 12
-	var labels []string
-	for {
-		if off >= len(q) || off >= 267 {
-			return empty, errors.New("truncated DNS question")
+	view := map[string][]netip.Addr{}
+	for _, entry := range d.Entries {
+		if entry.ClientInstance != caller {
+			continue
 		}
-		n := int(q[off])
-		off++
-		if n == 0 {
-			break
-		}
-		if n > 63 || off+n > len(q) || off+n > 267 {
-			return empty, errors.New("invalid or compressed DNS name")
-		}
-		label := string(q[off : off+n])
-		off += n
-		for _, c := range label {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
-				return empty, errors.New("invalid DNS label")
+		for _, id := range entry.TargetInstances {
+			addr, ok := known[id]
+			if !ok {
+				return empty, errors.New("unmatched proposed address")
 			}
+			view[entry.Service] = append(view[entry.Service], addr)
 		}
-		labels = append(labels, strings.ToLower(label))
 	}
-	if len(q) != off+4 {
-		return empty, errors.New("unexpected DNS trailing content")
+	raw, code, answers, e := privatedns.Resolve(view, q)
+	if e != nil {
+		return empty, e
 	}
-	typ, class := binary.BigEndian.Uint16(q[off:off+2]), binary.BigEndian.Uint16(q[off+2:])
-	if class != 1 || typ != 1 && typ != 28 {
-		return empty, errors.New("only IN A/AAAA preview supported")
-	}
-	code := 5 // REFUSED: no external forwarding and no foreign-name disclosure.
-	ips := map[netip.Addr]bool{}
-	if len(labels) == 3 && labels[1] == "gc" && labels[2] == "internal" && namePattern.MatchString(labels[0]) {
-		for _, entry := range d.Entries {
-			if entry.ClientInstance != caller || entry.Service != labels[0] {
-				continue
-			}
-			code = 0
-			for _, id := range entry.TargetInstances {
-				addr, ok := known[id]
-				if !ok {
-					return empty, errors.New("unmatched proposed address")
-				}
-				if typ == 1 {
-					ips[addr] = true
-				}
-			}
-		}
-		if code == 5 {
-			code = 3
-		} // NXDOMAIN for both unknown and denied internal names.
-	}
-	answers := make([]netip.Addr, 0, len(ips))
-	for a := range ips {
-		answers = append(answers, a)
-	}
-	sort.Slice(answers, func(i, j int) bool { return answers[i].Less(answers[j]) })
-	out := append([]byte{}, q...)
-	// QR and AA only for internal authorized/NXDOMAIN responses. Never RA.
-	responseFlags := uint16(0x8000) | flags | uint16(code)
-	if code != 5 {
-		responseFlags |= 0x0400
-	}
-	binary.BigEndian.PutUint16(out[2:4], responseFlags)
-	binary.BigEndian.PutUint16(out[6:8], uint16(len(answers)))
-	for _, a := range answers {
-		// owner-name compression to the already validated question at offset 12;
-		// A, IN, TTL zero, RDLENGTH 4.
-		out = append(out, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4)
-		addr := a.As4()
-		out = append(out, addr[:]...)
-	}
-	if len(out) > 512 {
-		return empty, errors.New("DNS response exceeds preview bound")
-	}
-	return DNSPreview{ReadOnly: true, AddressPlanSHA256: p.AddressPlanSHA256, ResponseHex: hex.EncodeToString(out), RCode: code, Answers: len(answers)}, nil
+	return DNSPreview{ReadOnly: true, AddressPlanSHA256: p.AddressPlanSHA256, ResponseHex: hex.EncodeToString(raw), RCode: code, Answers: answers}, nil
 }

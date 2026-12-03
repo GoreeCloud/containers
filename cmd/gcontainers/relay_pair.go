@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/GoreeCloud/containers/internal/engine"
+	"github.com/GoreeCloud/containers/internal/stack"
 	"io"
 	"os"
 	"os/exec"
@@ -15,7 +16,10 @@ import (
 )
 
 func relayPair(args []string, out io.Writer) error {
-	if len(args) != 6 || args[5] != "--experimental" {
+	return relayPairWithPolicy(args, out, false)
+}
+func relayPairWithPolicy(args []string, out io.Writer, policy bool) error {
+	if (!policy && (len(args) != 6 || args[5] != "--experimental")) || (policy && (len(args) != 12 || args[11] != "--experimental")) {
 		return errors.New("usage: relay-pair-preview SOURCE_ID SOURCE_BUNDLE TARGET_ID TARGET_BUNDLE HELPER_SHA --experimental")
 	}
 	base := os.Getenv("XDG_RUNTIME_DIR")
@@ -72,7 +76,54 @@ func relayPair(args []string, out io.Writer) error {
 	if e != nil {
 		return e
 	}
-	r, e := rt.RelayPairPreview(ctx, a, b, args[4])
+	var r engine.PairRelayReport
+	if policy {
+		// Exactly two logical services mapped to the fixed synthetic runtime IDs.
+		// Independent policy/network/discovery/relay pins bind the selected route.
+		s, e := stack.Load(args[5])
+		if e != nil {
+			return e
+		}
+		plan, e := stack.PlanInstances(s)
+		if e != nil {
+			return e
+		}
+		if plan.InstanceCount != 2 || len(s.Services) != 2 {
+			return errors.New("two logical fixture services required")
+		}
+		var caller, target string
+		for _, w := range plan.StartWaves {
+			for _, i := range w.Instances {
+				switch i.Service {
+				case "client":
+					caller = i.ID
+				case "server":
+					target = i.ID
+				}
+			}
+		}
+		rp, e := stack.CompileRelayPlan(s, args[6], args[7], args[8], args[9])
+		if e != nil {
+			return e
+		}
+		if len(rp.Routes) != 1 || caller == "" || target == "" {
+			return errors.New("exactly one directed fixture policy edge required")
+		}
+		edge, e := stack.SelectRelayRoute(s, args[6], args[7], args[8], args[9], args[10], caller, target, rp.Routes[0].Port)
+		if e != nil {
+			return e
+		}
+		r, e = rt.RelayPolicyPairPreview(ctx, a, b, args[4], engine.PolicyRelayEndpoint{Alias: edge.Alias, Port: edge.Port, Service: edge.Service})
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(struct {
+			engine.PairRelayReport
+			PolicyRouteVerified bool   `json:"policyRouteVerified"`
+			RelayPlanSHA256     string `json:"relayPlanSHA256"`
+		}{r, true, rp.RelayPlanSHA256})
+	}
+	r, e = rt.RelayPairPreview(ctx, a, b, args[4])
 	if e != nil {
 		return e
 	}
