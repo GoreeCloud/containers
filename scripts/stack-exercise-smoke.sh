@@ -4,6 +4,12 @@ set -euo pipefail
 umask 077
 oom_restart=false
 policy_restart=false
+catalog_lifecycle=false
+if [[ "${2:-}" == --catalog-lifecycle ]];then
+ [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
+ catalog_lifecycle=true
+ set -- "$1" --persistent
+fi
 if [[ "${2:-}" == --policy-restart ]];then
  [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
  policy_restart=true
@@ -16,7 +22,7 @@ if [[ "${2:-}" == --oom-restart ]];then
 fi
 [[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart || "$2" == --active-health || "$2" == --health-order ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
- [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "${2:-}" == --supervised-restart || "${2:-}" == --active-health || "${2:-}" == --health-order ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
+ [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "$catalog_lifecycle" == true || "${2:-}" == --supervised-restart || "${2:-}" == --active-health || "${2:-}" == --health-order ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
  workspace="$GC_VPS_STACK_WORKSPACE"
  [[ "$workspace" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
  [[ "$(stat -Lc '%u:%g:%a' /usr/bin/runc)" == 0:0:755 ]]
@@ -115,6 +121,40 @@ if sys.argv[2]=="--health-order":
 raw=json.dumps(admission).encode();(p/"admission.json").write_bytes(raw);(p/"admission.pin").write_text(pin(raw))
 PY
 pin="$(cat "$workspace/admission.pin")"
+if [[ "$catalog_lifecycle" == true ]];then
+ python3 -I - "$workspace" <<'PYCATALOG'
+import json,pathlib,sys,hashlib
+p=pathlib.Path(sys.argv[1]);s=json.loads((p/"stack.json").read_text())
+raw=json.dumps(dict(apiVersion=s["apiVersion"],kind="ApplicationCatalog",applications=[s])).encode()
+(p/"catalog.json").write_bytes(raw)
+(p/"catalog.pin").write_text("sha256:"+hashlib.sha256(raw).hexdigest())
+PYCATALOG
+ catpin="$(cat "$workspace/catalog.pin")"
+ app="$(python3 -c 'import json,sys;print(json.load(sys.stdin)["metadata"]["name"])' < "$workspace/stack.json")"
+ "$gc" application catalog "$workspace/catalog.json" "$catpin" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert len(r["applications"])==1 and r["applications"][0]["instances"]==3 and not r["deploymentAuthorized"]'
+ installpin="$("$gc" application install-plan "$workspace/catalog.json" "$catpin" "$app" | python3 -c 'import json,sys;print(json.load(sys.stdin)["operationSHA256"])')"
+ removepin="$("$gc" application uninstall-plan "$workspace/catalog.json" "$catpin" "$app" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert not r["deletesPersistentData"];print(r["operationSHA256"])')"
+ # Whole regular file image store byte census; no persistent mount asserted.
+ find "$workspace/store" -type f -print0 | sort -z | xargs -0 sha256sum > "$workspace/store-before.sha"
+ if "$gc" application install-local "$workspace/catalog.json" "$catpin" "$app" "$removepin" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental;then exit 1;fi
+ test ! -e "$workspace/sessions/active-session"
+ "$gc" application install-local "$workspace/catalog.json" "$catpin" "$app" "$installpin" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/catalog-installed.json"
+ mapfile -t result < <(python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["allRunningObserved"] and r["allDelegatedEvidenceObserved"] and not r["deploymentAuthorized"];print(r["sessionDirectory"]);print(r["receiptSHA256"])' < "$workspace/catalog-installed.json")
+ session="${result[0]}";receipt="${result[1]}"
+ if "$gc" application install-local "$workspace/catalog.json" "$catpin" "$app" "$installpin" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental;then exit 1;fi
+ if "$gc" application uninstall-local "$workspace/catalog.json" "$catpin" "$app" "$installpin" "$workspace/admission.json" "$pin" "$session" "$receipt" "$workspace/leases" --experimental;then exit 1;fi
+ if "$gc" application uninstall-local "$workspace/catalog.json" "$catpin" "$app" "$removepin" "$workspace/admission.json" "$pin" "$session" "$receipt" "$workspace/other-sessions" --experimental;then exit 1;fi
+ test ! -e "$session/stop-intent"
+ "$gc" stack status-local "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["running"]==3 and r["bindingsObserved"]'
+ "$gc" application uninstall-local "$workspace/catalog.json" "$catpin" "$app" "$removepin" "$workspace/admission.json" "$pin" "$session" "$receipt" "$workspace/leases" --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["cleanupVerified"] and not r["recoveryReviewRequired"]'
+ test ! -e "$workspace/sessions/active-session"
+ test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
+ find "$workspace/store" -type f -print0 | sort -z | xargs -0 sha256sum > "$workspace/store-after.sha"
+ cmp "$workspace/store-before.sha" "$workspace/store-after.sha"
+ echo CATALOG_LOCAL_INSTALL_UNINSTALL_PASS
+ exit 0
+fi
+
 "$gc" stack review-exercise "$workspace/stack.json" "$workspace/admission.json" "$pin" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["instances"]==3 and r["waves"]==2 and r["readOnly"] and not r["deploymentAuthorized"]'
 if "$gc" stack exercise "$workspace/stack.json" "$workspace/admission.json" "sha256:$(printf '%064d' 0)" "$workspace/store" "$workspace/sessions" --experimental;then exit 1;fi
 test -z "$(find "$workspace/sessions" -mindepth 1 -maxdepth 1 -print -quit)"

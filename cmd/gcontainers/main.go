@@ -55,6 +55,8 @@ func run(args []string, out io.Writer) error {
 			return errors.New("kernel-probe takes no flags")
 		}
 		return runKernelProbe(out)
+	case "application":
+		return application(args[1:], out)
 	case "local-query":
 		return localQuery(args[1:], out)
 	case "serve-local":
@@ -425,6 +427,11 @@ Usage:
   gcontainers stack dns-query-preview STACK POLICY POLICY_SHA NETWORK_PLAN_SHA DISCOVERY_SHA CIDR ADDRESS_PLAN_SHA LOGICAL_CALLER QUERY_HEX
   gcontainers stack network-review STACK POLICY SHA256
   gcontainers stack instance-plan SPEC [--expected-plan-sha256 DIGEST]
+  gcontainers application catalog PRIVATE_CATALOG CATALOG_SHA
+  gcontainers application install-plan PRIVATE_CATALOG CATALOG_SHA APPLICATION
+  gcontainers application uninstall-plan PRIVATE_CATALOG CATALOG_SHA APPLICATION
+  gcontainers application install-local PRIVATE_CATALOG CATALOG_SHA APPLICATION OPERATION_SHA ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT PRIVATE_LEASE_STORE --experimental
+  gcontainers application uninstall-local PRIVATE_CATALOG CATALOG_SHA APPLICATION OPERATION_SHA ADMISSION ADMISSION_SHA SESSION RECEIPT_SHA PRIVATE_LEASE_STORE --experimental
   gcontainers stack validate NATIVE_STACK_JSON
   gcontainers stack plan NATIVE_STACK_JSON
   gcontainers stack shutdown-plan NATIVE_STACK_JSON  # advisory only
