@@ -2,19 +2,40 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/GoreeCloud/containers/internal/engine"
 	"github.com/GoreeCloud/containers/internal/stack"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
 )
 
+var fanoutWorkspacePattern = regexp.MustCompile("^gcontainers-smoke[.][A-Za-z0-9]{8}$")
+
+func fanoutFixtureIDs(parent string) ([]string, error) {
+	if filepath.Dir(parent) != "/tmp" || filepath.Clean(parent) != parent || !fanoutWorkspacePattern.MatchString(filepath.Base(parent)) {
+		return nil, errors.New("invalid private fanout workspace")
+	}
+	digest := sha256.Sum256([]byte(parent))
+	suffix := fmt.Sprintf("%x", digest[:8])
+	ids := []string{}
+	for _, role := range []string{"client", "server", "peer"} {
+		id := "gc-fanout-" + suffix + "-" + role
+		if e := engine.ValidateID(id); e != nil {
+			return nil, e
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
 func relayFanout(args []string, out io.Writer) error {
 	return errors.New("native fanout live qualification incomplete; execution disabled")
 }
@@ -110,7 +131,11 @@ func relayFanoutCandidate(args []string, out io.Writer) error {
 		return errors.New("exact three guest inventory required")
 	}
 	bindings := []engine.InstanceBinding{}
-	for i, id := range []string{"gc-pair-client", "gc-pair-server", "gc-pair-peer"} {
+	ids, e := fanoutFixtureIDs(parent)
+	if e != nil {
+		return e
+	}
+	for i, id := range ids {
 		b, e := rt.CaptureBinding(ctx, id, filepath.Join(parent, names[i]))
 		if e != nil {
 			return e
