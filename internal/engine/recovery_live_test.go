@@ -18,12 +18,13 @@ import (
 type interruptedFixtureRunner struct {
 	delegate            Runner
 	root, id, operation string
+	binary              string
 	before              bool
 	marker              []byte
 }
 
 func (r *interruptedFixtureRunner) Run(ctx context.Context, binary string, args ...string) ([]byte, error) {
-	if binary != "/usr/bin/runc" || len(args) < 4 || args[0] != "--root" || args[1] != r.root {
+	if binary != r.binary || len(args) < 4 || args[0] != "--root" || args[1] != r.root {
 		return nil, errors.New("unexpected fixture invocation")
 	}
 	if args[2] != r.operation {
@@ -57,8 +58,22 @@ func TestLiveInterruptedRecoveryFixture(t *testing.T) {
 		t.Fatal("invalid fixture context")
 	}
 	host, e := os.Hostname()
-	if e != nil || host != "goreecloud-vps-mesh" {
-		t.Fatal("authorized fixture host required")
+	runtime := "/usr/bin/runc"
+	if e != nil {
+		t.Fatal("fixture hostname unavailable")
+	}
+	switch os.Getenv("GC_LIVE_RECOVERY_TARGET") {
+	case "":
+		if host != "goreecloud-vps-mesh" {
+			t.Fatal("authorized VPS fixture host required")
+		}
+	case "github-disposable":
+		if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("CI") != "true" || host == "goreecloud-vps-mesh" {
+			t.Fatal("disposable GitHub-hosted fixture required")
+		}
+		runtime = "/usr/local/bin/runc"
+	default:
+		t.Fatal("unsupported fixture target")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
@@ -71,7 +86,7 @@ func TestLiveInterruptedRecoveryFixture(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	rt, e := New("/usr/bin/runc", root, nil)
+	rt, e := New(runtime, root, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -82,7 +97,7 @@ func TestLiveInterruptedRecoveryFixture(t *testing.T) {
 	dir := filepath.Join(w, "bundle")
 	suffix := strings.ToLower(strings.TrimPrefix(filepath.Base(w), "gc-vps-canary."))
 	createID, stopID := "gc-recovery-"+suffix+"-create", "gc-recovery-"+suffix+"-stop"
-	fault := &interruptedFixtureRunner{delegate: original.delegate, root: root, id: createID, operation: "create", before: true}
+	fault := &interruptedFixtureRunner{delegate: original.delegate, binary: runtime, root: root, id: createID, operation: "create", before: true}
 	guard := original
 	guard.delegate = fault
 	rt.Runner = guard
@@ -109,7 +124,7 @@ func TestLiveInterruptedRecoveryFixture(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	faultStop := &interruptedFixtureRunner{delegate: original.delegate, root: root, id: stopID, operation: "kill"}
+	faultStop := &interruptedFixtureRunner{delegate: original.delegate, binary: runtime, root: root, id: stopID, operation: "kill"}
 	guard = original
 	guard.delegate = faultStop
 	rt.Runner = guard
