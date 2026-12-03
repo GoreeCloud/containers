@@ -346,6 +346,67 @@ def inspect(parent, first, second):
         os.close(fd)
 
 
+def retained_name(commit, pin):
+    require(COMMIT.fullmatch(commit) and DIGEST.fullmatch(pin),
+            "exact retained generation pins required")
+    return "gcontainers-preview-retained-" + commit + "-" + pin
+
+
+def retain_reserve(parent, active, reserve):
+    # Preserve complete rollback evidence; no package files are deleted.
+    name = retained_name(*reserve)
+    fd = private_parent(parent)
+    try:
+        no_incomplete_operations(fd)
+        absent(fd, name)
+        pair = check_pair(fd, active, reserve)
+        try:
+            check_parent(fd, parent)
+            check_pair_identity(fd, pair)
+            rename_new(fd, RESERVE, name)
+            os.fsync(fd)
+            for n, opened, pins in ((NAME, pair[0], active), (name, pair[1], reserve)):
+                again = review(fd, n, *pins)
+                try:
+                    require(os.path.samestat(os.fstat(again), os.fstat(opened)),
+                            "retained generation changed")
+                finally:
+                    os.close(again)
+            absent(fd, RESERVE)
+            check_parent(fd, parent)
+        finally:
+            close_pair(pair)
+        print("retainedGeneration=" + name)
+        print("releaseAuthorized=false")
+    finally:
+        os.close(fd)
+
+
+def inspect_retained(parent, active, retained):
+    name = retained_name(*retained)
+    require(active[0] != retained[0] and active[1] != retained[1],
+            "distinct package generations required")
+    fd = private_parent(parent)
+    try:
+        no_incomplete_operations(fd)
+        a = review(fd, NAME, *active)
+        try:
+            b = review(fd, name, *retained)
+            try:
+                for n, opened in ((NAME, a), (name, b)):
+                    require(os.path.samestat(os.fstat(opened), os.stat(
+                        n, dir_fd=fd, follow_symlinks=False)), "generation changed")
+                check_parent(fd, parent)
+            finally:
+                os.close(b)
+        finally:
+            os.close(a)
+        print("retainedGenerationVerified=true")
+        print("releaseAuthorized=false")
+    finally:
+        os.close(fd)
+
+
 def main():
     require(os.geteuid() != 0 and os.uname().sysname == "Linux"
             and os.uname().machine == "x86_64", "nonroot Linux amd64 required")
@@ -364,7 +425,7 @@ def main():
     stage = sub.add_parser("stage-reserve")
     for name in ("parent", "archive", "archive_sha256", "commit", "active_commit", "active_pin"):
         stage.add_argument(name)
-    for command in ("exchange", "inspect-generations"):
+    for command in ("exchange", "inspect-generations", "retain-reserve", "inspect-retained"):
         pair = sub.add_parser(command)
         for name in ("parent", "first_commit", "first_pin", "second_commit", "second_pin"):
             pair.add_argument(name)
@@ -381,8 +442,12 @@ def main():
         second = (args.second_commit, args.second_pin)
         if args.action == "exchange":
             exchange(args.parent, first, second)
-        else:
+        elif args.action == "inspect-generations":
             inspect(args.parent, first, second)
+        elif args.action == "retain-reserve":
+            retain_reserve(args.parent, first, second)
+        else:
+            inspect_retained(args.parent, first, second)
 
 
 if __name__ == "__main__":

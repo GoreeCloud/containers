@@ -42,6 +42,21 @@ python3 -I scripts/install-preview.py exchange PARENT OLD_COMMIT OLD_INSTALL_PIN
 python3 -I scripts/install-preview.py exchange PARENT NEW_COMMIT NEW_INSTALL_PIN OLD_COMMIT OLD_INSTALL_PIN
 ```
 
-Wrong pins, stale direction, tampering, incomplete staging/retirement evidence, concurrent cooperative leases and unsupported atomic exchange refuse. If an exchange reports an error or is interrupted, inspect both generations; do not automatically replay. A process exit immediately after the rename is tested; power-loss durability is not established. Ordinary installation/removal refuses when a reserve exists; this preview retains the two generations and has no reserve disposal or third-generation rotation workflow. Do not delete evidence to bypass a refusal. Same-UID hostile changes remain outside the cooperative locking guarantee. No live upgrade, consumer quiescence enforcement, data migration, signing, release authorization or production acceptance.
+Wrong pins, stale direction, tampering, incomplete staging/retirement evidence, concurrent cooperative leases and unsupported atomic exchange refuse. If an exchange reports an error or is interrupted, inspect both generations; do not automatically replay. A process exit immediately after the rename is tested; power-loss durability is not established. Ordinary installation/removal refuses when a reserve exists; explicit retention below vacates the reserve without deleting it; there is no automatic disposal. Do not delete evidence to bypass a refusal. Same-UID hostile changes remain outside the cooperative locking guarantee. No live upgrade, consumer quiescence enforcement, data migration, signing, release authorization or production acceptance.
 
 Local regression suite: `python3 -I -B scripts/test-preview-exchange.py`. Five tests cover exact exchange/rollback, stale direction, wrong pins and duplicate reserve, tampering and incomplete evidence, lock/unsupported exchange, and child exit immediately after actual rename. Actual isolated laptop package exchange and reverse exchange with 9517a48 and bb1632e builds verified both directory inode identities and binary hashes, preserved both archives and an unrelated synthetic sibling, and did not invoke runtime operations. Existing single-generation package smoke also passed. This evidence does not certify filesystem crash recovery or Stable distribution.
+
+## Explicit reserve retention and further upgrades
+
+After verifying and accepting the current active generation, retain the old reserve intact under a fixed name derived from its exact commit and installation SHA-256. Do not mistake a successful exchange for application acceptance. Both generation pins are independently retained and checked before the no-replace rename; the parent is fsynced and both directory identities and contents revalidated afterward. The reserve slot becomes available for another reviewed package.
+
+```sh
+python3 -I scripts/install-preview.py retain-reserve PARENT ACTIVE_COMMIT ACTIVE_PIN RESERVE_COMMIT RESERVE_PIN
+python3 -I scripts/install-preview.py inspect-retained PARENT ACTIVE_COMMIT ACTIVE_PIN RETAINED_COMMIT RETAINED_PIN
+python3 -I scripts/install-preview.py stage-reserve PARENT THIRD_ARCHIVE THIRD_ARCHIVE_SHA THIRD_COMMIT ACTIVE_COMMIT ACTIVE_PIN
+python3 -I scripts/install-preview.py exchange PARENT ACTIVE_COMMIT ACTIVE_PIN THIRD_COMMIT THIRD_PIN
+```
+
+Retained directories are never overwritten, automatically pruned or treated as a reserve. Keep the original independently verified archives; a retained directory is not an independent backup. To recover an older archived version, explicitly stage its independently pinned archive through the normal procedure. If retention is interrupted, inspect the exact retained generation and active pins before further action; never automatically retry. A process exit after rename is tested, not storage power loss. Wrong pins, occupied retention names, corrupted packages and stale replay refuse. Retention consumes disk space; no automatic garbage collection or production installation is authorized.
+
+Eight inert tests passed locally. Actual isolated three-package rehearsal used 9517a48, bb1632e and 4611418; the last two share identical CLI binary bytes but distinct source commit metadata and installation pins. The original generation was retained intact, third generation exchanged and rolled back to the second, and all archive bytes and unrelated sibling data were preserved. No live upgrade, runtime invocation, signing or release authorization.
