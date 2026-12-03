@@ -56,7 +56,8 @@ func (p PolicyRelayEndpoint) valid() bool {
 }
 
 type pairInput struct {
-	Route                                        *PolicyRelayEndpoint `json:",omitempty"`
+	Fanout                                       []PolicyRelayEndpoint `json:",omitempty"`
+	Route                                        *PolicyRelayEndpoint  `json:",omitempty"`
 	Role, HostUser, HostNet, GuestUser, GuestNet string
 	CallerUID, CallerGID                         int
 }
@@ -250,27 +251,12 @@ func (e *Engine) relayPair(ctx context.Context, source, target InstanceBinding, 
 			}
 			c, cancel := context.WithTimeout(ctx, 12*time.Second)
 			defer cancel()
-			child := func(v pairEndpoint, peer []*os.File) (*exec.Cmd, *boundedOutput, error) {
-				raw, err := json.Marshal(v.input)
-				if err != nil {
-					return nil, nil, err
-				}
-				cmd := exec.CommandContext(c, "/proc/self/fd/6", "--preserve-credentials", "--user=/proc/self/fd/3", "--net=/proc/self/fd/4", "--", "/proc/self/fd/5", "__relay-pair-child")
-				cmd.ExtraFiles = append([]*os.File{v.files[0], v.files[1], self, helper}, peer...)
-				cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "GODEBUG=netdns=go"}
-				cmd.Stdin = bytes.NewReader(raw)
-				out := &boundedOutput{}
-				cmd.Stdout = out
-				cmd.Stderr = io.Discard
-				cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-				cmd.WaitDelay = time.Second
-				return cmd, out, nil
-			}
-			x, xo, err := child(a, left)
+
+			x, xo, err := relayChildCommand(c, a, left, self, helper)
 			if err != nil {
 				return err
 			}
-			y, yo, err := child(b, right)
+			y, yo, err := relayChildCommand(c, b, right, self, helper)
 			if err != nil {
 				return err
 			}
@@ -400,6 +386,10 @@ func RunRelayPairChild(in io.Reader, out io.Writer) error {
 	if e = channel.SetDeadline(deadline); e != nil {
 		return e
 	}
+	if len(p.Fanout) != 0 {
+		return errors.New("unqualified fanout child disabled")
+	}
+
 	if p.Route != nil {
 		if !p.Route.valid() {
 			return errors.New("invalid child route")
@@ -506,4 +496,22 @@ func RunRelayPairChild(in io.Reader, out io.Writer) error {
 
 	_, e = io.WriteString(out, "client-acknowledged\n")
 	return e
+}
+
+func relayChildCommand(c context.Context, v pairEndpoint, peer []*os.File, self, helper *os.File) (*exec.Cmd, *boundedOutput, error) {
+	raw, err := json.Marshal(v.input)
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(c, "/proc/self/fd/6", "--preserve-credentials", "--user=/proc/self/fd/3", "--net=/proc/self/fd/4", "--", "/proc/self/fd/5", "__relay-pair-child")
+	cmd.ExtraFiles = append([]*os.File{v.files[0], v.files[1], self, helper}, peer...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "GODEBUG=netdns=go"}
+	cmd.Stdin = bytes.NewReader(raw)
+	out := &boundedOutput{}
+	cmd.Stdout = out
+	cmd.Stderr = io.Discard
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	cmd.WaitDelay = time.Second
+	return cmd, out, nil
+
 }
