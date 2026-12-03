@@ -17,6 +17,7 @@ type restartReview struct {
 	budgetUsed               int
 	policy                   *SupervisorPolicy
 	checkpointPin            string
+	checkSupervisor          func() error
 }
 
 type RestartReport struct {
@@ -37,19 +38,27 @@ type RestartReport struct {
 // restart of the original admitted plan. No new plan, automatic retry, or
 // forced cleanup. Existing stop/start journals remain the recovery authority.
 func RestartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping string) (RestartReport, error) {
-	return restartFailedLocal(ctx, s, admission, pin, store, dir, receipt, binary, mapping, "")
+	return restartFailedLocal(ctx, s, admission, pin, store, dir, receipt, binary, mapping, "", nil)
 }
 
-func restartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping, expectedStoppedSet string) (RestartReport, error) {
+func restartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping, expectedStoppedSet string, supervisorCheck func() error) (RestartReport, error) {
 	r := RestartReport{OldReceiptSHA256: receipt, RecoveryReviewRequired: true}
 	if ctx == nil {
 		return r, errors.New("context required")
+	}
+	if expectedStoppedSet != "" {
+		if supervisorCheck == nil {
+			return r, errors.New("exclusive supervisor lease required")
+		}
+		if e := supervisorCheck(); e != nil {
+			return r, e
+		}
 	}
 	admitted, p, _, e := LoadExercise(s, admission, pin)
 	if e != nil {
 		return r, e
 	}
-	guard := &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping, expectedStoppedSet: expectedStoppedSet, policy: admitted.SupervisorPolicy}
+	guard := &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping, expectedStoppedSet: expectedStoppedSet, policy: admitted.SupervisorPolicy, checkSupervisor: supervisorCheck}
 	guard.checkInputs = func(c context.Context) error {
 		a, current, _, err := LoadExercise(s, admission, pin)
 		if err != nil || current.PlanSHA256 != guard.plan {
@@ -143,6 +152,11 @@ func restartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir,
 	}
 	// The old lease is released only after verified cleanup. A competing
 	// start may win the slot; normal admission refuses rather than stopping it.
+	if supervisorCheck != nil {
+		if e = supervisorCheck(); e != nil {
+			return r, e
+		}
+	}
 	r.NewGeneration, e = StartLocal(ctx, s, admission, pin, store, filepath.Dir(dir), binary, mapping)
 	if e != nil {
 		return r, e
@@ -150,6 +164,11 @@ func restartFailedLocal(ctx context.Context, s Spec, admission, pin, store, dir,
 	n := r.NewGeneration
 	if !n.AllRunningObserved || !n.AllDelegatedEvidenceObserved || n.RecoveryReviewRequired || n.PlanSHA256 != guard.plan || n.AdmissionSHA256 != pin || n.SessionDirectory == dir || n.ReceiptSHA256 == receipt {
 		return r, errors.New("fresh generation requires review")
+	}
+	if supervisorCheck != nil {
+		if e = supervisorCheck(); e != nil {
+			return r, e
+		}
 	}
 	r.Restarted = true
 	r.RecoveryReviewRequired = false

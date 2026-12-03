@@ -29,9 +29,19 @@ type localLease struct {
 	lock     *os.File
 	parent   string
 	identity os.FileInfo
+	lockName string
 }
 
 func acquireLocalLease(ctx context.Context, parent string) (*localLease, error) {
+	return acquireNamedLocalLease(ctx, parent, "local-session.lock", false)
+}
+func acquireSupervisorLease(ctx context.Context, parent string) (*localLease, error) {
+	return acquireNamedLocalLease(ctx, parent, "local-supervisor.lock", true)
+}
+func acquireNamedLocalLease(ctx context.Context, parent, name string, immediate bool) (*localLease, error) {
+	if name != "local-session.lock" && name != "local-supervisor.lock" {
+		return nil, errors.New("invalid local lease kind")
+	}
 	if ctx == nil || os.Geteuid() == 0 {
 		return nil, errors.New("nonroot context required")
 	}
@@ -43,8 +53,8 @@ func acquireLocalLease(ctx context.Context, parent string) (*localLease, error) 
 	if e != nil {
 		return nil, e
 	}
-	l := &localLease{root: root, parent: parent, identity: i}
-	f, e := root.OpenFile("local-session.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	l := &localLease{root: root, parent: parent, identity: i, lockName: name}
+	f, e := root.OpenFile(name, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if e != nil {
 		root.Close()
 		return nil, e
@@ -63,6 +73,10 @@ func acquireLocalLease(ctx context.Context, parent string) (*localLease, error) 
 		e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if e == nil {
 			break
+		}
+		if immediate && e == syscall.EWOULDBLOCK {
+			l.close()
+			return nil, errors.New("another local supervisor holds the parent lease")
 		}
 		if e != syscall.EWOULDBLOCK {
 			l.close()
@@ -103,7 +117,7 @@ func (l *localLease) check() error {
 	if e != nil || !os.SameFile(i, j) {
 		return errors.New("session parent anchor mismatch")
 	}
-	a, e := l.root.Lstat("local-session.lock")
+	a, e := l.root.Lstat(l.lockName)
 	if e != nil || !privateRecord(a, 0600) {
 		return errors.New("session lock replaced")
 	}
@@ -1113,6 +1127,12 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			return r, errors.New("supervised stopped set changed; no restart")
 		}
 		if restart.expectedStoppedSet != "" {
+			if restart.checkSupervisor == nil {
+				return r, errors.New("exclusive supervisor lease required")
+			}
+			if e = restart.checkSupervisor(); e != nil {
+				return r, e
+			}
 			// The session and mapping leases are already held. Consume
 			// this generation's automatic attempt before preparation.
 			// An incomplete marker also prevents replay.
@@ -1144,6 +1164,9 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 				return r, err
 			}
 			verifySupervisorAttempt = func() error {
+				if err := restart.checkSupervisor(); err != nil {
+					return err
+				}
 				if err := lease.check(); err != nil {
 					return err
 				}
