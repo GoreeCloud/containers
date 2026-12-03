@@ -4,12 +4,44 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/GoreeCloud/containers/internal/engine"
 	"github.com/GoreeCloud/containers/internal/stack"
+	"github.com/GoreeCloud/containers/internal/volume"
 	"io"
+	"os/exec"
+	"path/filepath"
 	"time"
 )
 
 func stackVolume(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "exercise-volume-target" {
+		if len(args) != 14 || args[13] != "--experimental" {
+			return errors.New("usage: stack exercise-volume-target (see help)")
+		}
+		s, e := stack.Load(args[1])
+		if e != nil {
+			return e
+		}
+		if e = stack.VerifyVolumeTarget(s, args[2], args[3]); e != nil {
+			return e
+		}
+		binary, e := exec.LookPath("runc")
+		if e != nil {
+			return e
+		}
+		binary, e = filepath.Abs(binary)
+		if e != nil {
+			return e
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		r, e := engine.RunReservedVolumeExercise(ctx, volume.UseContract{Store: args[4], VolumeID: args[5], ReservationSHA256: args[6], InstanceID: args[3], PlanSHA256: args[2], Target: args[7], Mode: args[8], FinalSHA256: args[9]}, args[10], args[11], args[12], binary)
+		if err := json.NewEncoder(out).Encode(r); err != nil {
+			return err
+		}
+		return e
+	}
+
 	if len(args) > 0 && args[0] == "checkpoint-volume-target" {
 		if len(args) != 12 || args[11] != "--experimental" {
 			return errors.New("usage: stack checkpoint-volume-target (see help)")

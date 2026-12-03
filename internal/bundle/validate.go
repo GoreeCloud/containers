@@ -4,6 +4,7 @@ package bundle
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 )
 
@@ -144,6 +147,19 @@ func Validate(dir string) error { _, err := Load(dir); return err }
 
 // Validate reads no more than 1 MiB and never executes a bundle.
 func Load(dir string) (*Spec, error) {
+	return load(dir, nil, "")
+}
+
+// LoadReservedVolume is an additional restricted profile, never the default.
+// The engine must independently retain the exact reservation and source
+// identity throughout the operation. This parser alone grants no access.
+func LoadReservedVolume(dir string, expected Mount, configPin string) (*Spec, error) {
+	if !regexp.MustCompile("^sha256:[a-f0-9]{64}$").MatchString(configPin) {
+		return nil, errors.New("exact mounted config pin required")
+	}
+	return load(dir, &expected, configPin)
+}
+func load(dir string, expected *Mount, configPin string) (*Spec, error) {
 	bundleDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("bundle directory: %w", err)
@@ -188,6 +204,9 @@ func Load(dir string) (*Spec, error) {
 	if len(b) > MaxConfigBytes || int64(len(b)) != info.Size() {
 		return nil, errors.New("OCI config was oversized or changed size while reading")
 	}
+	if expected != nil && fmt.Sprintf("sha256:%x", sha256.Sum256(b)) != configPin {
+		return nil, errors.New("mounted config pin mismatch")
+	}
 	if err := rejectDuplicateKeys(b); err != nil {
 		return nil, fmt.Errorf("OCI JSON: %w", err)
 	}
@@ -200,13 +219,16 @@ func Load(dir string) (*Spec, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, errors.New("OCI config has trailing data")
 	}
-	if err := validateSpec(&spec, root); err != nil {
+	if err := validateSpecWithMount(&spec, root, expected); err != nil {
 		return nil, err
 	}
 	return &spec, nil
 }
 
 func validateSpec(s *Spec, root *os.Root) error {
+	return validateSpecWithMount(s, root, nil)
+}
+func validateSpecWithMount(s *Spec, root *os.Root, expected *Mount) error {
 	if s.OCIVersion == "" || s.Process == nil || s.Root == nil || s.Linux == nil {
 		return errors.New("OCI version, process, root and linux are required")
 	}
@@ -277,6 +299,7 @@ func validateSpec(s *Spec, root *os.Root) error {
 	}
 
 	destinations := map[string]bool{}
+	mounted := false
 	for _, m := range s.Mounts {
 		if destinations[m.Destination] {
 			return errors.New("duplicate mount destination")
@@ -286,6 +309,27 @@ func validateSpec(s *Spec, root *os.Root) error {
 			return errors.New("invalid mount destination")
 		}
 		switch m.Type {
+		case "bind":
+			if expected == nil || mounted || !reflect.DeepEqual(m, *expected) || !validReservedMount(m) {
+				return errors.New("unadmitted volume mount")
+			}
+			mounted = true
+			// Check both real target ancestors and the empty leaf inside the rootfs.
+			for _, target := range []string{"data", strings.TrimPrefix(m.Destination, "/")} {
+				info, err := root.Lstat(filepath.Join(s.Root.Path, target))
+				if err != nil || !info.IsDir() {
+					return errors.New("real volume target required")
+				}
+			}
+			leaf, err := root.Open(filepath.Join(s.Root.Path, strings.TrimPrefix(m.Destination, "/")))
+			if err != nil {
+				return err
+			}
+			names, err := leaf.Readdirnames(1)
+			closeErr := leaf.Close()
+			if err != io.EOF || closeErr != nil || len(names) != 0 {
+				return errors.New("empty volume target required")
+			}
 		case "proc":
 			if m.Destination != "/proc" || m.Source != "proc" || !onlyOptions(m.Options, "ro", "nosuid", "noexec", "nodev") {
 				return errors.New("unsupported proc mount policy")
@@ -314,6 +358,9 @@ func validateSpec(s *Spec, root *os.Root) error {
 		default:
 			return errors.New("unsupported mount type")
 		}
+	}
+	if expected != nil && !mounted {
+		return errors.New("reserved mount missing")
 	}
 	// Private pseudo-terminals require a separately mounted bounded /dev.
 	if destinations["/dev"] != destinations["/dev/pts"] {
@@ -544,4 +591,15 @@ func RequireSingleCallerMapping(s *Spec, uid, gid uint32) error {
 		return errors.New("host mapping must match invoking user/group")
 	}
 	return nil
+}
+
+func validReservedMount(m Mount) bool {
+	if m.Type != "bind" || !filepath.IsAbs(m.Source) || filepath.Clean(m.Source) != m.Source || len(m.Source) > 4096 || strings.ContainsAny(m.Source, "\x00\r\n") {
+		return false
+	}
+	id := filepath.Base(m.Source)
+	if !regexp.MustCompile("^[a-z][a-z0-9_-]{0,62}$").MatchString(id) || m.Destination != "/data/"+id {
+		return false
+	}
+	return exactOptions(m.Options, "bind", "nosuid", "nodev", "noexec", "rw") || exactOptions(m.Options, "bind", "nosuid", "nodev", "noexec", "ro")
 }
