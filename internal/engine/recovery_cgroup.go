@@ -182,6 +182,24 @@ func emptyGroupEvents(raw string) bool {
 		if len(f) != 2 || seen[f[0]] {
 			return false
 		}
+		// cgroup.events is a flat-keyed kernel interface. Accept future
+		// counters only when their key and unsigned decimal value are valid.
+		for i, c := range f[0] {
+			if !(c >= 'a' && c <= 'z' || i > 0 && (c >= '0' && c <= '9' || c == '_')) {
+				return false
+			}
+		}
+		for _, c := range f[1] {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
+		if _, err := strconv.ParseUint(f[1], 10, 64); err != nil {
+			return false
+		}
+		if (f[0] == "populated" || f[0] == "frozen") && f[1] != "0" && f[1] != "1" {
+			return false
+		}
 		seen[f[0]] = true
 		if f[0] == "populated" {
 			value = f[1]

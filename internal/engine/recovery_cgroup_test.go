@@ -108,3 +108,30 @@ func TestKernelCgroupObservation(t *testing.T) {
 		t.Fatal("occupied current kernel cgroup accepted", got, e)
 	}
 }
+
+func TestEmptyGroupEventsStrict(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		want        bool
+	}{
+		{"kernel", "populated 0\nfrozen 0\n", true},
+		{"frozen", "populated 0\nfrozen 1\n", true},
+		{"future-counter", "populated 0\nnew_counter2 42\n", true},
+		{"missing", "frozen 0\n", false},
+		{"occupied", "populated 1\nfrozen 0\n", false},
+		{"duplicate", "populated 1\npopulated 0\n", false},
+		{"bad-frozen", "populated 0\nfrozen 2\n", false},
+		{"bad-counter", "populated 0\nfuture nonsense\n", false},
+		{"negative-counter", "populated 0\nfuture -1\n", false},
+		{"signed-counter", "populated 0\nfuture +1\n", false},
+		{"overflow", "populated 0\nfuture 18446744073709551616\n", false},
+		{"bad-key", "populated 0\n!future 0\n", false},
+		{"noncanonical-flag", "populated 00\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := emptyGroupEvents(tc.input); got != tc.want {
+				t.Fatalf("got %v want %v", got, tc.want)
+			}
+		})
+	}
+}
