@@ -88,6 +88,19 @@ func handler(stateRoot string, runtime *engine.Engine) http.Handler {
 				w.WriteHeader(http.StatusConflict)
 			}
 			json.NewEncoder(w).Encode(summary)
+		case "/v1/host-resources":
+			if runtime == nil {
+				http.NotFound(w, r)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			report, err := observeHostResources(ctx, stateRoot)
+			if err != nil {
+				http.Error(w, "host resources unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			json.NewEncoder(w).Encode(report)
 		case "/v1/journal":
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()

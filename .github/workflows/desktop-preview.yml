@@ -4,11 +4,15 @@ on:
     paths:
       - "desktop/**"
       - "scripts/desktop-dashboard-smoke.sh"
+      - "scripts/ci-prepare-flutter.py"
+      - "scripts/windows-host-readiness.ps1"
       - ".github/workflows/desktop-preview.yml"
   push:
     branches: ["feat/**"]
     paths:
       - "desktop/**"
+      - "scripts/ci-prepare-flutter.py"
+      - "scripts/windows-host-readiness.ps1"
       - ".github/workflows/desktop-preview.yml"
 permissions:
   contents: read
@@ -20,10 +24,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          flutter-version: "3.27.4"
-          channel: stable
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
       - name: Install Linux Flutter build prerequisites
         run: |
           sudo apt-get update
@@ -44,10 +47,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4f8c696479add0b2
-        with:
-          flutter-version: "3.27.4"
-          channel: stable
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
       - working-directory: desktop/dashboard
         run: flutter pub get --enforce-lockfile
       - working-directory: desktop/dashboard
@@ -56,6 +58,13 @@ jobs:
         run: flutter test --no-pub --reporter expanded
       - working-directory: desktop/dashboard
         run: flutter build windows --debug --no-pub
+      - name: Windows host readiness script syntax
+        shell: pwsh
+        run: |
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/windows-host-readiness.ps1", [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) { throw "Windows readiness script syntax failed" }
+
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -63,10 +72,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4f8c696479add0b2
-        with:
-          flutter-version: "3.27.4"
-          channel: stable
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
       - working-directory: desktop/dashboard
         run: flutter pub get --enforce-lockfile
       - working-directory: desktop/dashboard
@@ -78,10 +86,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4f8c696479add0b2
-        with:
-          flutter-version: "3.27.4"
-          channel: stable
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
       - name: Select existing Java 17
         run: |
           test -x "$JAVA_HOME_17_X64/bin/java"

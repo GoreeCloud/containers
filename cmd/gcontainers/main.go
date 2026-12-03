@@ -367,7 +367,7 @@ Usage:
   gcontainers volume inspect PRIVATE_STORE ID
   gcontainers volume count PRIVATE_STORE
   gcontainers serve-local ABS_SOCKET [--runtime runc|crun] --experimental
-  gcontainers local-query ABS_SOCKET health|journal|runtime-summary
+  gcontainers local-query ABS_SOCKET health|journal|runtime-summary|host-resources
   gcontainers wait runc|crun ID SECONDS
   gcontainers watch runc|crun SAMPLES INTERVAL_SECONDS
   gcontainers inventory runc|crun
