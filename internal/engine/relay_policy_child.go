@@ -12,20 +12,58 @@ import (
 )
 
 // The child is already in the pinned loopback-only namespace with no caps.
-// One TCP stream, one admitted target, at most 16 UDP DNS questions.
+// One or two TCP streams, one admitted target, at most 16 UDP DNS questions.
 // No host sockets, no resolver file edits or other address family.
-func runPolicyRelayChild(p pairInput, ch *net.UnixConn, deadline time.Time, out io.Writer) error {
+func runPolicyRelayChild(p pairInput, channels []*net.UnixConn, deadline time.Time, out io.Writer) error {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	r := p.Route
+	if len(channels) != r.count() {
+		return errors.New("channel count mismatch")
+	}
+	// All accepted connections run independently with separate byte budgets.
+	// On any failure cancel the entire batch, never silently accept a subset.
+	run := func(open func() (*net.TCPConn, error)) error {
+		results := make(chan error, len(channels))
+		for i, ch := range channels {
+			c, e := open()
+			if e != nil {
+				cancel()
+				for _, u := range channels {
+					u.Close()
+				}
+				for j := 0; j < i; j++ {
+					<-results
+				}
+				return e
+			}
+			go func(c *net.TCPConn, ch *net.UnixConn) {
+				v, e := bridgeRelayStreams(ctx, c, ch, relayDirectionLimit, deadline)
+				if e == nil && (v.ToTarget < 1 || v.ToClient < 1) {
+					e = errors.New("incomplete stream")
+				}
+				results <- e
+			}(c, ch)
+		}
+		var failure error
+		for range channels {
+			if e := <-results; e != nil && failure == nil {
+				failure = e
+				cancel()
+			}
+		}
+		return failure
+	}
 	if p.Role == "server" {
-		c, e := (&net.Dialer{}).DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(r.Port)))
+		e := run(func() (*net.TCPConn, error) {
+			c, e := (&net.Dialer{}).DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(r.Port)))
+			if e != nil {
+				return nil, e
+			}
+			return c.(*net.TCPConn), nil
+		})
 		if e != nil {
 			return e
-		}
-		v, e := bridgeRelayStreams(ctx, ch, c.(*net.TCPConn), relayDirectionLimit, deadline)
-		if e != nil || v.ToTarget < 1 || v.ToClient < 1 {
-			return errors.New("incomplete target stream")
 		}
 		_, e = io.WriteString(out, "server-stream-complete\n")
 		return e
@@ -73,17 +111,11 @@ func runPolicyRelayChild(p pairInput, ch *net.UnixConn, deadline time.Time, out 
 			served++
 		}
 	}()
-	c, e := l.AcceptTCP()
-	if e != nil {
-		dns.Close()
-		<-done
-		return e
-	}
-	v, e := bridgeRelayStreams(ctx, c, ch, relayDirectionLimit, deadline)
+	e = run(l.AcceptTCP)
 	dns.Close()
 	served := <-done
-	if e != nil || v.ToClient < 1 || v.ToTarget < 1 || served < 1 {
-		return errors.New("incomplete client stream or DNS exchange")
+	if e != nil || served < 1 {
+		return errors.New("incomplete client streams or DNS exchange")
 	}
 	_, e = io.WriteString(out, "client-stream-complete\n")
 	return e

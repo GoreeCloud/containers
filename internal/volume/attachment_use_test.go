@@ -109,6 +109,18 @@ func TestReservedUseDurabilityAndExclusion(t *testing.T) {
 					t.Fatal(e)
 				}
 				usePin := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+				review, e := ReviewInterruptedUse(ctx, store, run, usePin)
+				if e != nil || !review.ReadOnly || !review.ReservationVerified || !review.DescriptorVerified || !review.VolumeIdentityVerified || !review.OwnerIsCaller || review.RuntimeAbsenceVerified || review.PayloadVerified || !review.RecoveryReviewRequired || review.ReleaseAuthorized {
+					t.Fatal(review, e)
+				}
+				if _, e = ReviewInterruptedUse(ctx, store, run, initial.ContentSHA256); e == nil {
+					t.Fatal("wrong review pin accepted")
+				}
+				after, e := os.ReadFile(filepath.Join(store, attachmentUseMarker))
+				if e != nil || string(raw) != string(after) {
+					t.Fatal("review changed use intent")
+				}
+
 				checks, writes := 0, 0
 				verify := func(got UseContract) error {
 					checks++
