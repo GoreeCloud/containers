@@ -87,6 +87,11 @@ func runJournaledMutationWithCreate(ctx context.Context, stateRoot, id, op strin
 	return runJournaledMutationWithEvidence(ctx, stateRoot, id, op, binding, create, nil, action)
 }
 func runJournaledMutationWithEvidence(ctx context.Context, stateRoot, id, op string, binding *InstanceBinding, create *createIntent, cgroup *stopCgroupIntent, action func() ([]byte, error)) ([]byte, error) {
+	return runJournaledMutationAtBoundary(ctx, stateRoot, id, op, binding, create, cgroup, action, nil)
+}
+
+// The private callback is only used by subprocess crash-boundary tests.
+func runJournaledMutationAtBoundary(ctx context.Context, stateRoot, id, op string, binding *InstanceBinding, create *createIntent, cgroup *stopCgroupIntent, action func() ([]byte, error), afterIntent func() error) ([]byte, error) {
 	if ctx == nil || action == nil {
 		return nil, errors.New("context and action required")
 	}
@@ -180,6 +185,11 @@ func runJournaledMutationWithEvidence(ctx context.Context, stateRoot, id, op str
 	// Version 5 is never dispatched. Publish and sync the distinct v3
 	// uncertain-dispatch record before calling any external action.
 	if record.Version == 5 {
+		if afterIntent != nil {
+			if err = afterIntent(); err != nil {
+				return nil, errors.Join(ErrUnresolvedMutation, err)
+			}
+		}
 		markerInfo, err = commitCreateDispatch(root, stateRoot, name, before, journalBefore, markerInfo, record)
 		if err != nil {
 			return nil, errors.Join(ErrUnresolvedMutation, err)
