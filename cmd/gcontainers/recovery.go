@@ -141,3 +141,26 @@ func recoveryBoundStop(args []string, out io.Writer) error {
 	}
 	return engine.ErrUnresolvedMutation
 }
+
+func recoveryCreateIntent(args []string, out io.Writer) error {
+	if len(args) != 3 || args[0] != "runc" {
+		return errors.New("usage: recovery-create-intent runc ID JOURNAL_SHA")
+	}
+	base := os.Getenv("XDG_RUNTIME_DIR")
+	real, err := filepath.EvalSymlinks(base)
+	if err != nil || !filepath.IsAbs(base) || filepath.Clean(base) != base || real != base {
+		return errors.New("private runtime base required")
+	}
+	// This review does not invoke the external OCI runtime at all.
+	e := &engine.Engine{StateRoot: filepath.Join(base, "goreecloud-containers")}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r, err := e.ReviewCreateIntent(ctx, args[1], args[2])
+	if err != nil {
+		return err
+	}
+	if err = json.NewEncoder(out).Encode(r); err != nil {
+		return err
+	}
+	return engine.ErrUnresolvedMutation
+}
