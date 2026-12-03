@@ -35,7 +35,7 @@ Only on an isolated, private installation with all package consumers stopped, us
 
 ```sh
 python3 -I scripts/install-preview.py install PARENT OLD_ARCHIVE OLD_ARCHIVE_SHA OLD_COMMIT
-python3 -I scripts/install-preview.py stage-reserve PARENT NEW_ARCHIVE NEW_ARCHIVE_SHA NEW_COMMIT OLD_INSTALL_PIN
+python3 -I scripts/install-preview.py stage-reserve PARENT NEW_ARCHIVE NEW_ARCHIVE_SHA NEW_COMMIT OLD_COMMIT OLD_INSTALL_PIN
 python3 -I scripts/install-preview.py inspect-generations PARENT OLD_COMMIT OLD_INSTALL_PIN NEW_COMMIT NEW_INSTALL_PIN
 python3 -I scripts/install-preview.py exchange PARENT OLD_COMMIT OLD_INSTALL_PIN NEW_COMMIT NEW_INSTALL_PIN
 # Explicit rollback only after inspecting the active and reserve generations:
