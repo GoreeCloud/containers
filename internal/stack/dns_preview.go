@@ -133,7 +133,7 @@ func resolveDNSQuery(p DNSAddressPlan, d ServiceDiscoveryPlan, caller string, q 
 	off := 12
 	var labels []string
 	for {
-		if off >= len(q) {
+		if off >= len(q) || off >= 267 {
 			return empty, errors.New("truncated DNS question")
 		}
 		n := int(q[off])
@@ -144,14 +144,14 @@ func resolveDNSQuery(p DNSAddressPlan, d ServiceDiscoveryPlan, caller string, q 
 		if n > 63 || off+n > len(q) || off+n > 267 {
 			return empty, errors.New("invalid or compressed DNS name")
 		}
-		label := strings.ToLower(string(q[off : off+n]))
+		label := string(q[off : off+n])
 		off += n
 		for _, c := range label {
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
 				return empty, errors.New("invalid DNS label")
 			}
 		}
-		labels = append(labels, label)
+		labels = append(labels, strings.ToLower(label))
 	}
 	if len(q) != off+4 {
 		return empty, errors.New("unexpected DNS trailing content")
