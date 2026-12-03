@@ -475,7 +475,29 @@ PYRESTART
     echo SUPERVISOR_COOLDOWN_DENIAL_PASS
     # One continuous invocation observes cooldown, restarts, follows its
     # verified replacement and ends at a running observation boundary.
-    "$gc" stack supervise-continuous-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$first" "$firstpin" "$workspace/leases" 2 1 35 --experimental > "$workspace/continuous.jsonl"
+    # Stop only the owned monitor process, at its first verified running
+    # replacement checkpoint. A deadline interrupt inside an observation
+    # is intentionally a review-required result, not a graceful shutdown.
+    python3 -I - "$gc" "$workspace" "$pin" "$first" "$firstpin" <<'PYMONITOR'
+import json,pathlib,subprocess,sys,time
+gc,w,pin,session,receipt=sys.argv[1:]
+w=pathlib.Path(w);out=w/"continuous.jsonl"
+cmd=[gc,"stack","supervise-continuous-local",str(w/"stack.json"),str(w/"admission.json"),pin,str(w/"store"),session,receipt,str(w/"leases"),"2","2","60","--experimental"]
+with out.open("w") as f, subprocess.Popen(cmd,stdout=f) as p:
+ try:
+  deadline=time.monotonic()+55
+  while p.poll() is None and time.monotonic()<deadline:
+   rows=[json.loads(x) for x in out.read_text().splitlines() if x.strip()]
+   if rows and rows[-1]["phase"]=="observed" and rows[-1]["restarts"]==1 and rows[-1]["running"]==3 and rows[-1].get("checkpointSHA256") and not rows[-1]["recoveryReviewRequired"]:
+    p.terminate()
+    break
+   time.sleep(0.05)
+  else:raise AssertionError("replacement checkpoint not observed")
+  assert p.wait(timeout=5)==0
+ finally:
+  if p.poll() is None:
+   p.terminate();p.wait(timeout=5)
+PYMONITOR
     mapfile -t fresh < <(python3 - "$workspace/continuous.jsonl" "$workspace/sessions" <<'PYCONTINUOUS'
 import json,sys,pathlib,hashlib
 events=[json.loads(l) for l in open(sys.argv[1])]
@@ -504,6 +526,43 @@ PYCHECKPOINT
     if "$gc" stack review-supervisor-checkpoint "$workspace/stack.json" "$workspace/admission.json" "$pin" "${fresh[0]}" "${fresh[1]}" "$workspace/leases" "sha256:$(printf '%064d' 0)" > "$workspace/checkpoint-denied.json";then exit 1;fi
     echo SUPERVISOR_CHECKPOINT_REVIEW_PASS
     echo CONTINUOUS_REPLACEMENT_AND_SHUTDOWN_PASS
+    python3 -I - "$gc" "$workspace" "$pin" "${fresh[0]}" "${fresh[1]}" <<'PYEXCLUSIVE'
+import json, pathlib, select, subprocess, sys, stat
+gc,w,pin,session,receipt=sys.argv[1:]
+w=pathlib.Path(w)
+base=[str(w/"stack.json"),str(w/"admission.json"),pin,str(w/"store"),session,receipt,str(w/"leases")]
+continuous=[gc,"stack","supervise-continuous-local",*base,"2","5","30","--experimental"]
+finite=[gc,"stack","supervise-local",*base,"2","2","1","--experimental"]
+before=[(w/"sessions"/("supervisor-budget-%d.json"%i)).read_bytes() for i in (1,2)]
+with subprocess.Popen(continuous,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as first:
+ try:
+  assert select.select([first.stdout],[],[],5)[0]
+  observed=json.loads(first.stdout.readline())
+  assert observed["phase"]=="observed" and observed["running"]==3 and not observed["recoveryReviewRequired"]
+  lock=w/"sessions/local-supervisor.lock"
+  info=lock.lstat()
+  assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode)==0o600 and info.st_nlink==1
+  for cmd in (continuous,finite):
+   r=subprocess.run(cmd,capture_output=True,text=True,timeout=3)
+   assert r.returncode!=0 and "another local supervisor holds the parent lease" in r.stderr
+  first.terminate()
+  rest,err=first.communicate(timeout=5)
+  assert first.returncode==0,err
+  last=json.loads(rest.splitlines()[-1])
+  assert last["phase"]=="monitor-ended" and last["restarts"]==0 and not last["recoveryReviewRequired"]
+ finally:
+  if first.poll() is None:
+   first.terminate()
+   first.wait(timeout=5)
+r=subprocess.run(finite,capture_output=True,text=True,timeout=10)
+assert r.returncode==0,r.stderr
+report=json.loads(r.stdout)
+assert report["samples"]==2 and not report["restartAttempted"] and not report["recoveryReviewRequired"]
+assert before==[(w/"sessions"/("supervisor-budget-%d.json"%i)).read_bytes() for i in (1,2)]
+assert not (pathlib.Path(session)/"stop-intent").exists()
+print("SUPERVISOR_EXCLUSIVE_CROSS_PROCESS_PASS")
+PYEXCLUSIVE
+
     [[ "${fresh[0]}" != "$first" && "${fresh[1]}" != "$firstpin" ]]
     "$gc" stack review-confinement-local "$workspace/stack.json" "${fresh[0]}" "${fresh[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'
     stop_fixture "${fresh[0]}" "${fresh[1]}"
