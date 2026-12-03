@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  linux:
+  linux-core:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -33,6 +33,19 @@ jobs:
           go test -race -count=2 ./internal/engine -run '^TestRuntimeSafetyGate'
           go test -race -count=2 ./internal/ociimage -run '^TestLayoutReadIdentity'
           go test -race -count=2 ./internal/stack -run '^TestStackSourceIdentity'
+      - name: Vet
+        run: go vet ./...
+  linux-oci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.27.4"
+          cache: false
       - name: Compile and preflight first-party OCI acceptance fixture
         run: bash scripts/oci-smoke.sh --prepare-only
       - name: End-to-end inert OCI content-store assembly
@@ -41,20 +54,40 @@ jobs:
         run: |
           bash scripts/prepared-bundle-smoke.sh --prepare-only
           bash scripts/prepared-bundle-smoke.sh --prepare-only --whiteouts
-      - name: Verify private volume backup and restore CLI
-        run: bash scripts/volume-backup-smoke.sh
-      - name: Verify quiesced SQLite database backup and restore
-        run: bash scripts/sqlite-volume-smoke.sh
       - name: Verify explicit offline OCI whiteout assembly
         run: bash scripts/whiteout-smoke.sh
       - name: Verify local multi-platform index selection and assembly
         run: bash scripts/index-selection-smoke.sh
       - name: Verify offline OCI import and export round trip
         run: bash scripts/layout-import-smoke.sh
+  linux-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - name: Verify private volume backup and restore CLI
+        run: bash scripts/volume-backup-smoke.sh
+      - name: Verify quiesced SQLite database backup and restore
+        run: bash scripts/sqlite-volume-smoke.sh
       - name: Reproducible local development package
         run: bash scripts/package-preview-smoke.sh
-      - name: Vet
-        run: go vet ./...
+  linux-cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.27.4"
+          cache: false
       - name: Build
         run: go build ./cmd/gcontainers
       - name: Nonproduction native CLI smoke
@@ -277,3 +310,23 @@ jobs:
             echo "Unimplemented stack apply should fail closed" >&2
             exit 1
           fi
+
+  # Preserve the protected branch's exact required check context. Never pass
+  # if an independent validation job failed, was cancelled, or was skipped.
+  linux:
+    needs: [linux-core, linux-oci, linux-storage, linux-cli]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all Linux validation jobs
+        env:
+          CORE: ${{ needs.linux-core.result }}
+          OCI: ${{ needs.linux-oci.result }}
+          STORAGE: ${{ needs.linux-storage.result }}
+          CLI: ${{ needs.linux-cli.result }}
+        run: |
+          set -euo pipefail
+          for result in "$CORE" "$OCI" "$STORAGE" "$CLI"; do
+            test "$result" = success
+          done
