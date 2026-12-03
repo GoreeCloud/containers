@@ -109,3 +109,38 @@ func TestContinuousSupervisorAdmissionBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeSupervisorObservation(t *testing.T) {
+	p := testSupervisorPin
+	v := LocalSessionReport{ReadOnly: true, BindingsObserved: true, ReceiptSHA256: p, SupervisorCheckpointSHA256: p, Expected: 2, Running: 2, stoppedSetKey: failureSetKey(p, nil)}
+	// failureSetKey requires nonempty IDs in some versions; use a valid
+	// digest for this synthetic already validated observation.
+	v.stoppedSetKey = p
+	if e := validateResumeObservation(v, p, p, 2); e != nil {
+		t.Fatal(e)
+	}
+	for _, kind := range []string{"wrong-checkpoint", "wrong-receipt", "stopped", "pending", "uncertain", "wrong-count"} {
+		t.Run(kind, func(t *testing.T) {
+			x := v
+			switch kind {
+			case "wrong-checkpoint":
+				x.SupervisorCheckpointSHA256 = ""
+			case "wrong-receipt":
+				x.ReceiptSHA256 = "sha256:" + strings.Repeat("b", 64)
+			case "stopped":
+				x.Running = 1
+				x.Stopped = 1
+			case "pending":
+				x.Pending = true
+			case "uncertain":
+				x.RecoveryReviewRequired = true
+			case "wrong-count":
+				x.Expected = 1
+				x.Running = 1
+			}
+			if e := validateResumeObservation(x, p, p, 2); e == nil {
+				t.Fatal("unsafe recovery admitted")
+			}
+		})
+	}
+}

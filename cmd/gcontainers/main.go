@@ -206,7 +206,7 @@ func run(args []string, out io.Writer) error {
 			}
 			return json.NewEncoder(out).Encode(report)
 		}
-		if len(args) > 1 && (args[1] == "start-local" || args[1] == "restart-failed-local" || args[1] == "supervise-local" || args[1] == "supervise-continuous-local" || args[1] == "review-supervisor-checkpoint" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "review-confinement-local" || args[1] == "review-listener-local" || args[1] == "probe-health-local" || args[1] == "review-network-policy-local" || args[1] == "review-endpoints-local" || args[1] == "review-addresses-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
+		if len(args) > 1 && (args[1] == "start-local" || args[1] == "restart-failed-local" || args[1] == "supervise-local" || args[1] == "supervise-continuous-local" || args[1] == "resume-supervisor-local" || args[1] == "review-supervisor-checkpoint" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "review-confinement-local" || args[1] == "review-listener-local" || args[1] == "probe-health-local" || args[1] == "review-network-policy-local" || args[1] == "review-endpoints-local" || args[1] == "review-addresses-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
 			return localSession(args[1], args[2:], out)
 		}
 		if len(args) > 1 && args[1] == "audit-session" {
@@ -388,6 +388,7 @@ Usage:
   gcontainers stack cancel-prelaunch SESSION PRELAUNCH_SHA --experimental
   gcontainers stack supervise-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE SAMPLES THRESHOLD INTERVAL_SECONDS --experimental
   gcontainers stack supervise-continuous-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE THRESHOLD INTERVAL_SECONDS WINDOW_SECONDS --experimental
+  gcontainers stack resume-supervisor-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE CHECKPOINT_SHA THRESHOLD INTERVAL_SECONDS WINDOW_SECONDS --experimental
   gcontainers stack review-supervisor-checkpoint SPEC ADMISSION ADMISSION_SHA SESSION RECEIPT_SHA PRIVATE_LEASE_STORE CHECKPOINT_SHA
   gcontainers stack restart-failed-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE SESSION RECEIPT_SHA PRIVATE_LEASE_STORE --experimental
   gcontainers stack start-local SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT PRIVATE_LEASE_STORE --experimental

@@ -32,6 +32,18 @@ type continuousWait func(context.Context, time.Duration) error
 // only verified replacements it starts. Existing durable budget and session
 // leases govern every mutation. No discovery, implicit adoption or daemon.
 func SuperviseContinuousLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping string, threshold int, interval time.Duration, emit func(ContinuousEvent) error) error {
+	return superviseContinuousLocal(ctx, s, admission, pin, store, dir, receipt, binary, mapping, "", threshold, interval, emit)
+}
+
+// ResumeContinuousLocal requires an independently retained checkpoint.
+// Review is the first observation under the same exclusive supervisor lease.
+func ResumeContinuousLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping, checkpoint string, threshold int, interval time.Duration, emit func(ContinuousEvent) error) error {
+	if !imagePattern.MatchString(checkpoint) {
+		return errors.New("exact supervisor checkpoint pin required")
+	}
+	return superviseContinuousLocal(ctx, s, admission, pin, store, dir, receipt, binary, mapping, checkpoint, threshold, interval, emit)
+}
+func superviseContinuousLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping, checkpoint string, threshold int, interval time.Duration, emit func(ContinuousEvent) error) error {
 	a, p, _, e := LoadExercise(s, admission, pin)
 	if e != nil {
 		return e
@@ -50,6 +62,7 @@ func SuperviseContinuousLocal(ctx context.Context, s Spec, admission, pin, store
 		return e
 	}
 	defer lease.close()
+	firstCheckpoint := checkpoint
 	return superviseContinuous(ctx, supervisorGeneration{dir, receipt}, p.PlanSHA256, pin, p.InstanceCount, a.SupervisorPolicy.MaxAttempts, threshold, interval,
 		func(c context.Context, g supervisorGeneration) (LocalSessionReport, error) {
 			// Revalidate the pinned admission on every observation; bind it to
@@ -61,7 +74,16 @@ func SuperviseContinuousLocal(ctx context.Context, s Spec, admission, pin, store
 			if err != nil || cp.PlanSHA256 != p.PlanSHA256 || current.SupervisorPolicy == nil || *current.SupervisorPolicy != *a.SupervisorPolicy {
 				return LocalSessionReport{RecoveryReviewRequired: true}, errors.New("supervisor admission changed")
 			}
-			v, err := manageLocalWithPolicy(c, g.dir, g.receipt, binary, localSupervisorStatus, nil, nil, nil, &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping})
+			action := localSupervisorStatus
+			if firstCheckpoint != "" {
+				action = localSupervisorRecoveryReview
+			}
+			v, err := manageLocalWithPolicy(c, g.dir, g.receipt, binary, action, nil, nil, nil, &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping, checkpointPin: firstCheckpoint})
+			if err == nil && firstCheckpoint != "" {
+				if err = validateResumeObservation(v, g.receipt, firstCheckpoint, p.InstanceCount); err == nil {
+					firstCheckpoint = ""
+				}
+			}
 			if err == nil {
 				err = lease.check()
 			}
@@ -184,4 +206,11 @@ func superviseContinuous(ctx context.Context, g supervisorGeneration, plan, admi
 			return fail(e)
 		}
 	}
+}
+
+func validateResumeObservation(v LocalSessionReport, receipt, checkpoint string, expected int) error {
+	if !imagePattern.MatchString(checkpoint) || !validSupervisorObservation(v) || v.ReceiptSHA256 != receipt || v.SupervisorCheckpointSHA256 != checkpoint || v.Expected != expected || v.Running != expected || v.Stopped != 0 {
+		return errors.New("supervisor checkpoint recovery observation refused")
+	}
+	return nil
 }
