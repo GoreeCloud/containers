@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private Linux preview package install/remove. Never run package code."""
+"""Private offline Linux preview package install/remove/exchange. Never run package code."""
 import argparse
 import ctypes
 import fcntl
@@ -18,6 +18,7 @@ FILES = ("BUILD-INFO", "LICENSE", "SHA256SUMS", "gcontainers")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 NAME = "gcontainers-preview"
+RESERVE = "gcontainers-preview-reserve"
 # Restrict the installed tree to these exact files, not runtime data.
 MODES = {"BUILD-INFO": 0o600, "LICENSE": 0o600,
          "SHA256SUMS": 0o600, "gcontainers": 0o700}
@@ -131,14 +132,18 @@ def validate(files, commit):
     return digest(sums)
 
 
-def rename_new(parent, src, dst):
+def rename_generation(parent, src, dst, flags):
     libc = ctypes.CDLL(None, use_errno=True)
     rename = libc.renameat2
     rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
                        ctypes.c_char_p, ctypes.c_uint)
     rename.restype = ctypes.c_int
-    if rename(parent, os.fsencode(src), parent, os.fsencode(dst), 1) != 0:
-        raise OSError(ctypes.get_errno(), "atomic no-replace publication refused")
+    if rename(parent, os.fsencode(src), parent, os.fsencode(dst), flags) != 0:
+        raise OSError(ctypes.get_errno(), "atomic package rename refused")
+
+
+def rename_new(parent, src, dst):
+    rename_generation(parent, src, dst, 1)  # RENAME_NOREPLACE
 
 
 def opened_install(parent, name):
@@ -170,17 +175,34 @@ def review(parent, name, commit, pin):
         raise
 
 
-def install(parent, archive, archive_pin, commit):
+def no_incomplete_operations(fd):
+    require(not any(n.startswith((".gc-install-", ".gc-retired-"))
+                    for n in os.listdir(fd)), "incomplete package evidence exists")
+
+
+def absent(fd, name):
+    try:
+        os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    raise RuntimeError("package generation already exists")
+
+
+def install(parent, archive, archive_pin, commit, active=None):
     files = package_files(archive, archive_pin)
     pin = validate(files, commit)
     fd = private_parent(parent)
     try:
-        try:
-            os.stat(NAME, dir_fd=fd, follow_symlinks=False)
-        except FileNotFoundError:
-            pass
+        name = NAME if active is None else RESERVE
+        absent(fd, name)
+        no_incomplete_operations(fd)
+        if active is None:
+            absent(fd, RESERVE)
         else:
-            raise RuntimeError("installation already exists")
+            require(active[0] != commit and active[1] != pin,
+                    "distinct package generations required")
+            old = review(fd, NAME, *active)
+            os.close(old)
         stage = ".gc-install-" + secrets.token_hex(16)
         os.mkdir(stage, 0o700, dir_fd=fd)
         # Preserve incomplete stage evidence; never recursively remove.
@@ -200,11 +222,14 @@ def install(parent, archive, archive_pin, commit):
         checked = review(fd, stage, commit, pin)
         try:
             check_parent(fd, parent)
-            rename_new(fd, stage, NAME)
+            if active is not None:
+                old = review(fd, NAME, *active)
+                os.close(old)
+            rename_new(fd, stage, name)
             os.fsync(fd)
             require(os.path.samestat(os.fstat(checked), os.stat(
-                NAME, dir_fd=fd, follow_symlinks=False)), "published directory changed")
-            again = review(fd, NAME, commit, pin)
+                name, dir_fd=fd, follow_symlinks=False)), "published directory changed")
+            again = review(fd, name, commit, pin)
             os.close(again)
             check_parent(fd, parent)
         finally:
@@ -219,6 +244,8 @@ def remove(parent, commit, pin):
     require(DIGEST.fullmatch(pin), "exact installation pin required")
     fd = private_parent(parent)
     try:
+        absent(fd, RESERVE)
+        no_incomplete_operations(fd)
         d = review(fd, NAME, commit, pin)
         retired = ".gc-retired-" + secrets.token_hex(16)
         try:
@@ -249,6 +276,76 @@ def remove(parent, commit, pin):
         os.close(fd)
 
 
+def check_pair(fd, active, reserve):
+    require(active[0] != reserve[0] and active[1] != reserve[1],
+            "distinct package generations required")
+    for commit, pin in (active, reserve):
+        require(COMMIT.fullmatch(commit) and DIGEST.fullmatch(pin),
+                "exact generation pins required")
+    a = review(fd, NAME, *active)
+    try:
+        b = review(fd, RESERVE, *reserve)
+        return a, b
+    except BaseException:
+        os.close(a)
+        raise
+
+
+def close_pair(pair):
+    for fd in pair:
+        os.close(fd)
+
+
+def check_pair_identity(fd, pair):
+    for name, opened in zip((NAME, RESERVE), pair):
+        require(os.path.samestat(os.fstat(opened), os.stat(
+            name, dir_fd=fd, follow_symlinks=False)), "generation changed")
+
+
+def exchange(parent, active, reserve):
+    # Explicit offline package operation only. Both complete trees survive.
+    fd = private_parent(parent)
+    try:
+        no_incomplete_operations(fd)
+        pair = check_pair(fd, active, reserve)
+        try:
+            check_parent(fd, parent)
+            check_pair_identity(fd, pair)
+            rename_generation(fd, NAME, RESERVE, 2)  # RENAME_EXCHANGE
+            os.fsync(fd)
+            check_pair_identity(fd, pair[::-1])
+            close_pair(check_pair(fd, reserve, active))
+            check_parent(fd, parent)
+        finally:
+            close_pair(pair)
+        print("packageExchangeVerified=true")
+        print("releaseAuthorized=false")
+    finally:
+        os.close(fd)
+
+
+def inspect(parent, first, second):
+    # Read-only classification against independently retained exact pins.
+    fd = private_parent(parent)
+    try:
+        no_incomplete_operations(fd)
+        try:
+            pair = check_pair(fd, first, second)
+            state = "first-active"
+        except (RuntimeError, OSError):
+            pair = check_pair(fd, second, first)
+            state = "second-active"
+        try:
+            check_pair_identity(fd, pair)
+            check_parent(fd, parent)
+        finally:
+            close_pair(pair)
+        print("generationState=" + state)
+        print("releaseAuthorized=false")
+    finally:
+        os.close(fd)
+
+
 def main():
     require(os.geteuid() != 0 and os.uname().sysname == "Linux"
             and os.uname().machine == "x86_64", "nonroot Linux amd64 required")
@@ -264,11 +361,28 @@ def main():
     b.add_argument("parent")
     b.add_argument("commit")
     b.add_argument("installation_sha256")
+    stage = sub.add_parser("stage-reserve")
+    for name in ("parent", "archive", "archive_sha256", "commit", "active_commit", "active_pin"):
+        stage.add_argument(name)
+    for command in ("exchange", "inspect-generations"):
+        pair = sub.add_parser(command)
+        for name in ("parent", "first_commit", "first_pin", "second_commit", "second_pin"):
+            pair.add_argument(name)
     args = parser.parse_args()
     if args.action == "install":
         install(args.parent, args.archive, args.archive_sha256, args.commit)
-    else:
+    elif args.action == "remove":
         remove(args.parent, args.commit, args.installation_sha256)
+    elif args.action == "stage-reserve":
+        install(args.parent, args.archive, args.archive_sha256, args.commit,
+                (args.active_commit, args.active_pin))
+    else:
+        first = (args.first_commit, args.first_pin)
+        second = (args.second_commit, args.second_pin)
+        if args.action == "exchange":
+            exchange(args.parent, first, second)
+        else:
+            inspect(args.parent, first, second)
 
 
 if __name__ == "__main__":
