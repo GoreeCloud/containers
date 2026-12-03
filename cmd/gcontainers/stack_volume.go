@@ -14,6 +14,27 @@ import (
 )
 
 func stackVolume(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "recover-volume-use" {
+		if len(args) != 7 || args[6] != "--experimental" {
+			return errors.New("usage: stack recover-volume-use STORE RUN USE_INTENT_SHA CLEANUP_SHA FINAL_SHA --experimental")
+		}
+		binary, e := exec.LookPath("runc")
+		if e != nil {
+			return e
+		}
+		binary, e = filepath.Abs(binary)
+		if e != nil {
+			return e
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		r, e := engine.RecoverVolumeExercise(ctx, args[1], args[2], args[3], args[4], args[5], binary)
+		if err := json.NewEncoder(out).Encode(r); err != nil {
+			return err
+		}
+		return e
+	}
+
 	if len(args) > 0 && args[0] == "exercise-volume-target" {
 		if len(args) != 14 || args[13] != "--experimental" {
 			return errors.New("usage: stack exercise-volume-target (see help)")
