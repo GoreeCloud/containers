@@ -14,6 +14,19 @@ import (
 )
 
 func stackVolume(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "review-interrupted-volume-use" {
+		if len(args) != 4 {
+			return errors.New("usage: stack review-interrupted-volume-use STORE RUN USE_INTENT_SHA")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		r, e := volume.ReviewInterruptedUse(ctx, args[1], args[2], args[3])
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(r)
+	}
+
 	if len(args) > 0 && args[0] == "recover-volume-use" {
 		if len(args) != 7 || args[6] != "--experimental" {
 			return errors.New("usage: stack recover-volume-use STORE RUN USE_INTENT_SHA CLEANUP_SHA FINAL_SHA --experimental")
