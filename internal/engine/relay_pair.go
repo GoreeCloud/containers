@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,6 +18,8 @@ import (
 
 	"github.com/GoreeCloud/containers/internal/bundle"
 )
+
+var relayServiceName = regexp.MustCompile("^[a-z][a-z0-9-]{0,30}$")
 
 const pairRequest = "goreecloud-private-peer-request"
 const pairResponse = "goreecloud-private-peer-response"
@@ -29,7 +33,23 @@ type PairRelayReport struct {
 	SeparateNamespacesVerified bool `json:"separateNamespacesVerified"`
 	DeploymentAuthorized       bool `json:"deploymentAuthorized"`
 }
+type PolicyRelayEndpoint struct {
+	Alias   string
+	Port    int
+	Service string
+}
+
+func (p PolicyRelayEndpoint) valid() bool {
+	ip, e := netip.ParseAddr(p.Alias)
+	if e != nil || !ip.Is4() || p.Port < 1024 || p.Port > 65535 || p.Port == 1053 || len(p.Service) < 1 || len(p.Service) > 31 {
+		return false
+	}
+	a := ip.As4()
+	return a[0] == 127 && a[1] == 77 && a[2] == 0 && a[3] >= 1 && a[3] <= 32 && relayServiceName.MatchString(p.Service)
+}
+
 type pairInput struct {
+	Route                                        *PolicyRelayEndpoint `json:",omitempty"`
 	Role, HostUser, HostNet, GuestUser, GuestNet string
 	CallerUID, CallerGID                         int
 }
@@ -39,7 +59,7 @@ type pairEndpoint struct {
 	check func() error
 }
 
-func (e *Engine) pairEndpoint(ctx context.Context, b InstanceBinding, role string) (v pairEndpoint, err error) {
+func (e *Engine) pairEndpoint(ctx context.Context, b InstanceBinding, role string, route *PolicyRelayEndpoint) (v pairEndpoint, err error) {
 	defer func() {
 		if err != nil {
 			for _, f := range v.files {
@@ -60,6 +80,7 @@ func (e *Engine) pairEndpoint(ctx context.Context, b InstanceBinding, role strin
 	}
 	p := "/proc/" + strconv.FormatInt(state.PID, 10)
 	v.input.Role = role
+	v.input.Route = route
 	v.input.CallerUID = os.Geteuid()
 	v.input.CallerGID = os.Getegid()
 	var host, guest []string
@@ -129,7 +150,11 @@ func (e *Engine) pairEndpoint(ctx context.Context, b InstanceBinding, role strin
 			if err != nil {
 				return err
 			}
-			inode, err := parseLoopbackListener(raw, 15432)
+			port := 15432
+			if route != nil {
+				port = route.Port
+			}
+			inode, err := parseLoopbackListener(raw, port)
 			if err != nil || inode == 0 {
 				return errors.New("exact target listener required")
 			}
@@ -146,6 +171,18 @@ func (e *Engine) pairEndpoint(ctx context.Context, b InstanceBinding, role strin
 // RelayPairPreview proves a fixed, bounded exchange between two separately
 // confined native guests. No routing table, DNS, host listener or generic proxy.
 func (e *Engine) RelayPairPreview(ctx context.Context, source, target InstanceBinding, helperPin string) (r PairRelayReport, err error) {
+	return e.relayPair(ctx, source, target, helperPin, nil)
+}
+
+// RelayPolicyPairPreview is restricted to the caller's already validated
+// single-edge fixture. It does not authorize a route or a Stack by itself.
+func (e *Engine) RelayPolicyPairPreview(ctx context.Context, source, target InstanceBinding, helperPin string, route PolicyRelayEndpoint) (PairRelayReport, error) {
+	if !route.valid() {
+		return PairRelayReport{}, errors.New("invalid isolated policy relay endpoint")
+	}
+	return e.relayPair(ctx, source, target, helperPin, &route)
+}
+func (e *Engine) relayPair(ctx context.Context, source, target InstanceBinding, helperPin string, route *PolicyRelayEndpoint) (r PairRelayReport, err error) {
 	if ctx == nil || os.Geteuid() == 0 || !e.lockMutations || source.ID == target.ID || source.Bundle == target.Bundle {
 		return r, errors.New("distinct nonroot reviewed guests required")
 	}
@@ -155,7 +192,7 @@ func (e *Engine) RelayPairPreview(ctx context.Context, source, target InstanceBi
 	}
 	err = e.mutate(ctx, first, func() error {
 		return e.mutate(ctx, second, func() error {
-			a, err := e.pairEndpoint(ctx, source, "client")
+			a, err := e.pairEndpoint(ctx, source, "client", route)
 			if err != nil {
 				return err
 			}
@@ -164,7 +201,7 @@ func (e *Engine) RelayPairPreview(ctx context.Context, source, target InstanceBi
 					f.Close()
 				}
 			}()
-			b, err := e.pairEndpoint(ctx, target, "server")
+			b, err := e.pairEndpoint(ctx, target, "server", route)
 			if err != nil {
 				return err
 			}
@@ -244,7 +281,12 @@ func (e *Engine) RelayPairPreview(ctx context.Context, source, target InstanceBi
 				cancel()
 			}
 			two := <-done
-			if one != nil || two != nil || xo.truncated || yo.truncated || string(xo.data) != "client-acknowledged\n" || string(yo.data) != "server-exchanged\n" {
+			clientEvidence, serverEvidence := "client-acknowledged\n", "server-exchanged\n"
+			if route != nil {
+				clientEvidence = "client-stream-complete\n"
+				serverEvidence = "server-stream-complete\n"
+			}
+			if one != nil || two != nil || xo.truncated || yo.truncated || string(xo.data) != clientEvidence || string(yo.data) != serverEvidence {
 				return errors.New("bounded peer exchange failed")
 			}
 			if err = a.check(); err != nil {
@@ -253,7 +295,7 @@ func (e *Engine) RelayPairPreview(ctx context.Context, source, target InstanceBi
 			if err = b.check(); err != nil {
 				return err
 			}
-			r = PairRelayReport{true, true, true, true, false}
+			r = PairRelayReport{true, true, route == nil, true, false}
 			return nil
 		})
 	})
@@ -339,6 +381,12 @@ func RunRelayPairChild(in io.Reader, out io.Writer) error {
 	deadline := time.Now().Add(8 * time.Second)
 	if e = channel.SetDeadline(deadline); e != nil {
 		return e
+	}
+	if p.Route != nil {
+		if !p.Route.valid() {
+			return errors.New("invalid child route")
+		}
+		return runPolicyRelayChild(p, channel.(*net.UnixConn), deadline, out)
 	}
 	if p.Role == "server" {
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
