@@ -47,7 +47,12 @@ func (p HealthRequest) expectation() (health.HTTPExpectation, error) {
 }
 
 func pinnedNSHelper(pin string) (*os.File, error) {
-	const path = "/usr/bin/nsenter"
+	return pinnedNamespaceTool("/usr/bin/nsenter", pin)
+}
+func pinnedNamespaceTool(path, pin string) (*os.File, error) {
+	if path != "/usr/bin/nsenter" && path != "/usr/bin/unshare" {
+		return nil, errors.New("unsupported namespace tool")
+	}
 	for _, dir := range []string{"/", "/usr", "/usr/bin"} {
 		st, e := os.Lstat(dir)
 		if e != nil || !st.IsDir() || st.Mode().Perm()&0022 != 0 {

@@ -3,7 +3,7 @@
 # No service cutover, package installation, port, host mount or privilege escalation.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --active-health || "$2" == --health-order || "$2" == --oom-restart || "$2" == --policy-restart || "$2" == --catalog-lifecycle || "$2" == --catalog-auth-lifecycle || "$2" == --volume-lifecycle ) ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --active-health || "$2" == --health-order || "$2" == --oom-restart || "$2" == --policy-restart || "$2" == --catalog-lifecycle || "$2" == --catalog-auth-lifecycle || "$2" == --volume-lifecycle || "$2" == --delegated-volume-lifecycle ) ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")"
 w="$PWD"
 [[ "$w" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && ! -L "$w" && "$(stat -c %u "$w")" == "$(id -u)" && "$(stat -c %a "$w")" == 700 ]]
@@ -70,6 +70,11 @@ s["linux"]["resources"]={"cpu":{"quota":50000,"period":100000},"memory":{"limit"
 with open(sys.argv[1],'w') as f:json.dump(s,f)
 PY
 export GC_REQUIRE_STAGING_SCOPE=1 GC_VPS_STACK_WORKSPACE="$w"
+if [[ "${2:-}" == --delegated-volume-lifecycle ]];then
+ bash "$w/delegated-volume-exercise-smoke.sh" --execute
+ echo VPS_DELEGATED_VOLUME_CANARY_PASS
+ exit 0
+fi
 if [[ "${2:-}" == --volume-lifecycle ]];then
  bash "$w/volume-exercise-smoke.sh" --execute
  echo VPS_RESERVED_VOLUME_CANARY_PASS

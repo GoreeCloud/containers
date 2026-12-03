@@ -35,8 +35,9 @@ func stackVolume(args []string, out io.Writer) error {
 		return e
 	}
 
-	if len(args) > 0 && args[0] == "exercise-volume-target" {
-		if len(args) != 14 || args[13] != "--experimental" {
+	if len(args) > 0 && (args[0] == "exercise-volume-target" || args[0] == "exercise-delegated-volume-target") {
+		delegated := args[0] == "exercise-delegated-volume-target"
+		if (!delegated && (len(args) != 14 || args[13] != "--experimental")) || (delegated && (len(args) != 15 || args[14] != "--experimental")) {
 			return errors.New("usage: stack exercise-volume-target (see help)")
 		}
 		s, e := stack.Load(args[1])
@@ -56,7 +57,13 @@ func stackVolume(args []string, out io.Writer) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		r, e := engine.RunReservedVolumeExercise(ctx, volume.UseContract{Store: args[4], VolumeID: args[5], ReservationSHA256: args[6], InstanceID: args[3], PlanSHA256: args[2], Target: args[7], Mode: args[8], FinalSHA256: args[9]}, args[10], args[11], args[12], binary)
+		c := volume.UseContract{Store: args[4], VolumeID: args[5], ReservationSHA256: args[6], InstanceID: args[3], PlanSHA256: args[2], Target: args[7], Mode: args[8], FinalSHA256: args[9]}
+		var r engine.VolumeExerciseReport
+		if delegated {
+			r, e = engine.RunDelegatedVolumeFixture(ctx, c, args[10], args[11], args[12], binary, args[13])
+		} else {
+			r, e = engine.RunReservedVolumeExercise(ctx, c, args[10], args[11], args[12], binary)
+		}
 		if err := json.NewEncoder(out).Encode(r); err != nil {
 			return err
 		}

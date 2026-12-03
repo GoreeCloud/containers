@@ -18,6 +18,7 @@ import (
 type volumeUseDescriptor struct {
 	ID, State, Bundle, SnapshotSHA256, ConfigSHA256, BootSHA256, ReservationSHA256, FinalSHA256 string
 	StateDevice, StateInode                                                                     uint64
+	OwnershipHelperSHA256                                                                       string `json:",omitempty"`
 }
 type volumeRuntimeCleanup struct {
 	UseSHA256 string
@@ -87,6 +88,9 @@ func RecoverVolumeExercise(ctx context.Context, store, run, usePin, cleanupPin, 
 		var d volumeUseDescriptor
 		if e = pinnedVolumeEvidence(root, "use.json", c.UseSHA256, &d); e != nil {
 			return e
+		}
+		if d.OwnershipHelperSHA256 != "" {
+			return errors.New("delegated fixture requires separate ownership recovery review")
 		}
 		var cleaned volumeRuntimeCleanup
 		if e = pinnedVolumeEvidence(root, "runtime-cleanup.json", cleanupPin, &cleaned); e != nil {
