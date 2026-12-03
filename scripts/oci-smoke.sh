@@ -13,7 +13,10 @@ echo "Private fixture directory: $workspace"
 mkdir -m 700 "$workspace/runtime" "$workspace/bundle"
 mkdir -p "$workspace/bundle/rootfs"/{bin,dev/pts,proc}
 export XDG_RUNTIME_DIR="$workspace/runtime"
-go build -o "$workspace/gcontainers" ./cmd/gcontainers
+# Namespace relay helpers require pure-Go all-thread capability removal.
+CGO_ENABLED=0 go build -o "$workspace/gcontainers" ./cmd/gcontainers
+go version -m "$workspace/gcontainers" > "$workspace/build-info.txt"
+grep -Fxq $'\tbuild\tCGO_ENABLED=0' "$workspace/build-info.txt"
 export PATH=/usr/local/bin:/usr/bin:/bin
 gcc -static -O2 -Wall -Wextra -Werror scripts/fixtures/oci-smoke-guest.c -o "$workspace/bundle/rootfs/bin/probe"
 python3 - "$workspace/bundle/config.json" <<'PY'
