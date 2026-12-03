@@ -171,6 +171,9 @@ func (e *Engine) call(ctx context.Context, op string, args ...string) ([]byte, e
 }
 
 func (e *Engine) callWithResources(ctx context.Context, resources *bundle.Resources, op string, args ...string) ([]byte, error) {
+	return e.callWithJournalBinding(ctx, resources, nil, op, args...)
+}
+func (e *Engine) callWithJournalBinding(ctx context.Context, resources *bundle.Resources, binding *InstanceBinding, op string, args ...string) ([]byte, error) {
 	argv := append([]string{"--root", e.StateRoot, op}, args...)
 	if e.lockMutations && journalOp(op) {
 		if len(args) == 0 {
@@ -205,7 +208,7 @@ func (e *Engine) callWithResources(ctx context.Context, resources *bundle.Resour
 				}
 			}
 		}
-		return RunJournaledMutation(ctx, e.StateRoot, id, op, func() ([]byte, error) {
+		return runJournaledMutation(ctx, e.StateRoot, id, op, binding, func() ([]byte, error) {
 			var deletionRoot *os.Root
 			var deletionIdentity os.FileInfo
 			if op == "delete" {
@@ -217,6 +220,12 @@ func (e *Engine) callWithResources(ctx context.Context, resources *bundle.Resour
 				defer deletionRoot.Close()
 			}
 
+			if binding != nil {
+				state, got, err := e.boundState(ctx, id, binding.Bundle)
+				if err != nil || state.Status != "running" || !sameBinding(*binding, got, "running") {
+					return nil, errors.New("bound stop generation changed after durable intent")
+				}
+			}
 			result, err := e.Runner.Run(ctx, e.Binary, argv...)
 			if err != nil {
 				return nil, err
