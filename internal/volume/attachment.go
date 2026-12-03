@@ -66,6 +66,9 @@ type AttachmentReview struct {
 }
 
 func requireNoAttachment(r *os.Root) error {
+	if e := requireNoAttachmentUse(r); e != nil {
+		return e
+	}
 	if _, e := r.Lstat(attachmentMarker); !os.IsNotExist(e) {
 		return errors.New("volume attachment reservation exists or is uncertain; review required")
 	}
@@ -282,6 +285,9 @@ func reviewAttachment(ctx context.Context, store, pin string, cancel bool, want 
 		return empty, e
 	}
 	defer guard.Close()
+	if e = requireNoAttachmentUse(r); e != nil {
+		return empty, e
+	}
 	rec, before, e := readAttachment(r, pin)
 	if e != nil {
 		return empty, e
