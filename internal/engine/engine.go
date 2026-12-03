@@ -221,7 +221,15 @@ func (e *Engine) callWithJournalBinding(ctx context.Context, resources *bundle.R
 			}
 			creation = &v
 		}
-		return runJournaledMutationWithCreate(ctx, e.StateRoot, id, op, binding, creation, func() ([]byte, error) {
+		var group *stopCgroupIntent
+		if _, real := e.Runner.(guardedRuntimeRunner); real && scoped && binding != nil && op == "kill" {
+			v, err := captureStopCgroup(ctx, *binding)
+			if err != nil {
+				return nil, err
+			}
+			group = &v
+		}
+		return runJournaledMutationWithEvidence(ctx, e.StateRoot, id, op, binding, creation, group, func() ([]byte, error) {
 			if creation != nil {
 				now, err := captureCreateIntent(ctx, e.StateRoot, id, creation.Bundle, true)
 				if err != nil || now != *creation {
@@ -243,6 +251,12 @@ func (e *Engine) callWithJournalBinding(ctx context.Context, resources *bundle.R
 				state, got, err := e.boundState(ctx, id, binding.Bundle)
 				if err != nil || state.Status != "running" || !sameBinding(*binding, got, "running") {
 					return nil, errors.New("bound stop generation changed after durable intent")
+				}
+				if group != nil {
+					v, err := captureStopCgroup(ctx, *binding)
+					if err != nil || v != *group {
+						return nil, errors.New("bound stop cgroup changed after durable intent")
+					}
 				}
 			}
 			result, err := e.Runner.Run(ctx, e.Binary, argv...)

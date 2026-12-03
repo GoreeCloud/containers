@@ -13,13 +13,16 @@ import (
 // BoundStopReview exposes only local evidence classifications; it is not
 // permission to delete a container or clear a journal.
 type BoundStopReview struct {
-	ReadOnly                bool `json:"readOnly"`
-	OriginalBindingRecorded bool `json:"originalBindingRecorded"`
-	StoppedMetadataVerified bool `json:"stoppedMetadataVerified"`
-	OriginalProcessAbsent   bool `json:"originalProcessAbsent"`
-	RecoveryRequired        bool `json:"recoveryRequired"`
-	RecoveryAuthorized      bool `json:"recoveryAuthorized"`
-	JournalCleared          bool `json:"journalCleared"`
+	ReadOnly                 bool `json:"readOnly"`
+	OriginalBindingRecorded  bool `json:"originalBindingRecorded"`
+	StoppedMetadataVerified  bool `json:"stoppedMetadataVerified"`
+	OriginalProcessAbsent    bool `json:"originalProcessAbsent"`
+	OriginalCgroupRecorded   bool `json:"originalCgroupRecorded"`
+	OriginalCgroupEmpty      bool `json:"originalCgroupEmpty"`
+	OriginalCgroupPathAbsent bool `json:"originalCgroupPathAbsent"`
+	RecoveryRequired         bool `json:"recoveryRequired"`
+	RecoveryAuthorized       bool `json:"recoveryAuthorized"`
+	JournalCleared           bool `json:"journalCleared"`
 }
 
 func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (r BoundStopReview, err error) {
@@ -50,11 +53,22 @@ func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (r BoundSt
 		if err = pinnedVolumeEvidence(root, name, pin, &record); err != nil {
 			return err
 		}
-		if !validJournalRecord(record, id) || record.Version != 2 {
+		if !validJournalRecord(record, id) || (record.Version != 2 && record.Version != 4) {
 			return errors.New("original bound-stop journal required; legacy journal remains unresolved")
 		}
 		r.OriginalBindingRecorded = true
 		b := *record.Binding
+		var group *os.Root
+		if record.Cgroup != nil {
+			group, err = kernelCgroupRoot()
+			if err != nil {
+				return err
+			}
+			defer group.Close()
+			r.OriginalCgroupRecorded = true
+		}
+		var observation groupObservation
+
 		check := func() error {
 			if err := verifyRuntimeDirectories(root, e.StateRoot, before, "journal", j); err != nil {
 				return err
@@ -66,7 +80,7 @@ func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (r BoundSt
 			if err := pinnedVolumeEvidence(root, name, pin, &again); err != nil {
 				return err
 			}
-			if !validJournalRecord(again, id) || again.Version != 2 || *again.Binding != b {
+			if !validJournalRecord(again, id) || again.Version != record.Version || *again.Binding != b || !sameStopGroup(again.Cgroup, record.Cgroup) {
 				return errors.New("bound journal changed")
 			}
 			state, got, err := e.boundState(ctx, id, b.Bundle)
@@ -99,8 +113,21 @@ func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (r BoundSt
 			}
 			return ctx.Err()
 		}
-		if err = check(); err != nil {
-			return err
+		for n := 0; n < 2; n++ {
+			if err = check(); err != nil {
+				return err
+			}
+			if group != nil {
+				value, err := reviewStopGroup(group, id, *record.Cgroup)
+				if err != nil {
+					return err
+				}
+				if n == 0 {
+					observation = value
+				} else if value != observation {
+					return errors.New("cgroup observation changed")
+				}
+			}
 		}
 		if err = check(); err != nil {
 			return err
@@ -113,7 +140,16 @@ func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (r BoundSt
 		}
 		r.StoppedMetadataVerified = true
 		r.OriginalProcessAbsent = true
+		r.OriginalCgroupEmpty = observation == groupEmpty
+		r.OriginalCgroupPathAbsent = observation == groupPathAbsent
 		return ctx.Err()
 	})
 	return r, err
+}
+
+func sameStopGroup(a, b *stopCgroupIntent) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
