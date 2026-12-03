@@ -208,7 +208,34 @@ func (e *Engine) callWithJournalBinding(ctx context.Context, resources *bundle.R
 				}
 			}
 		}
-		return runJournaledMutation(ctx, e.StateRoot, id, op, binding, func() ([]byte, error) {
+		var creation *createIntent
+		// Only real runc create operations acquire this extra evidence. Mock
+		// runners retain their original contract; crun has not been qualified.
+		if _, real := e.Runner.(guardedRuntimeRunner); real && op == "create" && filepath.Base(e.Binary) == "runc" {
+			if len(args) != 3 || args[0] != "--bundle" {
+				return nil, errors.New("exact create arguments required")
+			}
+			v, err := captureCreateIntent(ctx, e.StateRoot, id, args[1], true)
+			if err != nil {
+				return nil, err
+			}
+			creation = &v
+		}
+		var group *stopCgroupIntent
+		if _, real := e.Runner.(guardedRuntimeRunner); real && scoped && binding != nil && op == "kill" {
+			v, err := captureStopCgroup(ctx, *binding)
+			if err != nil {
+				return nil, err
+			}
+			group = &v
+		}
+		return runJournaledMutationWithEvidence(ctx, e.StateRoot, id, op, binding, creation, group, func() ([]byte, error) {
+			if creation != nil {
+				now, err := captureCreateIntent(ctx, e.StateRoot, id, creation.Bundle, true)
+				if err != nil || now != *creation {
+					return nil, errors.New("create intent identity changed after durable journal")
+				}
+			}
 			var deletionRoot *os.Root
 			var deletionIdentity os.FileInfo
 			if op == "delete" {
@@ -224,6 +251,12 @@ func (e *Engine) callWithJournalBinding(ctx context.Context, resources *bundle.R
 				state, got, err := e.boundState(ctx, id, binding.Bundle)
 				if err != nil || state.Status != "running" || !sameBinding(*binding, got, "running") {
 					return nil, errors.New("bound stop generation changed after durable intent")
+				}
+				if group != nil {
+					v, err := captureStopCgroup(ctx, *binding)
+					if err != nil || v != *group {
+						return nil, errors.New("bound stop cgroup changed after durable intent")
+					}
 				}
 			}
 			result, err := e.Runner.Run(ctx, e.Binary, argv...)

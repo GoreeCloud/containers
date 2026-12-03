@@ -26,10 +26,12 @@ type PendingMutation struct {
 }
 
 type journalRecord struct {
-	Version   int              `json:"version"`
-	ID        string           `json:"id"`
-	Operation string           `json:"operation"`
-	Binding   *InstanceBinding `json:"binding,omitempty"`
+	Version   int               `json:"version"`
+	ID        string            `json:"id"`
+	Operation string            `json:"operation"`
+	Binding   *InstanceBinding  `json:"binding,omitempty"`
+	Create    *createIntent     `json:"create,omitempty"`
+	Cgroup    *stopCgroupIntent `json:"cgroup,omitempty"`
 }
 
 func journalRoot(stateRoot string) (*os.Root, error) {
@@ -76,6 +78,12 @@ func RunJournaledMutation(ctx context.Context, stateRoot, id, op string, action 
 	return runJournaledMutation(ctx, stateRoot, id, op, nil, action)
 }
 func runJournaledMutation(ctx context.Context, stateRoot, id, op string, binding *InstanceBinding, action func() ([]byte, error)) ([]byte, error) {
+	return runJournaledMutationWithCreate(ctx, stateRoot, id, op, binding, nil, action)
+}
+func runJournaledMutationWithCreate(ctx context.Context, stateRoot, id, op string, binding *InstanceBinding, create *createIntent, action func() ([]byte, error)) ([]byte, error) {
+	return runJournaledMutationWithEvidence(ctx, stateRoot, id, op, binding, create, nil, action)
+}
+func runJournaledMutationWithEvidence(ctx context.Context, stateRoot, id, op string, binding *InstanceBinding, create *createIntent, cgroup *stopCgroupIntent, action func() ([]byte, error)) ([]byte, error) {
 	if ctx == nil || action == nil {
 		return nil, errors.New("context and action required")
 	}
@@ -110,6 +118,14 @@ func runJournaledMutation(ctx context.Context, stateRoot, id, op string, binding
 	if binding != nil {
 		record.Version = 2
 		record.Binding = binding
+	}
+	if create != nil {
+		record.Version = 3
+		record.Create = create
+	}
+	if cgroup != nil {
+		record.Version = 4
+		record.Cgroup = cgroup
 	}
 	if !validJournalRecord(record, id) {
 		return nil, errors.New("invalid bound journal record")
@@ -293,7 +309,7 @@ func ReadPendingMutation(ctx context.Context, stateRoot, id string) (PendingMuta
 			return empty, errors.New("invalid legacy journal fields")
 		}
 	}
-	if parsed.Version == 2 {
+	if parsed.Version == 2 || parsed.Version == 3 || parsed.Version == 4 {
 		canonical, e := json.Marshal(parsed)
 		if e != nil || !bytes.Equal(raw, canonical) {
 			return empty, errors.New("noncanonical bound journal")
@@ -310,8 +326,11 @@ func validJournalRecord(r journalRecord, id string) bool {
 		return false
 	}
 	if r.Version == 1 {
-		return r.Binding == nil
+		return r.Binding == nil && r.Create == nil && r.Cgroup == nil
+	}
+	if r.Version == 3 {
+		return r.Operation == "create" && r.Binding == nil && r.Cgroup == nil && validCreateIntent(r.Create)
 	}
 	b := r.Binding
-	return r.Version == 2 && r.Operation == "kill" && b != nil && b.ID == id && b.MetadataInode > 0 && b.ProcessPID > 1 && filepath.IsAbs(b.Bundle) && filepath.Clean(b.Bundle) == b.Bundle && len(b.Bundle) <= 4096 && helperDigestPattern.MatchString(b.BootSHA256) && helperDigestPattern.MatchString(b.ProcessSHA256)
+	return (r.Version == 2 && r.Cgroup == nil || r.Version == 4 && validStopCgroup(r.Cgroup, id)) && r.Create == nil && r.Operation == "kill" && b != nil && b.ID == id && b.MetadataInode > 0 && b.ProcessPID > 1 && filepath.IsAbs(b.Bundle) && filepath.Clean(b.Bundle) == b.Bundle && len(b.Bundle) <= 4096 && helperDigestPattern.MatchString(b.BootSHA256) && helperDigestPattern.MatchString(b.ProcessSHA256)
 }
