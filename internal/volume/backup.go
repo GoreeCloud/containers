@@ -97,6 +97,9 @@ func (r cancellablePayloadReader) Read(p []byte) (int, error) {
 // covers normalized private modes, relative names, lengths and bytes. Never
 // follow links, cross open-file mount boundaries or copy extended metadata.
 func copyPayload(ctx context.Context, src, dst *os.Root) (BackupReport, error) {
+	return copyPayloadWithSync(ctx, src, dst, false)
+}
+func copyPayloadWithSync(ctx context.Context, src, dst *os.Root, syncSource bool) (BackupReport, error) {
 	var report BackupReport
 	sm, e := rootMount(src)
 	if e != nil {
@@ -165,6 +168,9 @@ func copyPayload(ctx context.Context, src, dst *os.Root) (BackupReport, error) {
 				return errors.New("volume directory changed during copy")
 			}
 			if dst == nil {
+				if syncSource {
+					return f.Sync()
+				}
 				return nil
 			}
 			d, e := dst.Open(rel)
@@ -218,6 +224,11 @@ func copyPayload(ctx context.Context, src, dst *os.Root) (BackupReport, error) {
 			}
 		}
 
+		if syncSource {
+			if e = in.Sync(); e != nil {
+				return e
+			}
+		}
 		after, e := in.Stat()
 		if e != nil || !samePayload(info, after) {
 			return errors.New("volume file changed during copy")

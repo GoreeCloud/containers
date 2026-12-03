@@ -61,6 +61,9 @@ func exportAttachment(ctx context.Context, store, pin, instance, plan, parent, n
 	if e != nil || count >= MaxVolumes {
 		return empty, errors.New("export destination unavailable or full")
 	}
+	if e = requireNoAttachmentUse(source); e != nil {
+		return empty, e
+	}
 	rec, marker, e := readAttachment(source, pin)
 	if e != nil {
 		return empty, e
