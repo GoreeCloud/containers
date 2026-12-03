@@ -9,6 +9,15 @@
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <unistd.h>
+/* PID 1 ignores default termination signals; install explicit finite exits. */
+static void expire(int n) { (void)n; _exit(40); }
+static void stop(int n) { (void)n; _exit(0); }
+static int install_handlers(void) {
+ struct sigaction a={.sa_handler=expire};
+ if(sigemptyset(&a.sa_mask)||sigaction(SIGALRM,&a,0))return -1;
+ a.sa_handler=stop;
+ return sigaction(SIGTERM,&a,0);
+}
 static const unsigned char req[]={0,1,2,0xfe,0xff,0,5};
 static const unsigned char resp[]={0xff,0x80,0,0x12,0x34};
 static int exact(int fd,const unsigned char *s,size_t n){
@@ -38,6 +47,7 @@ int main(int argc,char **argv){
  struct __user_cap_header_struct h={_LINUX_CAPABILITY_VERSION_3,0};struct __user_cap_data_struct c[2]={0};
  if(syscall(SYS_capget,&h,c))return 2;
  for(int i=0;i<2;i++)if(c[i].effective||c[i].permitted||c[i].inheritable)return 3;
+ if(install_handlers())return 19;
  alarm(30);
  struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(15435),.sin_addr={.s_addr=htonl(INADDR_LOOPBACK)}};
  int fd=socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);if(fd<0)return 4;

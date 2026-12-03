@@ -10,10 +10,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
 )
+
+var relayFixtureWorkspace = regexp.MustCompile(`^gcontainers-smoke\.[A-Za-z0-9]{8}$`)
+
+// Keep the exact fixed pair restriction; policy fixtures additionally bind IDs
+// to the private workspace generation. Other callers retain the legacy pair.
+func relayFixturePairMatches(parent, sourceID, targetID string, policy bool) bool {
+	if !relayFixtureWorkspace.MatchString(filepath.Base(parent)) {
+		return false
+	}
+	client, server := "gc-pair-client", "gc-pair-server"
+	if policy {
+		suffix := strings.ToLower(strings.TrimPrefix(filepath.Base(parent), "gcontainers-smoke."))
+		client += "-" + suffix
+		server += "-" + suffix
+	}
+	return sourceID == client && targetID == server
+}
 
 func relayPair(args []string, out io.Writer) error {
 	return relayPairWithPolicy(args, out, false)
@@ -39,7 +57,7 @@ func relayPairWithPolicy(args []string, out io.Writer, policy bool) error {
 			return errors.New("exact fixture paths required")
 		}
 	}
-	if args[0] != "gc-pair-client" || args[2] != "gc-pair-server" || args[1] != filepath.Join(parent, "client") || args[3] != filepath.Join(parent, "bundle") {
+	if !relayFixturePairMatches(parent, args[0], args[2], policy) || args[1] != filepath.Join(parent, "client") || args[3] != filepath.Join(parent, "bundle") {
 		return errors.New("fixed synthetic pair required")
 	}
 	for _, p := range []string{parent, base, args[1], args[3]} {
@@ -84,7 +102,7 @@ func relayPairWithPolicy(args []string, out io.Writer, policy bool) error {
 	}
 	var r engine.PairRelayReport
 	if policy {
-		// Exactly two logical services mapped to the fixed synthetic runtime IDs.
+		// Exactly two logical services mapped to the exact workspace-bound synthetic runtime IDs.
 		// Independent policy/network/discovery/relay pins bind the selected route.
 		s, e := stack.Load(args[5])
 		if e != nil {
