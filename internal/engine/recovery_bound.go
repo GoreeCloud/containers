@@ -132,6 +132,14 @@ func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (r BoundSt
 		if err = check(); err != nil {
 			return err
 		}
+		// The final runtime-state check can take time. Re-observe the
+		// original cgroup after it rather than returning an older sample.
+		if group != nil {
+			value, e := reviewStopGroup(group, id, *record.Cgroup)
+			if e != nil || value != observation {
+				return errors.New("final cgroup observation changed or unavailable")
+			}
+		}
 		if err = verifyRuntimeDirectories(root, e.StateRoot, before, "journal", j); err != nil {
 			return err
 		}
