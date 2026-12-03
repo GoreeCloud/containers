@@ -2,7 +2,7 @@
 # Fixed two-OCI-guest finite proof; no host network configuration.
 set -euo pipefail
 umask 077
-[[ "$#" == 1 && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && "$2" == --two-connections ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 runc=/usr/local/bin/runc
 printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e "$runc" | sha256sum -c -
@@ -14,7 +14,9 @@ trap 'echo "Incomplete pair fixture: retain private evidence; no forced cleanup"
 export PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$w/runtime"
 gc="$w/gcontainers"
 cp -a "$w/bundle" "$w/client"
-gcc -static -O2 -Wall -Wextra -Werror scripts/fixtures/oci-policy-relay-guest.c -o "$w/bundle/rootfs/bin/probe"
+flags=(); extra=(); count=1
+if [[ "$#" == 2 ]];then flags=(-DGC_TWO_CONNECTIONS);extra=(--two-connections);count=2;fi
+gcc -static -O2 -Wall -Wextra -Werror "${flags[@]}" scripts/fixtures/oci-policy-relay-guest.c -o "$w/bundle/rootfs/bin/probe"
 cp "$w/bundle/rootfs/bin/probe" "$w/client/rootfs/bin/probe"
 python3 -I - "$w" <<'PYPAIR'
 import json,pathlib,sys
@@ -48,11 +50,12 @@ sleep .3
 helper=sha256:3354ee6a84a0c7b0a7d99fbe33333bc8e22749a29301fe5ffbfb99cc660271f2
 printf '%s  %s\n' "${helper#sha256:}" /usr/bin/nsenter | sha256sum -c -
 if "$gc" relay-policy-pair-preview gc-pair-client "$w/client" gc-pair-server "$w/bundle" "$helper" "$w/stack.json" "$w/policy.json" "$pin" "$network" "$discovery" "sha256:$(printf '%064d' 0)" --experimental;then exit 1;fi
-"$gc" relay-policy-pair-preview gc-pair-client "$w/client" gc-pair-server "$w/bundle" "$helper" "$w/stack.json" "$w/policy.json" "$pin" "$network" "$discovery" "$relay" --experimental > "$w/relay.json"
-python3 -I - "$w/relay.json" <<'PYREPORT'
+"$gc" relay-policy-pair-preview gc-pair-client "$w/client" gc-pair-server "$w/bundle" "$helper" "$w/stack.json" "$w/policy.json" "$pin" "$network" "$discovery" "$relay" "${extra[@]}" --experimental > "$w/relay.json"
+python3 -I - "$w/relay.json" "$count" <<'PYREPORT'
 import json,sys
 r=json.load(open(sys.argv[1]));assert r["policyRouteVerified"] and r["requestDelivered"] and r["responseDelivered"] and r["separateNamespacesVerified"] and not r["deploymentAuthorized"] and not r["clientAcknowledged"]
-print("POLICY_NATIVE_TCP_DNS_PASS")
+assert r["connectionsCompleted"]==int(sys.argv[2])
+print("POLICY_NATIVE_TCP_DNS_PASS",r["connectionsCompleted"])
 PYREPORT
 for role in client server;do
  for i in {1..50};do

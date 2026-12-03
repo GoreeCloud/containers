@@ -44,8 +44,16 @@ int main(int argc,char **argv){
  if(!strcmp(argv[1],"server")){
   if(bind(fd,(struct sockaddr*)&a,sizeof a)||listen(fd,1))return 5;
   int p=accept4(fd,0,0,SOCK_CLOEXEC);if(p<0)return 6;
+#ifdef GC_TWO_CONNECTIONS
+  int q=accept4(fd,0,0,SOCK_CLOEXEC);if(q<0)return 14;
+#endif
+
   if(exact(p,req,sizeof req)||write(p,resp,sizeof resp)!=(ssize_t)sizeof resp||shutdown(p,SHUT_WR))return 7;
   close(p);
+#ifdef GC_TWO_CONNECTIONS
+  if(exact(q,req,sizeof req)||write(q,resp,sizeof resp)!=(ssize_t)sizeof resp||shutdown(q,SHUT_WR))return 15;
+  close(q);
+#endif
  }else if(!strcmp(argv[1],"client")){
   struct in_addr ip;
   if(connect(fd,(struct sockaddr*)&a,sizeof a)==0||errno!=ECONNREFUSED)return 8;
@@ -57,7 +65,16 @@ int main(int argc,char **argv){
   if(connect(deny,(struct sockaddr*)&wrong,sizeof wrong)==0||errno!=ECONNREFUSED)return 11;
   close(deny);
   fd=socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);
-  if(fd<0||connect(fd,(struct sockaddr*)&a,sizeof a)||write(fd,req,sizeof req)!=(ssize_t)sizeof req||shutdown(fd,SHUT_WR)||exact(fd,resp,sizeof resp))return 12;
+  if(fd<0||connect(fd,(struct sockaddr*)&a,sizeof a)||write(fd,req,sizeof req)!=(ssize_t)sizeof req||shutdown(fd,SHUT_WR))return 12;
+#ifdef GC_TWO_CONNECTIONS
+  int q=socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);
+  if(q<0||connect(q,(struct sockaddr*)&a,sizeof a)||write(q,req,sizeof req)!=(ssize_t)sizeof req||shutdown(q,SHUT_WR))return 16;
+#endif
+  if(exact(fd,resp,sizeof resp))return 17;
+#ifdef GC_TWO_CONNECTIONS
+  if(exact(q,resp,sizeof resp))return 18;
+  close(q);
+#endif
  }else return 13;
  sleep(5);close(fd);return 0;
 }
