@@ -106,6 +106,16 @@ func validateResponse(data []byte, endpoint string, status int) (json.RawMessage
 		}
 		return json.Marshal(r)
 	}
+	if endpoint == "host-resources" {
+		var r hostResources
+		if e = decode(&r, "readOnly", "logicalCPUCount", "memoryTotalBytes", "memoryAvailableBytes", "runtimeFilesystemTotalBytes", "runtimeFilesystemAvailableBytes", "atomicSnapshot", "identityIntegrationVerified", "deploymentAuthorized"); e != nil {
+			return nil, e
+		}
+		if status != 200 || !r.valid() {
+			return nil, errors.New("invalid host resource observation")
+		}
+		return json.Marshal(r)
+	}
 	if endpoint != "journal" {
 		return nil, errors.New("unsupported response endpoint")
 	}

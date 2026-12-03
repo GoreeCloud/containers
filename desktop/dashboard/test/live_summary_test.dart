@@ -12,6 +12,15 @@ void main() {
     final summary = await source.load();
     expect(summary.total, 0);
     expect(summary.recoveryRequired, false);
+    final journal = await source.loadJournal();
+    expect(journal.pending, 0);
+    expect(journal.recoveryRequired, false);
+    final resources = await source.loadResources();
+    expect(resources.cpuCount, greaterThan(0));
+    expect(resources.memoryTotal, greaterThan(0));
+    expect(resources.memoryAvailable, lessThanOrEqualTo(resources.memoryTotal));
+    expect(resources.filesystemAvailable,
+        lessThanOrEqualTo(resources.filesystemTotal));
     final wrong = LocalSummarySource(cli, 'sha256:${'0' * 64}', socket);
     await expectLater(wrong.load(), throwsFormatException);
   }, skip: cli == null || pin == null || socket == null);

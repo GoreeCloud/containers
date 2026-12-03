@@ -15,3 +15,7 @@ All items after M0 are **planned**, not implemented or scheduled promises.
 | M8 — Verified stable default | Controlled cutover for each workload with tested rollback | No user-data loss, audited security, SLA evidence, operator acceptance |
 
 Feature design order favors isolation and reversible migration over breadth. Container/build dependencies remain replaceable. The **stable outcome** is GoreeCloud Containers first, with optional second-priority Docker/Podman compatibility. Do not claim Docker/Podman have been replaced until M8 gates pass for each migrated workload. Cross-platform Compose compatibility is valuable but cannot gate all native workloads if the native format already provides complete independently tested capabilities.
+
+## Cross-platform release scope
+
+Linux host support plus Linux, web and Android management clients are required Stable deliverables. Windows and macOS are removed from the roadmap. Add platform installation/recovery and authenticated management feature parity to M5–M8 acceptance. See [Platform and management requirements](PLATFORM-REQUIREMENTS.md). Reuse the engine and client code.

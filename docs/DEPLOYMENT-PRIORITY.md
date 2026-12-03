@@ -19,4 +19,4 @@ GoreeCloud Containers can only become the operational default after it independe
 
 ## Responsibility
 
-This repository records implementation status. The canonical GoreeCloud Google Drive governance still contains former Docker Compose-first wording and must be synchronized in place under verified authority. This page documents the founder's newer direction but is not a substitute for that Drive update.
+This repository records implementation status. The canonical GoreeCloud OpenCloud governance is the documentation authority; synchronize verified requirements in place. See [platform requirements](PLATFORM-REQUIREMENTS.md) for mandatory Linux hosting and native Linux, web and Android management. This page is not a substitute for verified operational acceptance.
