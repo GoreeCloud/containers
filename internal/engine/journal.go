@@ -3,6 +3,8 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,12 +28,13 @@ type PendingMutation struct {
 }
 
 type journalRecord struct {
-	Version   int               `json:"version"`
-	ID        string            `json:"id"`
-	Operation string            `json:"operation"`
-	Binding   *InstanceBinding  `json:"binding,omitempty"`
-	Create    *createIntent     `json:"create,omitempty"`
-	Cgroup    *stopCgroupIntent `json:"cgroup,omitempty"`
+	Version       int               `json:"version"`
+	ID            string            `json:"id"`
+	Operation     string            `json:"operation"`
+	Binding       *InstanceBinding  `json:"binding,omitempty"`
+	Create        *createIntent     `json:"create,omitempty"`
+	Cgroup        *stopCgroupIntent `json:"cgroup,omitempty"`
+	DispatchNonce string            `json:"dispatchNonce,omitempty"`
 }
 
 func journalRoot(stateRoot string) (*os.Root, error) {
@@ -120,8 +123,13 @@ func runJournaledMutationWithEvidence(ctx context.Context, stateRoot, id, op str
 		record.Binding = binding
 	}
 	if create != nil {
-		record.Version = 3
+		record.Version = 5
 		record.Create = create
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return nil, err
+		}
+		record.DispatchNonce = hex.EncodeToString(nonce[:])
 	}
 	if cgroup != nil {
 		record.Version = 4
@@ -167,6 +175,17 @@ func runJournaledMutationWithEvidence(ctx context.Context, stateRoot, id, op str
 		return nil, err
 	}
 	if err = verifyDirs(); err != nil {
+		return nil, errors.Join(ErrUnresolvedMutation, err)
+	}
+	// Version 5 is never dispatched. Publish and sync the distinct v3
+	// uncertain-dispatch record before calling any external action.
+	if record.Version == 5 {
+		markerInfo, err = commitCreateDispatch(root, stateRoot, name, before, journalBefore, markerInfo, record)
+		if err != nil {
+			return nil, errors.Join(ErrUnresolvedMutation, err)
+		}
+	}
+	if err = ctx.Err(); err != nil {
 		return nil, errors.Join(ErrUnresolvedMutation, err)
 	}
 	result, err := action()
@@ -309,7 +328,7 @@ func ReadPendingMutation(ctx context.Context, stateRoot, id string) (PendingMuta
 			return empty, errors.New("invalid legacy journal fields")
 		}
 	}
-	if parsed.Version == 2 || parsed.Version == 3 || parsed.Version == 4 {
+	if parsed.Version == 2 || parsed.Version == 3 || parsed.Version == 4 || parsed.Version == 5 {
 		canonical, e := json.Marshal(parsed)
 		if e != nil || !bytes.Equal(raw, canonical) {
 			return empty, errors.New("noncanonical bound journal")
@@ -325,10 +344,18 @@ func validJournalRecord(r journalRecord, id string) bool {
 	if r.ID != id || ValidateID(id) != nil || !journalOp(r.Operation) {
 		return false
 	}
+	if r.Version == 5 {
+		decoded, err := hex.DecodeString(r.DispatchNonce)
+		if err != nil || len(decoded) != 16 || hex.EncodeToString(decoded) != r.DispatchNonce {
+			return false
+		}
+	} else if r.DispatchNonce != "" {
+		return false
+	}
 	if r.Version == 1 {
 		return r.Binding == nil && r.Create == nil && r.Cgroup == nil
 	}
-	if r.Version == 3 {
+	if r.Version == 3 || r.Version == 5 {
 		return r.Operation == "create" && r.Binding == nil && r.Cgroup == nil && validCreateIntent(r.Create)
 	}
 	b := r.Binding
