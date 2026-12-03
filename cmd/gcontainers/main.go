@@ -148,7 +148,7 @@ func run(args []string, out io.Writer) error {
 		_, err = fmt.Fprintln(out, string(payload))
 		return err
 	case "stack":
-		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume" || args[1] == "reserve-volume-target" || args[1] == "review-volume-target" || args[1] == "cancel-volume-target" || args[1] == "checkpoint-volume-target" || args[1] == "exercise-volume-target" || args[1] == "recover-volume-use") {
+		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume" || args[1] == "reserve-volume-target" || args[1] == "review-volume-target" || args[1] == "cancel-volume-target" || args[1] == "checkpoint-volume-target" || args[1] == "exercise-volume-target" || args[1] == "recover-volume-use" || args[1] == "review-interrupted-volume-use") {
 			return stackVolume(args[1:], out)
 		}
 		if len(args) > 1 && args[1] == "relay-plan" {
@@ -465,6 +465,7 @@ Usage:
   gcontainers stack checkpoint-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID RESERVATION_SHA /data/VOLUME_ID ro|rw PRIVATE_BACKUP_PARENT NAME --experimental
   gcontainers stack exercise-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID RESERVATION_SHA /data/VOLUME_ID ro|rw FINAL_SHA BUNDLE SNAPSHOT_SHA PRIVATE_PARENT --experimental
   gcontainers stack recover-volume-use PRIVATE_STORE RUN USE_INTENT_SHA CLEANUP_SHA FINAL_SHA --experimental
+  gcontainers stack review-interrupted-volume-use PRIVATE_STORE RUN USE_INTENT_SHA
   gcontainers stack export-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE RESERVATION_SHA PRIVATE_EXPORT_PARENT NAME --experimental
   gcontainers relay-pair-preview SOURCE_ID SOURCE_BUNDLE TARGET_ID TARGET_BUNDLE HELPER_SHA --experimental
   gcontainers relay-policy-pair-preview SOURCE_ID SOURCE_BUNDLE TARGET_ID TARGET_BUNDLE HELPER_SHA STACK POLICY POLICY_SHA NETWORK_SHA DISCOVERY_SHA RELAY_SHA --experimental
