@@ -139,7 +139,7 @@ func run(args []string, out io.Writer) error {
 		_, err = fmt.Fprintln(out, string(payload))
 		return err
 	case "stack":
-		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume" || args[1] == "reserve-volume-target" || args[1] == "review-volume-target" || args[1] == "cancel-volume-target" || args[1] == "checkpoint-volume-target" || args[1] == "exercise-volume-target") {
+		if len(args) > 1 && (args[1] == "reserve-volume" || args[1] == "export-volume" || args[1] == "reserve-volume-target" || args[1] == "review-volume-target" || args[1] == "cancel-volume-target" || args[1] == "checkpoint-volume-target" || args[1] == "exercise-volume-target" || args[1] == "recover-volume-use") {
 			return stackVolume(args[1:], out)
 		}
 		if len(args) > 1 && args[1] == "dns-address-plan" {
@@ -427,6 +427,7 @@ Usage:
   gcontainers stack cancel-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID RESERVATION_SHA /data/VOLUME_ID ro|rw --experimental
   gcontainers stack checkpoint-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID RESERVATION_SHA /data/VOLUME_ID ro|rw PRIVATE_BACKUP_PARENT NAME --experimental
   gcontainers stack exercise-volume-target STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE VOLUME_ID RESERVATION_SHA /data/VOLUME_ID ro|rw FINAL_SHA BUNDLE SNAPSHOT_SHA PRIVATE_PARENT --experimental
+  gcontainers stack recover-volume-use PRIVATE_STORE RUN USE_INTENT_SHA CLEANUP_SHA FINAL_SHA --experimental
   gcontainers stack export-volume STACK PLAN_SHA INSTANCE_ID PRIVATE_STORE RESERVATION_SHA PRIVATE_EXPORT_PARENT NAME --experimental
   gcontainers stack network-plan STACK POLICY SHA256
   gcontainers stack discovery-plan STACK POLICY POLICY_SHA NETWORK_PLAN_SHA

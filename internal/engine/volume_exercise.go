@@ -362,7 +362,15 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 	if err != nil || len(boot) > 128 || len(boot) == 0 {
 		return r, errors.New("boot evidence unavailable")
 	}
-	descriptor := struct{ ID, State, Bundle, SnapshotSHA256, ConfigSHA256, BootSHA256, ReservationSHA256, FinalSHA256 string }{id, state, snapshot.Directory, snapshotPin, configPin, volumeDigest(boot), c.ReservationSHA256, c.FinalSHA256}
+	stateInfo, err := os.Lstat(state)
+	if err != nil {
+		return r, err
+	}
+	st, ok := stateInfo.Sys().(*syscall.Stat_t)
+	if !ok || privateStateInfo(stateInfo) != nil {
+		return r, errors.New("private state identity required")
+	}
+	descriptor := volumeUseDescriptor{ID: id, State: state, Bundle: snapshot.Directory, SnapshotSHA256: snapshotPin, ConfigSHA256: configPin, BootSHA256: volumeDigest(boot), ReservationSHA256: c.ReservationSHA256, FinalSHA256: c.FinalSHA256, StateDevice: uint64(st.Dev), StateInode: st.Ino}
 	desc, err := json.Marshal(descriptor)
 	if err != nil {
 		return r, err
@@ -435,7 +443,10 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 		if err != nil || inv.RecoveryRequired || len(inv.Entries) != 0 {
 			return errors.New("volume runtime cleanup not verified")
 		}
-		return check()
+		if err = check(); err != nil {
+			return err
+		}
+		return volumeEvidence(root, "runtime-cleanup.json", volumeRuntimeCleanup{UseSHA256: c.UseSHA256, Binding: binding})
 	}, func(v volume.UseReport) error { return volumeEvidence(root, "cleanup-verified.json", v) })
 	if err == nil {
 		if e := volumeEvidence(root, "result.json", r); e != nil {

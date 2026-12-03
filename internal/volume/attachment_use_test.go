@@ -2,7 +2,9 @@ package volume
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +104,49 @@ func TestReservedUseDurabilityAndExclusion(t *testing.T) {
 				if _, e = WithReservedUse(ctx, c, execute, complete); e == nil || called != 1 {
 					t.Fatal("use replay")
 				}
+				raw, e := os.ReadFile(filepath.Join(store, attachmentUseMarker))
+				if e != nil {
+					t.Fatal(e)
+				}
+				usePin := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+				checks, writes := 0, 0
+				verify := func(got UseContract) error {
+					checks++
+					if got != c || mode == "failure" {
+						return errors.New("runtime cleanup not verified")
+					}
+					return nil
+				}
+				record := func(got UseContract, v UseRecoveryReport) error {
+					writes++
+					if got != c || !v.RuntimeCleanupVerified || v.ReservationReleased || v.FinalSHA256 != final.ContentSHA256 {
+						return errors.New("wrong recovery evidence")
+					}
+					return nil
+				}
+				if _, e = RecoverCompletedUse(ctx, store, run, initial.ContentSHA256, final.ContentSHA256, verify, record); e == nil || checks != 0 {
+					t.Fatal("wrong use pin accepted")
+				}
+				if _, e = RecoverCompletedUse(ctx, store, run, usePin, "sha256:"+strings.Repeat("0", 64), verify, record); e == nil || writes != 0 {
+					t.Fatal("wrong data accepted")
+				}
+				result, e := RecoverCompletedUse(ctx, store, run, usePin, final.ContentSHA256, verify, record)
+				if mode == "failure" {
+					if e == nil || result.ReservationReleased || writes != 0 {
+						t.Fatal("uncertain runtime accepted")
+					}
+				} else {
+					if e != nil || !result.ReservationReleased || result.RecoveryReviewRequired || writes != 1 {
+						t.Fatal(result, e)
+					}
+					if _, e = Fingerprint(ctx, store, "data", final.ContentSHA256); e != nil {
+						t.Fatal(e)
+					}
+					if _, e = RecoverCompletedUse(ctx, store, run, usePin, final.ContentSHA256, verify, record); e == nil || writes != 1 {
+						t.Fatal("recovery replay")
+					}
+				}
+
 			}
 		})
 	}

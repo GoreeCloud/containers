@@ -43,6 +43,47 @@ PYREAD
  if "$gc" stack exercise-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$reservation" /data/fixture "$mode" "$final" "$w/bundle" "sha256:$(printf '%064d' 0)" "$w/volume-runs" --experimental > "$w/wrong-snapshot-$mode.json";then exit 1;fi
  test ! -e "$w/store/.gc-attachment-use"
  "$gc" stack review-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$reservation" /data/fixture "$mode" >/dev/null
+ if [[ "$mode" == rw ]];then
+  # Exercise a real final-content mismatch after the guest has written and
+  # the engine has verified runtime removal. Do not modify the actual data.
+  if "$gc" stack exercise-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$reservation" /data/fixture "$mode" "$initial" "$w/bundle" "$snapshot" "$w/volume-runs" --experimental > "$w/volume-result-rw.json";then exit 1;fi
+  run="$(python3 -I - "$w" <<'PYFAIL'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);r=json.loads((p/"volume-result-rw.json").read_text())
+assert r["mountVerified"] and r["confinementVerified"] and r["runtimeCleanupVerified"] and r["recoveryReviewRequired"] and not r["reservationReleased"]
+run=pathlib.Path(r["runDirectory"]);assert run.parent==p/"volume-runs"
+assert (run/"runtime-cleanup.json").is_file()
+assert (p/"store/fixture/payload").read_bytes()==b"goreecloud-oci-persistent-fixture\0"
+print(run)
+PYFAIL
+)"
+  usepin="sha256:$(sha256sum "$w/store/.gc-attachment-use" | cut -d' ' -f1)"
+  cleanpin="sha256:$(sha256sum "$run/runtime-cleanup.json" | cut -d' ' -f1)"
+  reject(){ if "$@" >/dev/null 2>&1;then echo "Unexpected acceptance" >&2;exit 1;fi; }
+  reject "$gc" volume fingerprint "$w/store" fixture
+  reject "$gc" stack cancel-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$reservation" /data/fixture rw --experimental
+  wrong="sha256:$(printf '%064d' 0)"
+  reject "$gc" stack recover-volume-use "$w/store" "$run" "$wrong" "$cleanpin" "$final" --experimental
+  reject "$gc" stack recover-volume-use "$w/store" "$run" "$usepin" "$wrong" "$final" --experimental
+  reject "$gc" stack recover-volume-use "$w/store" "$run" "$usepin" "$cleanpin" "$wrong" --experimental
+  test "$usepin" = "sha256:$(sha256sum "$w/store/.gc-attachment-use" | cut -d' ' -f1)"
+  test ! -e "$run/recovery-approved.json"
+  "$gc" stack recover-volume-use "$w/store" "$run" "$usepin" "$cleanpin" "$final" --experimental > "$w/volume-recovery.json"
+  python3 -I - "$w" "$run" "$initial" "$final" <<'PYRECOVERY'
+import json,pathlib,sys
+p,run=map(pathlib.Path,sys.argv[1:3]);r=json.loads((p/"volume-recovery.json").read_text())
+assert r["runtimeCleanupVerified"] and r["reservationReleased"] and not r["recoveryReviewRequired"]
+assert r["originalExpectedSHA256"]==sys.argv[3] and r["finalSHA256"]==sys.argv[4]
+assert json.loads((run/"recovery-result.json").read_text())==r
+assert (run/"recovery-approved.json").is_file()
+assert not (p/"store/.gc-attachment-use").exists() and not (p/"store/.gc-attachment-review").exists()
+assert (p/"store/fixture/payload").read_bytes()==b"goreecloud-oci-persistent-fixture\0"
+print("NATIVE_VOLUME_FINAL_MISMATCH_RECOVERY_PASS")
+PYRECOVERY
+  reject "$gc" stack recover-volume-use "$w/store" "$run" "$usepin" "$cleanpin" "$final" --experimental
+  "$gc" volume fingerprint "$w/store" fixture "$final" >/dev/null
+  continue
+ fi
  "$gc" stack exercise-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$reservation" /data/fixture "$mode" "$final" "$w/bundle" "$snapshot" "$w/volume-runs" --experimental > "$w/volume-result-$mode.json"
  python3 -I - "$w" "$mode" "$final" <<'PYRESULT'
 import json,pathlib,sys
