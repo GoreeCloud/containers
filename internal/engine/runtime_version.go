@@ -11,14 +11,15 @@ import (
 )
 
 // RuntimeSecurityBaseline is a deliberately conservative upstream-version
-// preflight reviewed on 2026-11-16. It does not replace vendor advisories,
+// preflight reviewed on 2026-12-02. It does not replace vendor advisories,
 // provenance checks, signatures, or security review of the host.
 func RuntimeSecurityBaseline(backend string) string {
 	switch backend {
 	case "crun":
 		return "1.31.0"
 	case "runc":
-		return "1.5.3"
+		// CVE-2026-135844: upstream 1.6.0 includes moby/sys/user 0.5.1.
+		return "1.6.0"
 	default:
 		return ""
 	}
