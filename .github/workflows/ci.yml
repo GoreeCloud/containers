@@ -48,6 +48,30 @@ jobs:
           cache: false
       - name: Compile and preflight first-party OCI acceptance fixture
         run: bash scripts/oci-smoke.sh --prepare-only
+      - name: Inert policy-relay fixture regressions
+        run: |
+          set -euo pipefail
+          d="$(mktemp -d)"
+          trap 'rm -rf -- "$d"' EXIT
+          for mode in single double; do
+            flags=()
+            if [[ "$mode" == double ]]; then flags=(-DGC_TWO_CONNECTIONS); fi
+            gcc -static -O2 -Wall -Wextra -Werror "${flags[@]}" scripts/fixtures/oci-policy-relay-guest.c -o "$d/guest-$mode"
+            gcc -O2 -Wall -Wextra -Werror "${flags[@]}" scripts/fixtures/oci-policy-relay-signal-test.c -o "$d/signals-$mode"
+            timeout 5s "$d/signals-$mode"
+          done
+          bash scripts/oci-policy-relay-smoke.sh --prepare-only | tee "$d/one.log"
+          bash scripts/oci-policy-relay-smoke.sh --prepare-only --two-connections | tee "$d/two.log"
+          python3 - "$d/one.log" "$d/two.log" <<'PYIDS'
+          import pathlib,re,sys
+          ids=[]
+          for name in sys.argv[1:]:
+              text=pathlib.Path(name).read_text()
+              m=re.search(r'^RELAY_PREPARE_ONLY_PASS: (gc-pair-server-([a-z0-9]{8})) (gc-pair-client-([a-z0-9]{8})); no OCI runtime called$',text,re.M)
+              assert m and m[2]==m[4]
+              ids.extend([m[1],m[3]])
+          assert len(set(ids))==4
+          PYIDS
       - name: End-to-end inert OCI content-store assembly
         run: bash scripts/store-assembly-smoke.sh
       - name: Verify prepared static OCI bundle without execution
