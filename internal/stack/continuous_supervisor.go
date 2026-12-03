@@ -42,22 +42,44 @@ func SuperviseContinuousLocal(ctx context.Context, s Spec, admission, pin, store
 	if _, e = privateExerciseDir(filepath.Dir(dir)); e != nil {
 		return e
 	}
-	if !localSessionName.MatchString(filepath.Base(dir)) {
+	if ctx == nil || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || !imagePattern.MatchString(receipt) || !localSessionName.MatchString(filepath.Base(dir)) {
 		return errors.New("invalid initial session")
 	}
+	lease, e := acquireSupervisorLease(ctx, filepath.Dir(dir))
+	if e != nil {
+		return e
+	}
+	defer lease.close()
 	return superviseContinuous(ctx, supervisorGeneration{dir, receipt}, p.PlanSHA256, pin, p.InstanceCount, a.SupervisorPolicy.MaxAttempts, threshold, interval,
 		func(c context.Context, g supervisorGeneration) (LocalSessionReport, error) {
 			// Revalidate the pinned admission on every observation; bind it to
 			// the exact live receipt while the existing leases are held.
+			if err := lease.check(); err != nil {
+				return LocalSessionReport{RecoveryReviewRequired: true}, err
+			}
 			current, cp, _, err := LoadExercise(s, admission, pin)
 			if err != nil || cp.PlanSHA256 != p.PlanSHA256 || current.SupervisorPolicy == nil || *current.SupervisorPolicy != *a.SupervisorPolicy {
 				return LocalSessionReport{RecoveryReviewRequired: true}, errors.New("supervisor admission changed")
 			}
-			return manageLocalWithPolicy(c, g.dir, g.receipt, binary, localSupervisorStatus, nil, nil, nil, &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping})
+			v, err := manageLocalWithPolicy(c, g.dir, g.receipt, binary, localSupervisorStatus, nil, nil, nil, &restartReview{plan: p.PlanSHA256, admission: pin, mapping: mapping})
+			if err == nil {
+				err = lease.check()
+			}
+			return v, err
 		},
 		func(c context.Context, g supervisorGeneration, failed string) (RestartReport, error) {
-			return restartFailedLocal(c, s, admission, pin, store, g.dir, g.receipt, binary, mapping, failed)
-		}, waitContinuous, emit)
+			return restartFailedLocal(c, s, admission, pin, store, g.dir, g.receipt, binary, mapping, failed, lease.check)
+		}, func(c context.Context, d time.Duration) error {
+			if err := lease.check(); err != nil {
+				return err
+			}
+			return waitContinuous(c, d)
+		}, func(ev ContinuousEvent) error {
+			if err := lease.check(); err != nil {
+				return err
+			}
+			return emit(ev)
+		})
 }
 func waitContinuous(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)

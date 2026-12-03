@@ -3,6 +3,7 @@ package stack
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"time"
 )
 
@@ -20,12 +21,27 @@ type SupervisorReport struct {
 // one restart attempt, only after consecutive complete bound observations.
 // It never retries an uncertain observation or a failed mutation.
 func SuperviseLocal(ctx context.Context, s Spec, admission, pin, store, dir, receipt, binary, mapping string, samples, threshold int, interval time.Duration) (SupervisorReport, error) {
+	if ctx == nil || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || !localSessionName.MatchString(filepath.Base(dir)) || !imagePattern.MatchString(receipt) {
+		return SupervisorReport{RecoveryReviewRequired: true}, errors.New("exact supervisor session required")
+	}
+	lease, e := acquireSupervisorLease(ctx, filepath.Dir(dir))
+	if e != nil {
+		return SupervisorReport{RecoveryReviewRequired: true}, e
+	}
+	defer lease.close()
 	return superviseLocal(ctx, samples, threshold, interval,
 		func(c context.Context) (LocalSessionReport, error) {
-			return ManageLocal(c, dir, receipt, binary, false)
+			if err := lease.check(); err != nil {
+				return LocalSessionReport{RecoveryReviewRequired: true}, err
+			}
+			v, err := ManageLocal(c, dir, receipt, binary, false)
+			if err == nil {
+				err = lease.check()
+			}
+			return v, err
 		},
 		func(c context.Context, stoppedSet string) (RestartReport, error) {
-			return restartFailedLocal(c, s, admission, pin, store, dir, receipt, binary, mapping, stoppedSet)
+			return restartFailedLocal(c, s, admission, pin, store, dir, receipt, binary, mapping, stoppedSet, lease.check)
 		})
 }
 func superviseLocal(ctx context.Context, samples, threshold int, interval time.Duration, observe func(context.Context) (LocalSessionReport, error), restart func(context.Context, string) (RestartReport, error)) (SupervisorReport, error) {
