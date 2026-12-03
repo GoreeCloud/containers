@@ -46,6 +46,19 @@ func requireNoAttachmentUse(r *os.Root) error {
 // verifying runtime and process absence. A failed or interrupted use cannot
 // be cancelled through existing non-executable reservation commands.
 func WithReservedUse(ctx context.Context, c UseContract, execute func(string, func() error) error, complete func(UseReport) error) (UseReport, error) {
+	return withReservedUse(ctx, c, execute, complete, 0, 0, nil)
+}
+
+// WithReservedDelegatedFixtureUse permits an exact synthetic fixture's
+// temporary owner handoff, under the same durable reservation exclusion.
+// Only the trusted engine's reviewed helper may perform this transition.
+func WithReservedDelegatedFixtureUse(ctx context.Context, c UseContract, uid, gid uint32, handoff func(bool) error, execute func(string, func() error) error, complete func(UseReport) error) (UseReport, error) {
+	if c.VolumeID != "fixture" || c.Target != "/data/fixture" || uid < 65536 || gid < 65536 || uid == uint32(os.Geteuid()) || gid == uint32(os.Getegid()) || handoff == nil {
+		return UseReport{RecoveryReviewRequired: true}, errors.New("restricted delegated fixture required")
+	}
+	return withReservedUse(ctx, c, execute, complete, uid, gid, handoff)
+}
+func withReservedUse(ctx context.Context, c UseContract, execute func(string, func() error) error, complete func(UseReport) error, uid, gid uint32, handoff func(bool) error) (UseReport, error) {
 	r := UseReport{RecoveryReviewRequired: true}
 	if ctx == nil || execute == nil || complete == nil || !filepath.IsAbs(c.UseDirectory) || filepath.Clean(c.UseDirectory) != c.UseDirectory || !separate(c.Store, c.UseDirectory) || !validPin(c.ReservationSHA256) || !validPin(c.PlanSHA256) || !validPin(c.FinalSHA256) || !validPin(c.UseSHA256) || !logicalID.MatchString(c.InstanceID) || !validGuestTarget(c.VolumeID, c.Target, c.Mode) {
 		return r, errors.New("exact reserved use contract required")
@@ -98,6 +111,7 @@ func WithReservedUse(ctx context.Context, c UseContract, execute func(string, fu
 		return nil
 	}
 
+	delegatedOwner := false
 	checkIdentity := func() error {
 		if e := checkDescriptor(); e != nil {
 			return e
@@ -105,9 +119,28 @@ func WithReservedUse(ctx context.Context, c UseContract, execute func(string, fu
 		if e := checkAttachmentStore(root, c.Store); e != nil {
 			return e
 		}
-		sd, si, vd, vi, e := attachmentIdentity(root, c.VolumeID)
-		if e != nil || sd != rec.StoreDevice || si != rec.StoreInode || vd != rec.VolumeDevice || vi != rec.VolumeInode {
-			return errors.New("reserved volume identity changed")
+		if delegatedOwner {
+			v, e := root.Lstat(c.VolumeID)
+			if e != nil || !v.IsDir() || v.Mode().Perm() != 0700 || v.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+				return errors.New("private delegated volume required")
+			}
+			st, ok := v.Sys().(*syscall.Stat_t)
+			if !ok || st.Uid != uid || st.Gid != gid || uint64(st.Dev) != rec.VolumeDevice || st.Ino != rec.VolumeInode {
+				return errors.New("delegated volume identity changed")
+			}
+			store, e := root.Stat(".")
+			if e != nil {
+				return e
+			}
+			owner, ok := store.Sys().(*syscall.Stat_t)
+			if !ok || uint64(owner.Dev) != rec.StoreDevice || owner.Ino != rec.StoreInode {
+				return errors.New("store identity changed")
+			}
+		} else {
+			sd, si, vd, vi, e := attachmentIdentity(root, c.VolumeID)
+			if e != nil || sd != rec.StoreDevice || si != rec.StoreInode || vd != rec.VolumeDevice || vi != rec.VolumeInode {
+				return errors.New("reserved volume identity changed")
+			}
 		}
 		current, i, e := readAttachment(root, c.ReservationSHA256)
 		if e != nil || current != rec || !regularinput.SameRevision(marker, i) {
@@ -172,10 +205,29 @@ func WithReservedUse(ctx context.Context, c UseContract, execute func(string, fu
 	if e = check(); e != nil {
 		return r, e
 	}
+	if handoff != nil {
+		if e = handoff(true); e != nil {
+			return r, e
+		}
+		delegatedOwner = true
+		if e = check(); e != nil {
+			return r, e
+		}
+	}
 	if e = execute(filepath.Join(c.Store, c.VolumeID), check); e != nil {
 		return r, e
 	}
 	r.RuntimeCleanupVerified = true
+	if handoff != nil {
+		if e = check(); e != nil {
+			return r, e
+		}
+		if e = handoff(false); e != nil {
+			return r, e
+		}
+		delegatedOwner = false
+	}
+
 	if e = check(); e != nil {
 		return r, e
 	}

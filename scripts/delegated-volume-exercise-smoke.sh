@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Native journaled delegated nonroot synthetic OCI volume fixture, only in the verified
+# dedicated staging scope. No host-wide mount, ownership change outside the reserved synthetic leaf, or fallback.
+set -euo pipefail
+umask 077
+[[ "$#" == 1 && "$1" == --execute && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" && "$(id -u)" != 0 ]]
+w="$GC_VPS_STACK_WORKSPACE"
+[[ "$w" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(stat -c %u:%a "$w")" == "$(id -u):700" ]]
+cd "$w"
+sha256sum -c SHA256SUMS
+gc="$w/gcontainers"
+trap 'echo "Incomplete reserved volume exercise: retain exact private evidence; no forced cleanup" >&2' ERR
+mkdir -m700 "$w/store" "$w/expected" "$w/review-snapshots" "$w/volume-runs"
+mkdir -p "$w/bundle/rootfs/data/fixture"
+"$gc" volume create "$w/store" fixture --experimental >/dev/null
+"$gc" volume create "$w/expected" fixture --experimental >/dev/null
+printf 'goreecloud-oci-persistent-fixture\0' > "$w/expected/fixture/payload"
+python3 -I - "$w" <<'PYVOLUME'
+import json,pathlib,sys,os,pwd
+p=pathlib.Path(sys.argv[1])
+def allocation(path,caller):
+ name=pwd.getpwuid(os.getuid()).pw_name
+ ranges=[]
+ for line in pathlib.Path(path).read_text().splitlines():
+  owner,start,count=line.split(":");start,count=int(start),int(count)
+  assert start>=65536 and count>0 and start+count<2**32
+  ranges.append((owner,start,start+count))
+ ids=[a for owner,a,b in ranges if owner in (name,str(os.getuid()))]
+ assert len(ids)==1 and ids[0]!=caller and sum(a<=ids[0]<b for _,a,b in ranges)==1
+ return ids[0]
+s=dict(apiVersion="goreecloud.containers/v1alpha1",kind="Stack",metadata=dict(name="volume-fixture"),services=[dict(name="data",image="sha256:"+"a"*64,replicas=1,dependsOn=[],secretRefs=[],resources=dict(cpuMilli=500,memoryBytes=67108864),security=dict(runAsNonRoot=True,readOnlyRootFilesystem=True,network="isolated"))])
+(p/"volume-stack.json").write_text(json.dumps(s))
+c=json.loads((p/"bundle/config.json").read_text())
+c["process"]["args"]=["/bin/probe","write"]
+c["process"]["user"]=dict(uid=1000,gid=1000)
+c["linux"]["uidMappings"].append(dict(containerID=1000,hostID=allocation("/etc/subuid",os.getuid()),size=1))
+c["linux"]["gidMappings"].append(dict(containerID=1000,hostID=allocation("/etc/subgid",os.getgid()),size=1))
+for f in (p/"bundle/rootfs").rglob("*"):
+ if f.is_dir():f.chmod(0o755)
+ else:f.chmod(0o555 if f.name=="probe" else 0o444)
+(p/"bundle/rootfs").chmod(0o755)
+
+c["linux"]["seccomp"]["syscalls"][0]["names"].extend(["fsync","statfs"])
+(p/"bundle/config.json").write_text(json.dumps(c))
+PYVOLUME
+readarray -t plan < <("$gc" stack instance-plan "$w/volume-stack.json" | python3 -c 'import json,sys;p=json.load(sys.stdin);assert p["instanceCount"]==1;print(p["planSHA256"]);print(p["startWaves"][0]["instances"][0]["id"])')
+planpin="${plan[0]}";instance="${plan[1]}"
+initial="$("$gc" volume fingerprint "$w/store" fixture | python3 -c 'import json,sys;print(json.load(sys.stdin)["contentSHA256"])')"
+final="$("$gc" volume fingerprint "$w/expected" fixture | python3 -c 'import json,sys;print(json.load(sys.stdin)["contentSHA256"])')"
+[[ "$initial" != "$final" ]]
+helper=sha256:e7d3961bd874d5a4fe531efe6feb61b358b8000bd8c5fe91c5f1bdd9af81a002
+printf '%s  %s\n' "${helper#sha256:}" /usr/bin/unshare | sha256sum -c -
+
+for mode in rw ro;do
+ if [[ "$mode" == ro ]];then
+  python3 -I - "$w" <<'PYREAD'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1])/"bundle/config.json";s=json.loads(p.read_text());s["process"]["args"]=["/bin/probe","verify"];p.write_text(json.dumps(s))
+PYREAD
+  initial="$final"
+ fi
+ snapshot="$("$gc" snapshot-delegated "$w/bundle" "$w/review-snapshots" --experimental | python3 -c 'import json,sys;print(json.load(sys.stdin)["contentSHA256"])')"
+ reservation="$("$gc" stack reserve-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$initial" /data/fixture "$mode" --experimental | python3 -c 'import json,sys;print(json.load(sys.stdin)["reservationSHA256"])')"
+ if "$gc" stack exercise-delegated-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$reservation" /data/fixture "$mode" "$final" "$w/bundle" "sha256:$(printf '%064d' 0)" "$w/volume-runs" "$helper" --experimental > "$w/wrong-snapshot-$mode.json";then exit 1;fi
+ test ! -e "$w/store/.gc-attachment-use"
+ "$gc" stack review-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$reservation" /data/fixture "$mode" >/dev/null
+ "$gc" stack exercise-delegated-volume-target "$w/volume-stack.json" "$planpin" "$instance" "$w/store" fixture "$reservation" /data/fixture "$mode" "$final" "$w/bundle" "$snapshot" "$w/volume-runs" "$helper" --experimental > "$w/volume-result-$mode.json"
+ python3 -I - "$w" "$mode" "$final" <<'PYRESULT'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);r=json.loads((p/("volume-result-"+sys.argv[2]+".json")).read_text())
+assert r["mountVerified"] and r["confinementVerified"] and r["readOnlyRootVerified"] and r["runtimeCleanupVerified"] and r["reservationReleased"] and not r["recoveryReviewRequired"] and not r["deploymentAuthorized"]
+assert r["finalSHA256"]==sys.argv[3]
+run=pathlib.Path(r["runDirectory"]);assert run.parent==p/"volume-runs"
+assert json.loads((run/"result.json").read_text())==r
+assert (run/"cleanup-verified.json").is_file() and (run/"binding.json").is_file()
+assert not (p/"store/.gc-attachment-review").exists() and not (p/"store/.gc-attachment-use").exists()
+assert (p/"store/fixture/payload").read_bytes()==b"goreecloud-oci-persistent-fixture\0"
+import os
+for f in (p/"store/fixture",p/"store/fixture/payload"):
+ st=f.stat();assert st.st_uid==os.getuid() and st.st_gid==os.getgid()
+
+assert not (p/"store/fixture/denied").exists()
+print("NATIVE_DELEGATED_VOLUME_"+sys.argv[2].upper()+"_PASS")
+PYRESULT
+ "$gc" volume fingerprint "$w/store" fixture "$final" >/dev/null
+done
+echo NATIVE_DELEGATED_WRITABLE_VOLUME_REATTACH_PASS

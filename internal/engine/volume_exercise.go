@@ -70,6 +70,9 @@ func checkVolumeProfile(s *bundle.Spec) error {
 	if e := bundle.RequireSingleCallerMapping(s, uint32(os.Geteuid()), uint32(os.Getegid())); e != nil {
 		return e
 	}
+	return checkVolumeProfileCommon(s)
+}
+func checkVolumeProfileCommon(s *bundle.Spec) error {
 	if s.Linux.Resources == nil || s.Linux.Resources.Pids == nil || s.Linux.Resources.Pids.Limit != 32 || s.Process.Cwd != "/" || len(s.Process.Args) < 1 || len(s.Process.Args) > 2 || !reflect.DeepEqual(s.Process.Env, []string{"PATH=/bin"}) || len(s.Annotations) != 0 || s.Hostname != "" {
 		return errors.New("restricted volume fixture profile required")
 	}
@@ -159,6 +162,9 @@ func (e *Engine) observeVolumeMount(ctx context.Context, id, dir, source, target
 	return e.mutate(ctx, id, func() error { return e.observeVolumeMountLocked(ctx, id, dir, source, target, mode, created, expected) })
 }
 func (e *Engine) observeVolumeMountLocked(ctx context.Context, id, dir, source, target, mode string, created bool, expected *InstanceBinding) error {
+	return e.observeVolumeMountProfileLocked(ctx, id, dir, source, target, mode, created, expected, uint32(os.Geteuid()), uint32(os.Getegid()))
+}
+func (e *Engine) observeVolumeMountProfileLocked(ctx context.Context, id, dir, source, target, mode string, created bool, expected *InstanceBinding, uid, gid uint32) error {
 	state, err := e.readState(ctx, id)
 	if err != nil || state.PID <= 0 {
 		return errors.New("volume process unavailable")
@@ -224,7 +230,7 @@ func (e *Engine) observeVolumeMountLocked(ctx context.Context, id, dir, source, 
 			if err != nil {
 				return err
 			}
-			if _, err = observeDelegatedStatus(status, uint32(os.Geteuid()), uint32(os.Getegid())); err != nil {
+			if _, err = observeDelegatedStatus(status, uid, gid); err != nil {
 				return err
 			}
 			netdev, err := boundedKernelRead(proc, "net/dev")
@@ -260,6 +266,28 @@ func (e *Engine) observeVolumeMountLocked(ctx context.Context, id, dir, source, 
 // OCI qualification, NOT native Stack or delegated nonroot guest support.
 // No ordinary Create or authenticated catalog admission changes.
 func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source, snapshotPin, parent, binary string) (VolumeExerciseReport, error) {
+	return runReservedVolumeExercise(ctx, c, source, snapshotPin, parent, binary, "")
+}
+func RunDelegatedVolumeFixture(ctx context.Context, c volume.UseContract, source, snapshotPin, parent, binary, helperPin string) (VolumeExerciseReport, error) {
+	return VolumeExerciseReport{UseReport: volume.UseReport{RecoveryReviewRequired: true}}, errors.New("delegated mount source observation not qualified; execution disabled")
+}
+
+// Review-only candidate; do not enable until exact mount observation and
+// interrupted ownership handoff recovery are independently qualified.
+func runDelegatedVolumeFixtureCandidate(ctx context.Context, c volume.UseContract, source, snapshotPin, parent, binary, helperPin string) (VolumeExerciseReport, error) {
+	empty := VolumeExerciseReport{UseReport: volume.UseReport{RecoveryReviewRequired: true}}
+	w := filepath.Dir(c.Store)
+	if filepath.Dir(w) != "/tmp" || !strings.HasPrefix(filepath.Base(w), "gc-vps-canary.") || filepath.Base(c.Store) != "store" || parent != filepath.Join(w, "volume-runs") || source != filepath.Join(w, "bundle") || c.VolumeID != "fixture" || c.Target != "/data/fixture" || !helperDigestPattern.MatchString(helperPin) {
+		return empty, errors.New("exact isolated synthetic delegated fixture required")
+	}
+	f, e := pinnedNamespaceTool("/usr/bin/unshare", helperPin)
+	if e != nil {
+		return empty, e
+	}
+	f.Close()
+	return runReservedVolumeExercise(ctx, c, source, snapshotPin, parent, binary, helperPin)
+}
+func runReservedVolumeExercise(ctx context.Context, c volume.UseContract, source, snapshotPin, parent, binary, helperPin string) (VolumeExerciseReport, error) {
 	r := VolumeExerciseReport{UseReport: volume.UseReport{RecoveryReviewRequired: true}}
 	if ctx == nil || os.Geteuid() == 0 || filepath.Base(binary) != "runc" {
 		return r, errors.New("nonroot reviewed runtime required")
@@ -289,7 +317,12 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 		return r, err
 	}
 	defer root.Close()
-	snapshot, err := bundle.Snapshot(ctx, source, dir)
+	var snapshot bundle.SnapshotReport
+	if helperPin != "" {
+		snapshot, err = bundle.SnapshotDelegated(ctx, source, dir)
+	} else {
+		snapshot, err = bundle.Snapshot(ctx, source, dir)
+	}
 	if err != nil || snapshot.ContentSHA256 != snapshotPin {
 		return r, errors.New("exact source snapshot required")
 	}
@@ -297,7 +330,19 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 	if err != nil {
 		return r, err
 	}
-	if err = checkVolumeProfile(s); err != nil {
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	if helperPin != "" {
+		uid, gid, err = delegatedVolumeMapping(s)
+		if err != nil {
+			return r, err
+		}
+		if err = checkVolumeProfileCommon(s); err != nil {
+			return r, err
+		}
+		if err = bundle.ValidateDelegatedLayout(ctx, snapshot.Directory, s); err != nil {
+			return r, err
+		}
+	} else if err = checkVolumeProfile(s); err != nil {
 		return r, err
 	}
 	sourcePath := filepath.Join(c.Store, c.VolumeID)
@@ -370,7 +415,7 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 	if !ok || privateStateInfo(stateInfo) != nil {
 		return r, errors.New("private state identity required")
 	}
-	descriptor := volumeUseDescriptor{ID: id, State: state, Bundle: snapshot.Directory, SnapshotSHA256: snapshotPin, ConfigSHA256: configPin, BootSHA256: volumeDigest(boot), ReservationSHA256: c.ReservationSHA256, FinalSHA256: c.FinalSHA256, StateDevice: uint64(st.Dev), StateInode: st.Ino}
+	descriptor := volumeUseDescriptor{ID: id, State: state, Bundle: snapshot.Directory, SnapshotSHA256: snapshotPin, ConfigSHA256: configPin, BootSHA256: volumeDigest(boot), ReservationSHA256: c.ReservationSHA256, FinalSHA256: c.FinalSHA256, StateDevice: uint64(st.Dev), StateInode: st.Ino, OwnershipHelperSHA256: helperPin}
 	desc, err := json.Marshal(descriptor)
 	if err != nil {
 		return r, err
@@ -380,7 +425,7 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 	}
 	c.UseDirectory = dir
 	c.UseSHA256 = volumeDigest(desc)
-	r.UseReport, err = volume.WithReservedUse(ctx, c, func(path string, check func() error) error {
+	execute := func(path string, check func() error) error {
 		if path != sourcePath {
 			return errors.New("source contract changed")
 		}
@@ -403,7 +448,7 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 			return err
 		}
 		if err := rt.mutate(ctx, id, func() error {
-			if err := rt.observeVolumeMountLocked(ctx, id, snapshot.Directory, path, c.Target, c.Mode, true, nil); err != nil {
+			if err := rt.observeVolumeMountProfileLocked(ctx, id, snapshot.Directory, path, c.Target, c.Mode, true, nil, uid, gid); err != nil {
 				return err
 			}
 			if err := validate(); err != nil {
@@ -421,7 +466,9 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 		if err = volumeEvidence(root, "binding.json", binding); err != nil {
 			return err
 		}
-		if err = rt.observeVolumeMount(ctx, id, snapshot.Directory, path, c.Target, c.Mode, false, &binding); err != nil {
+		if err = rt.mutate(ctx, id, func() error {
+			return rt.observeVolumeMountProfileLocked(ctx, id, snapshot.Directory, path, c.Target, c.Mode, false, &binding, uid, gid)
+		}); err != nil {
 			return err
 		}
 		r.MountVerified = true
@@ -447,7 +494,35 @@ func RunReservedVolumeExercise(ctx context.Context, c volume.UseContract, source
 			return err
 		}
 		return volumeEvidence(root, "runtime-cleanup.json", volumeRuntimeCleanup{UseSHA256: c.UseSHA256, Binding: binding})
-	}, func(v volume.UseReport) error { return volumeEvidence(root, "cleanup-verified.json", v) })
+	}
+	complete := func(v volume.UseReport) error { return volumeEvidence(root, "cleanup-verified.json", v) }
+	if helperPin == "" {
+		r.UseReport, err = volume.WithReservedUse(ctx, c, execute, complete)
+	} else {
+		f, i, e := openFixtureVolume(sourcePath)
+		if e != nil {
+			return r, e
+		}
+		defer f.Close()
+		st, ok := i.Sys().(*syscall.Stat_t)
+		if !ok {
+			return r, errors.New("fixture identity unavailable")
+		}
+		user, e := os.Readlink("/proc/self/ns/user")
+		if e != nil {
+			return r, e
+		}
+		p := ownerInput{Mode: c.Mode, HostUser: user, CallerUID: uint32(os.Geteuid()), CallerGID: uint32(os.Getegid()), SubUID: uid, SubGID: gid, Device: uint64(st.Dev), Inode: st.Ino}
+		r.UseReport, err = volume.WithReservedDelegatedFixtureUse(ctx, c, uid, gid, func(prepare bool) error {
+			p.Prepare = prepare
+			now, e := os.Lstat(sourcePath)
+			if e != nil || !os.SameFile(i, now) {
+				return errors.New("fixture identity changed")
+			}
+			return volumeOwnerHandoff(ctx, f, p, helperPin)
+		}, execute, complete)
+	}
+
 	if err == nil {
 		if e := volumeEvidence(root, "result.json", r); e != nil {
 			r.RecoveryReviewRequired = true
