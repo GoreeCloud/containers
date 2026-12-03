@@ -29,4 +29,27 @@ chmod 0644 "$work/payload/BUILD-INFO"
 archive="$work/gcontainers-preview-linux-amd64.tar.gz"
 tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$work/payload" -cf - BUILD-INFO LICENSE SHA256SUMS gcontainers | gzip -n > "$archive"
 (cd "$work"; sha256sum gcontainers-preview-linux-amd64.tar.gz > archive.sha256)
+
+# Keep the existing private installer archive schema unchanged. The companion
+# bundle packages it with the linked Go toolchain notices for release review.
+goroot="$(GOENV=off GOTOOLCHAIN=local go env GOROOT)"
+# Exact notice bytes from upstream Go tag go1.27.4; review these pins when
+# updating the build toolchain.
+(cd "$goroot"; printf '%s\n' \
+  '911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad  LICENSE' \
+  '96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc  PATENTS' \
+  | sha256sum --strict --check --status)
+mkdir -m 700 "$work/distribution"
+cp -- "$goroot/LICENSE" "$work/distribution/GO-LICENSE"
+cp -- "$goroot/PATENTS" "$work/distribution/GO-PATENTS"
+cp -- "$archive" "$work/distribution/gcontainers-preview-linux-amd64.tar.gz"
+(
+  cd "$work/distribution"
+  chmod 0644 GO-LICENSE GO-PATENTS gcontainers-preview-linux-amd64.tar.gz
+  sha256sum GO-LICENSE GO-PATENTS gcontainers-preview-linux-amd64.tar.gz > DISTRIBUTION-SHA256SUMS
+  chmod 0644 DISTRIBUTION-SHA256SUMS
+  tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -cf - DISTRIBUTION-SHA256SUMS GO-LICENSE GO-PATENTS gcontainers-preview-linux-amd64.tar.gz \
+    | gzip -n > "$work/gcontainers-preview-linux-amd64-with-notices.tar.gz"
+)
 printf '%s\n' "$archive"

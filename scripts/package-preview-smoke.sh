@@ -8,6 +8,18 @@ commit="$(git rev-parse HEAD)"
 a="$(bash scripts/package-preview.sh "$commit" "$workspace")"
 b="$(bash scripts/package-preview.sh "$commit" "$workspace")"
 cmp "$a" "$b"
+na="${a%/*}/gcontainers-preview-linux-amd64-with-notices.tar.gz"
+nb="${b%/*}/gcontainers-preview-linux-amd64-with-notices.tar.gz"
+cmp "$na" "$nb"
+tar -tzf "$na" | diff -u - <(printf '%s\n' DISTRIBUTION-SHA256SUMS GO-LICENSE GO-PATENTS gcontainers-preview-linux-amd64.tar.gz)
+mkdir -m 700 "$workspace/notices"
+tar -xzf "$na" -C "$workspace/notices" --no-same-owner
+goroot="$(GOENV=off GOTOOLCHAIN=local go env GOROOT)"
+(cd "$workspace/notices"; sha256sum --strict -c DISTRIBUTION-SHA256SUMS)
+cmp "$workspace/notices/GO-LICENSE" "$goroot/LICENSE"
+cmp "$workspace/notices/GO-PATENTS" "$goroot/PATENTS"
+cmp "$workspace/notices/gcontainers-preview-linux-amd64.tar.gz" "$a"
+echo REPRODUCIBLE_GO_NOTICE_BUNDLE_PASS
 mkdir -m 700 "$workspace/unpacked"
 tar -tzf "$a" | diff -u - <(printf '%s\n' BUILD-INFO LICENSE SHA256SUMS gcontainers)
 tar -xzf "$a" -C "$workspace/unpacked" --no-same-owner
