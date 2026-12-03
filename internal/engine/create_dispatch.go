@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"strings"
+
+	"github.com/GoreeCloud/containers/internal/atomicpublish"
 )
 
 // A v5 record is a durable intent only. A cooperating writer must publish
@@ -165,7 +167,7 @@ func (e *Engine) CancelUndispatchedCreate(ctx context.Context, id, pin string) (
 		}
 		archive := "undispatched-" + id + "-" + strings.TrimPrefix(pin, "sha256:") + ".json"
 		if _, err = archiveRoot.Lstat(archive); os.IsNotExist(err) {
-			if err = volumeEvidence(archiveRoot, archive, rec); err != nil {
+			if err = publishCreateArchive(archiveRoot, archive, pin, rec, nil); err != nil {
 				return err
 			}
 		} else if err != nil {
@@ -220,4 +222,57 @@ func (e *Engine) CancelUndispatchedCreate(ctx context.Context, id, pin string) (
 		return nil
 	})
 	return r, err
+}
+
+// Publish a fully synced, exact archive from a separate random stage. A
+// process interruption while writing the stage cannot leave a partial final
+// archive. Existing destinations are never replaced, even if malformed.
+// The optional boundary callback is private to synthetic regression tests.
+func publishCreateArchive(root *os.Root, name, pin string, rec journalRecord, afterStage func() error) error {
+	if rec.Version != 5 || !validJournalRecord(rec, rec.ID) {
+		return errors.New("invalid archive record")
+	}
+	expected := "undispatched-" + rec.ID + "-" + strings.TrimPrefix(pin, "sha256:") + ".json"
+	if !helperDigestPattern.MatchString(pin) || name != expected {
+		return errors.New("exact archive name required")
+	}
+	stage := "archive-stage-" + rand.Text() + ".tmp"
+	if err := volumeEvidence(root, stage, rec); err != nil {
+		return err
+	}
+	var got journalRecord
+	if err := pinnedVolumeEvidence(root, stage, pin, &got); err != nil {
+		return err
+	}
+	initial, err := root.Lstat(stage)
+	if err != nil {
+		return err
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if afterStage != nil {
+		if err = afterStage(); err != nil {
+			return err
+		}
+	}
+	if err = verifyPendingIdentity(root, stage, initial); err != nil {
+		return err
+	}
+	if err = pinnedVolumeEvidence(root, stage, pin, &got); err != nil {
+		return err
+	}
+	if err = atomicpublish.RenameNoReplace(dir, stage, name); err != nil {
+		return errors.Join(errors.New("archive publication refused; retain stage and original journal"), err)
+	}
+	if err = dir.Sync(); err != nil {
+		return err
+	}
+	final, err := root.Lstat(name)
+	if err != nil || !os.SameFile(initial, final) {
+		return errors.New("published archive identity uncertain")
+	}
+	return pinnedVolumeEvidence(root, name, pin, &got)
 }
