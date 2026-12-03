@@ -19,6 +19,12 @@ func relayPair(args []string, out io.Writer) error {
 	return relayPairWithPolicy(args, out, false)
 }
 func relayPairWithPolicy(args []string, out io.Writer, policy bool) error {
+	connections := 1
+	if policy && len(args) == 13 && args[11] == "--two-connections" && args[12] == "--experimental" {
+		connections = 2
+		args = append(append([]string(nil), args[:11]...), args[12])
+	}
+
 	if (!policy && (len(args) != 6 || args[5] != "--experimental")) || (policy && (len(args) != 12 || args[11] != "--experimental")) {
 		return errors.New("usage: relay-pair-preview SOURCE_ID SOURCE_BUNDLE TARGET_ID TARGET_BUNDLE HELPER_SHA --experimental")
 	}
@@ -113,15 +119,16 @@ func relayPairWithPolicy(args []string, out io.Writer, policy bool) error {
 		if e != nil {
 			return e
 		}
-		r, e = rt.RelayPolicyPairPreview(ctx, a, b, args[4], engine.PolicyRelayEndpoint{Alias: edge.Alias, Port: edge.Port, Service: edge.Service})
+		r, e = rt.RelayPolicyPairPreview(ctx, a, b, args[4], engine.PolicyRelayEndpoint{Alias: edge.Alias, Port: edge.Port, Service: edge.Service, Connections: connections})
 		if e != nil {
 			return e
 		}
 		return json.NewEncoder(out).Encode(struct {
 			engine.PairRelayReport
-			PolicyRouteVerified bool   `json:"policyRouteVerified"`
-			RelayPlanSHA256     string `json:"relayPlanSHA256"`
-		}{r, true, rp.RelayPlanSHA256})
+			PolicyRouteVerified  bool   `json:"policyRouteVerified"`
+			RelayPlanSHA256      string `json:"relayPlanSHA256"`
+			ConnectionsCompleted int    `json:"connectionsCompleted"`
+		}{r, true, rp.RelayPlanSHA256, connections})
 	}
 	r, e = rt.RelayPairPreview(ctx, a, b, args[4])
 	if e != nil {

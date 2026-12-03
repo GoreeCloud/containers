@@ -34,14 +34,21 @@ type PairRelayReport struct {
 	DeploymentAuthorized       bool `json:"deploymentAuthorized"`
 }
 type PolicyRelayEndpoint struct {
-	Alias   string
-	Port    int
-	Service string
+	Connections int
+	Alias       string
+	Port        int
+	Service     string
 }
 
+func (p PolicyRelayEndpoint) count() int {
+	if p.Connections == 2 {
+		return 2
+	}
+	return 1
+}
 func (p PolicyRelayEndpoint) valid() bool {
 	ip, e := netip.ParseAddr(p.Alias)
-	if e != nil || !ip.Is4() || p.Port < 1024 || p.Port > 65535 || p.Port == 1053 || len(p.Service) < 1 || len(p.Service) > 31 {
+	if p.Connections < 0 || p.Connections > 2 || e != nil || !ip.Is4() || p.Port < 1024 || p.Port > 65535 || p.Port == 1053 || len(p.Service) < 1 || len(p.Service) > 31 {
 		return false
 	}
 	a := ip.As4()
@@ -223,23 +230,33 @@ func (e *Engine) relayPair(ctx context.Context, source, target InstanceBinding, 
 				return err
 			}
 			defer self.Close()
-			fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
-			if err != nil {
-				return err
+			count := 1
+			if route != nil {
+				count = route.count()
 			}
-			left := os.NewFile(uintptr(fds[0]), "pair-left")
-			right := os.NewFile(uintptr(fds[1]), "pair-right")
-			defer left.Close()
-			defer right.Close()
+			var left, right []*os.File
+			defer func() {
+				for _, f := range append(left, right...) {
+					f.Close()
+				}
+			}()
+			for i := 0; i < count; i++ {
+				fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+				if err != nil {
+					return err
+				}
+				left = append(left, os.NewFile(uintptr(fds[0]), "pair-left"))
+				right = append(right, os.NewFile(uintptr(fds[1]), "pair-right"))
+			}
 			c, cancel := context.WithTimeout(ctx, 12*time.Second)
 			defer cancel()
-			child := func(v pairEndpoint, peer *os.File) (*exec.Cmd, *boundedOutput, error) {
+			child := func(v pairEndpoint, peer []*os.File) (*exec.Cmd, *boundedOutput, error) {
 				raw, err := json.Marshal(v.input)
 				if err != nil {
 					return nil, nil, err
 				}
 				cmd := exec.CommandContext(c, "/proc/self/fd/6", "--preserve-credentials", "--user=/proc/self/fd/3", "--net=/proc/self/fd/4", "--", "/proc/self/fd/5", "__relay-pair-child")
-				cmd.ExtraFiles = []*os.File{v.files[0], v.files[1], self, helper, peer}
+				cmd.ExtraFiles = append([]*os.File{v.files[0], v.files[1], self, helper}, peer...)
 				cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "GODEBUG=netdns=go"}
 				cmd.Stdin = bytes.NewReader(raw)
 				out := &boundedOutput{}
@@ -271,8 +288,9 @@ func (e *Engine) relayPair(ctx context.Context, source, target InstanceBinding, 
 				_ = y.Wait()
 				return err
 			}
-			left.Close()
-			right.Close()
+			for _, f := range append(left, right...) {
+				f.Close()
+			}
 			done := make(chan error, 2)
 			go func() { done <- x.Wait() }()
 			go func() { done <- y.Wait() }()
@@ -386,7 +404,25 @@ func RunRelayPairChild(in io.Reader, out io.Writer) error {
 		if !p.Route.valid() {
 			return errors.New("invalid child route")
 		}
-		return runPolicyRelayChild(p, channel.(*net.UnixConn), deadline, out)
+		channels := []*net.UnixConn{channel.(*net.UnixConn)}
+		if p.Route.count() == 2 {
+			f := os.NewFile(8, "second-peer")
+			if f == nil {
+				return errors.New("second channel unavailable")
+			}
+			c, e := net.FileConn(f)
+			f.Close()
+			if e != nil {
+				return e
+			}
+			defer c.Close()
+			u, ok := c.(*net.UnixConn)
+			if !ok {
+				return errors.New("second Unix channel required")
+			}
+			channels = append(channels, u)
+		}
+		return runPolicyRelayChild(p, channels, deadline, out)
 	}
 	if p.Role == "server" {
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
