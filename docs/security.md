@@ -205,3 +205,9 @@ The read-only OCI layout verifier now rechecks every metadata and blob file's an
 ### Post-read stack declaration identity guard
 
 Native stack source loading now rechecks the open file inode, anchored pathname, regular-file type and byte count immediately after reading and before parsing. Tests simulate same-size replacement, in-place resize and a symlink swap. This reduces source pathname races but does not certify persistent filesystem snapshots or live running-state freshness.
+
+## Stable qualification security hold — December 2, 2026
+
+Upstream runc 1.6.0 (November 27, 2026) incorporates moby/sys/user 0.5.1, which corrects CVE-2026-135844 (unbounded user/group parsing). Both previously pinned authorized host runc 1.5.3 binaries were independently inspected with Go build metadata and contain moby/sys/user 0.4.0. Do not launch new OCI fixtures using those binaries. The conservative runc version minimum is now 1.6.0; crun baseline unchanged. This is a version gate, not signature or patch attestation. Do not infer that every later runtime is safe. All existing live fixtures that pin runc 1.5.3 are suspended, including direct external-runtime scripts; do not change their hashes until exact patched runtime signature, dependency metadata, host compatibility and new isolated lifecycle are qualified. Existing installed preview and Docker workloads must not be migrated or replaced in place. No new launches were performed during this review.
+
+References: https://github.com/opencontainers/runc/releases/tag/v1.6.0 and https://access.redhat.com/security/cve/cve-2026-135844 .
