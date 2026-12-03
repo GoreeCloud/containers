@@ -587,6 +587,36 @@ with subprocess.Popen([*base,checkpoint,*tail],stdout=subprocess.PIPE,stderr=sub
 assert before==[f.read_bytes() for f in files] and not (s/"stop-intent").exists()
 print("CHECKPOINT_PINNED_SUPERVISOR_RESUME_PASS")
 PYRESUME
+    python3 -I - "$gc" "$workspace" "$pin" "${fresh[0]}" "${fresh[1]}" "$checkpoint" <<'PYMANAGED'
+import hashlib,json,pathlib,select,subprocess,sys
+gc,w,pin,session,receipt,checkpoint=sys.argv[1:]
+w=pathlib.Path(w)
+def digest(b):return "sha256:"+hashlib.sha256(b).hexdigest()
+def encode(a):return json.dumps(a,separators=(",",":"),ensure_ascii=True).encode()
+a=dict(version=1,spec=str(w/"stack.json"),admission=str(w/"admission.json"),admissionSHA256=pin,store=str(w/"store"),session=session,receiptSHA256=receipt,mappingStore=str(w/"leases"),checkpointSHA256=checkpoint,bootSHA256=digest(pathlib.Path("/proc/sys/kernel/random/boot_id").read_bytes()),cgroupSHA256=digest(pathlib.Path("/proc/self/cgroup").read_bytes()),threshold=2,intervalSeconds=5,windowSeconds=30)
+files=[pathlib.Path(session)/"supervisor-checkpoint.json",w/"sessions/supervisor-budget-1.json",w/"sessions/supervisor-budget-2.json"]
+before=[f.read_bytes() for f in files]
+for key in ("bootSHA256","cgroupSHA256"):
+ b=dict(a);b[key]="sha256:"+"0"*64
+ path=w/("managed-bad-"+key+".json");raw=encode(b);path.write_bytes(raw);path.chmod(0o600)
+ r=subprocess.run([gc,"stack","run-managed-supervisor-local",str(path),digest(raw),"--experimental"],capture_output=True,text=True,timeout=8)
+ assert r.returncode!=0 and not r.stdout and "boot or cgroup mismatch" in r.stderr
+path=w/"managed-supervisor.json";raw=encode(a);path.write_bytes(raw);path.chmod(0o600)
+base=[gc,"stack","run-managed-supervisor-local",str(path)]
+r=subprocess.run([*base,"sha256:"+"0"*64,"--experimental"],capture_output=True,text=True,timeout=8)
+assert r.returncode!=0 and not r.stdout
+with subprocess.Popen([*base,digest(raw),"--experimental"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as p:
+ try:
+  assert select.select([p.stdout],[],[],8)[0]
+  e=json.loads(p.stdout.readline());assert e["phase"]=="observed" and e["running"]==3 and e["checkpointSHA256"]==checkpoint
+  p.terminate();out,err=p.communicate(timeout=5)
+  assert p.returncode==0,err
+  assert json.loads(out.splitlines()[-1])["phase"]=="monitor-ended"
+ finally:
+  if p.poll() is None:p.terminate();p.wait(timeout=5)
+assert before==[f.read_bytes() for f in files]
+print("MANAGED_SUPERVISOR_ADMISSION_PASS")
+PYMANAGED
 
     [[ "${fresh[0]}" != "$first" && "${fresh[1]}" != "$firstpin" ]]
     "$gc" stack review-confinement-local "$workspace/stack.json" "${fresh[0]}" "${fresh[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'

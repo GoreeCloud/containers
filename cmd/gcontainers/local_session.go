@@ -28,6 +28,14 @@ func localSession(action string, args []string, out io.Writer) error {
 	defer cancel()
 	var report any
 	switch action {
+	case "run-managed-supervisor-local":
+		if len(args) != 3 || args[2] != "--experimental" {
+			return errors.New("usage: stack run-managed-supervisor-local PRIVATE_SERVICE_ADMISSION SHA256 --experimental")
+		}
+		signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		encoder := json.NewEncoder(out)
+		return stack.RunManagedSupervisor(signalCtx, args[0], args[1], bin, func(ev stack.ContinuousEvent) error { return encoder.Encode(ev) })
 	case "probe-health-local":
 		if len(args) != 6 || args[5] != "--experimental" {
 			return errors.New("usage: stack probe-health-local STACK SESSION RECEIPT_SHA INSTANCE_ID NSENTER_SHA --experimental")
