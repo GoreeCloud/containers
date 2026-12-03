@@ -150,7 +150,9 @@ jobs:
           pathlib.Path(sys.argv[1]).write_text(s)
           PY
           CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
-          gcc -static -O2 -Wall -Wextra -Werror scripts/fixtures/oci-volume-guest.c -o "$d/probe"
+          # This canary mounts /data/fixture, not the standalone guest default.
+          # Hold the successful guest briefly for the engine's live readback.
+          gcc -static -O2 -Wall -Wextra -Werror '-DGC_VOLUME_TARGET="/data/fixture"' -DGC_VOLUME_HOLD=2 scripts/fixtures/oci-volume-guest.c -o "$d/probe"
           install -m 0600 scripts/volume-exercise-smoke.sh "$d/volume-exercise-smoke.sh"
           (cd "$d"; sha256sum gcontainers probe canary.sh volume-exercise-smoke.sh > SHA256SUMS)
           unit="gc-containers-canary-managed-${d##*.}"
