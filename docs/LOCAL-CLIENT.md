@@ -1,3 +1,5 @@
 # Local management client preview
 
 `gcontainers local-query ABS_SOCKET health|journal` makes a bounded GET request to a private same-UID Unix socket. Socket ownership, mode, path identity and connected SO_PEERCRED are checked. The client refuses symlinks, arbitrary endpoints, redirects, oversized or invalid JSON, and other HTTP statuses. Journal conflict (409) reports recovery evidence and exits unsuccessfully. No TCP, credential integration or mutations. Same UID is not a verified application identity. Real socket tests passed.
+
+The read-only host-resources endpoint reports actual Linux/VM MemTotal and MemAvailable, logical CPUs available to the engine process, and total/available bytes of the filesystem holding the private runtime root. It requires the existing runtime-enabled private Unix endpoint, validated response schema and same-UID peer. No host path, identifiers, per-container statistics, historical trends, atomic snapshot, remote authorization or lifecycle mutation. Counts are bounded below the exact browser integer limit; failed observations return unavailable rather than zero.

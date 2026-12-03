@@ -1,14 +1,16 @@
-name: Linux desktop preview
+name: Cross-platform management preview
 on:
   pull_request:
     paths:
       - "desktop/**"
       - "scripts/desktop-dashboard-smoke.sh"
+      - "scripts/ci-prepare-flutter.py"
       - ".github/workflows/desktop-preview.yml"
   push:
     branches: ["feat/**"]
     paths:
       - "desktop/**"
+      - "scripts/ci-prepare-flutter.py"
       - ".github/workflows/desktop-preview.yml"
 permissions:
   contents: read
@@ -20,10 +22,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          flutter-version: "3.27.4"
-          channel: stable
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
       - name: Install Linux Flutter build prerequisites
         run: |
           sudo apt-get update
@@ -36,3 +37,36 @@ jobs:
         run: flutter test --reporter expanded
       - working-directory: desktop/dashboard
         run: flutter build linux --debug --no-pub
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
+      - working-directory: desktop/dashboard
+        run: flutter pub get --enforce-lockfile
+      - working-directory: desktop/dashboard
+        run: flutter build web --release --no-pub --no-web-resources-cdn --pwa-strategy=none
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
+      - name: Select existing Java 17
+        run: |
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          flutter config --jdk-dir="$JAVA_HOME_17_X64"
+      - working-directory: desktop/dashboard
+        run: flutter pub get --enforce-lockfile
+      - working-directory: desktop/dashboard
+        run: flutter build apk --debug --no-pub

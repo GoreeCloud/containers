@@ -19,7 +19,7 @@ func Query(ctx context.Context, socket, endpoint string) (json.RawMessage, int, 
 	if ctx == nil || os.Geteuid() == 0 || !filepath.IsAbs(socket) || filepath.Clean(socket) != socket {
 		return nil, 0, errors.New("private absolute local socket required")
 	}
-	if endpoint != "health" && endpoint != "journal" && endpoint != "runtime-summary" {
+	if endpoint != "health" && endpoint != "journal" && endpoint != "runtime-summary" && endpoint != "host-resources" {
 		return nil, 0, errors.New("unsupported API endpoint")
 	}
 	parent := filepath.Dir(socket)

@@ -2,7 +2,7 @@
 
 ## Objective
 
-Deliver a GoreeCloud-owned Linux container platform that directly manages OCI containers, image lifecycle, networking, persistent storage, application stacks, and optional multi-host orchestration; provide migration from Docker/Podman without forcing vendor-specific app changes.
+Deliver a GoreeCloud-owned Linux-deployable container platform that directly manages OCI containers, image lifecycle, networking, persistent storage, application stacks, and optional multi-host orchestration; provide migration from Docker/Podman without forcing vendor-specific app changes.
 
 ## Current prototype (0.1-dev)
 
@@ -19,7 +19,7 @@ internal/engine: state-root enforcement, ID validation, exec-without-shell
          +--- Linux namespaces, cgroups, seccomp, LSM and kernel
 ```
 
-There is no daemon, socket API, registry client, local image store, networking controller, volume manager, builder, service scheduler, or web interface at this stage. The external low-level OCI runtime executes containers; the GoreeCloud code owns the initial lifecycle boundary and policy checker.
+The original prototype lacked these capabilities. Subsequent integrated previews have added restricted functionality; consult the current feature and acceptance registers. The external low-level OCI runtime executes containers; the GoreeCloud code owns the initial lifecycle boundary and policy checker.
 
 ## Intended modules (not implemented)
 
@@ -49,3 +49,7 @@ No Kubernetes distribution, no rootful-by-default daemon, no Docker socket imper
 ## Target operating environment
 
 Primary development is the founder's Linux laptop; VPS Mesh is the sole designated VPS for future staging and deployment. Retiring legacy infrastructure remains migration-only, with no new workloads or configurations. Production remains unchanged in this milestone.
+
+## Cross-platform client architecture
+
+A shared Flutter management UI targets Linux, web and Android, with platform-specific local/remote adapters and a common authenticated versioned API. Windows and macOS are outside native product scope. The current Unix read-only API is not exposed remotely. See [platform requirements](PLATFORM-REQUIREMENTS.md).
