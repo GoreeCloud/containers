@@ -55,6 +55,15 @@ func localSession(action string, args []string, out io.Writer) error {
 			return err
 		}
 		report, e = stack.ReviewLocalConfinement(ctx, s, args[1], args[2], bin)
+	case "review-addresses-local":
+		if len(args) != 9 {
+			return errors.New("usage: stack review-addresses-local STACK POLICY POLICY_SHA NETWORK_PLAN_SHA DISCOVERY_SHA CIDR ADDRESS_PLAN_SHA SESSION RECEIPT_SHA")
+		}
+		s, err := stack.Load(args[0])
+		if err != nil {
+			return err
+		}
+		report, e = stack.ReviewLocalAddresses(ctx, s, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], bin)
 	case "review-endpoints-local":
 		if len(args) != 6 {
 			return errors.New("usage: stack review-endpoints-local STACK POLICY POLICY_SHA NETWORK_PLAN_SHA SESSION RECEIPT_SHA")

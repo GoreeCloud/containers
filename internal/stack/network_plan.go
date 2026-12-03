@@ -15,6 +15,7 @@ type InstanceConnection struct {
 	Port         int    `json:"port"`
 }
 type InstanceNetworkPlan struct {
+	addressReview             *DNSAddressPlan
 	ReadOnly                  bool                 `json:"readOnly"`
 	StackSHA256               string               `json:"stackSHA256"`
 	InstancePlanSHA256        string               `json:"instancePlanSHA256"`
