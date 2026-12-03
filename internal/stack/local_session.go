@@ -39,7 +39,7 @@ func acquireSupervisorLease(ctx context.Context, parent string) (*localLease, er
 	return acquireNamedLocalLease(ctx, parent, "local-supervisor.lock", true)
 }
 func acquireNamedLocalLease(ctx context.Context, parent, name string, immediate bool) (*localLease, error) {
-	if name != "local-session.lock" && name != "local-supervisor.lock" {
+	if name != "local-session.lock" && name != "local-supervisor.lock" && name != "catalog-grant.lock" {
 		return nil, errors.New("invalid local lease kind")
 	}
 	if ctx == nil || os.Geteuid() == 0 {
@@ -76,6 +76,9 @@ func acquireNamedLocalLease(ctx context.Context, parent, name string, immediate 
 		}
 		if immediate && e == syscall.EWOULDBLOCK {
 			l.close()
+			if name == "catalog-grant.lock" {
+				return nil, errors.New("another catalog grant holds the parent lease")
+			}
 			return nil, errors.New("another local supervisor holds the parent lease")
 		}
 		if e != syscall.EWOULDBLOCK {
