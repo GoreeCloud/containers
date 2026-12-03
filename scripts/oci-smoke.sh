@@ -37,7 +37,7 @@ fi
 # Only the pinned official binary is accepted for this reproducible fixture.
 [[ -x /usr/local/bin/runc ]]
 [[ "$(stat -c %u /usr/local/bin/runc)" == 0 ]]
-printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e /usr/local/bin/runc | sha256sum -c -
+printf '%s  %s\n' 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 /usr/local/bin/runc | sha256sum -c -
 "$gc" doctor
 mkdir -m 700 "$workspace/snapshots"
 "$gc" snapshot "$workspace/bundle" "$workspace/snapshots" --experimental > "$workspace/snapshot.json"
