@@ -11,6 +11,7 @@ import (
 )
 
 var stagingScopeName = regexp.MustCompile("^gc-containers-canary-[a-zA-Z0-9-]{1,80}[.]scope$")
+var stagingManagedServiceName = regexp.MustCompile("^gc-containers-canary-managed-[a-zA-Z0-9-]{1,72}[.]service$")
 
 func unifiedMembership(raw string) (string, error) {
 	lines := strings.Split(strings.TrimSpace(raw), "\n")
@@ -29,7 +30,7 @@ func stagingParent(raw string) (string, error) {
 		return "", e
 	}
 	parent := filepath.Dir(p)
-	if filepath.Base(p) != "launcher" || !stagingScopeName.MatchString(filepath.Base(parent)) || parent == filepath.Base(parent) {
+	if filepath.Base(p) != "launcher" || !(stagingScopeName.MatchString(filepath.Base(parent)) || stagingManagedServiceName.MatchString(filepath.Base(parent))) || parent == filepath.Base(parent) {
 		return "", errors.New("dedicated staging launcher scope required")
 	}
 	return parent, nil
@@ -221,4 +222,14 @@ func stagingBudget(root *os.Root) ([4]string, error) {
 		evidence[i+2] = strconv.FormatUint(v, 10)
 	}
 	return evidence, nil
+}
+
+// VerifyManagedStaging requires the existing opt-in bounded staging guard.
+// Neither a service name nor an environment flag alone authorizes operation.
+func VerifyManagedStaging(ctx context.Context) error {
+	enabled, e := stagingGuardEnabled()
+	if e != nil || !enabled {
+		return errors.New("managed supervisor requires bounded staging guard")
+	}
+	return verifyStagingScope(ctx, nil)
 }
