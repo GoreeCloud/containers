@@ -172,7 +172,7 @@ func (e *Engine) StopBound(ctx context.Context, want InstanceBinding) error {
 		if s.Status == "stopped" {
 			return nil
 		}
-		_, err = e.call(ctx, "kill", want.ID, "SIGTERM")
+		_, err = e.callWithJournalBinding(ctx, nil, &want, "kill", want.ID, "SIGTERM")
 		return err
 	})
 }
