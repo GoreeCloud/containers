@@ -562,6 +562,31 @@ assert before==[(w/"sessions"/("supervisor-budget-%d.json"%i)).read_bytes() for 
 assert not (pathlib.Path(session)/"stop-intent").exists()
 print("SUPERVISOR_EXCLUSIVE_CROSS_PROCESS_PASS")
 PYEXCLUSIVE
+    python3 -I - "$gc" "$workspace" "$pin" "${fresh[0]}" "${fresh[1]}" "$checkpoint" <<'PYRESUME'
+import json,pathlib,select,subprocess,sys
+gc,w,pin,session,receipt,checkpoint=sys.argv[1:]
+w=pathlib.Path(w);s=pathlib.Path(session)
+base=[gc,"stack","resume-supervisor-local",str(w/"stack.json"),str(w/"admission.json"),pin,str(w/"store"),session,receipt,str(w/"leases")]
+tail=["2","5","30","--experimental"]
+files=[s/"supervisor-checkpoint.json",w/"sessions/supervisor-budget-1.json",w/"sessions/supervisor-budget-2.json"]
+before=[f.read_bytes() for f in files]
+bad=subprocess.run([*base,"sha256:"+"0"*64,*tail],capture_output=True,text=True,timeout=8)
+assert bad.returncode!=0
+events=[json.loads(l) for l in bad.stdout.splitlines()]
+assert len(events)==1 and events[0]["phase"]=="review-required" and events[0]["samples"]==0 and events[0]["restarts"]==0
+with subprocess.Popen([*base,checkpoint,*tail],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as p:
+ try:
+  assert select.select([p.stdout],[],[],8)[0]
+  e=json.loads(p.stdout.readline())
+  assert e["phase"]=="observed" and e["samples"]==1 and e["running"]==3 and e["checkpointSHA256"]==checkpoint and not e["recoveryReviewRequired"]
+  p.terminate();out,err=p.communicate(timeout=5)
+  assert p.returncode==0,err
+  assert json.loads(out.splitlines()[-1])["phase"]=="monitor-ended"
+ finally:
+  if p.poll() is None:p.terminate();p.wait(timeout=5)
+assert before==[f.read_bytes() for f in files] and not (s/"stop-intent").exists()
+print("CHECKPOINT_PINNED_SUPERVISOR_RESUME_PASS")
+PYRESUME
 
     [[ "${fresh[0]}" != "$first" && "${fresh[1]}" != "$firstpin" ]]
     "$gc" stack review-confinement-local "$workspace/stack.json" "${fresh[0]}" "${fresh[1]}" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3'
