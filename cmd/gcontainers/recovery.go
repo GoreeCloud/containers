@@ -164,3 +164,22 @@ func recoveryCreateIntent(args []string, out io.Writer) error {
 	}
 	return engine.ErrUnresolvedMutation
 }
+
+func recoveryCancelUndispatchedCreate(args []string, out io.Writer) error {
+	if len(args) != 4 || args[0] != "runc" || args[3] != "--experimental" {
+		return errors.New("usage: recovery-cancel-undispatched-create runc ID JOURNAL_SHA --experimental")
+	}
+	base := os.Getenv("XDG_RUNTIME_DIR")
+	real, err := filepath.EvalSymlinks(base)
+	if err != nil || !filepath.IsAbs(base) || filepath.Clean(base) != base || real != base {
+		return errors.New("private runtime base required")
+	}
+	e := &engine.Engine{StateRoot: filepath.Join(base, "goreecloud-containers")}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r, err := e.CancelUndispatchedCreate(ctx, args[1], args[2])
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(r)
+}

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/GoreeCloud/containers/internal/atomicpublish"
 	"io"
 	"os"
 	"path/filepath"
@@ -401,7 +402,7 @@ func publishCopyChecked(ctx context.Context, src, base *os.Root, basePath, name,
 	}
 	// Rename the fully checked tree in the same anchored directory,
 	// atomically refusing all existing destinations, including empty dirs.
-	if e = renameNoReplace(parent, stage, name); e != nil {
+	if e = atomicpublish.RenameNoReplace(parent, stage, name); e != nil {
 		return BackupReport{}, errors.Join(errors.New("atomic no-replace publication refused"), e)
 	}
 	// Once published never remove the final tree on an uncertain sync.
