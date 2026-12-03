@@ -5,6 +5,11 @@ umask 077
 oom_restart=false
 policy_restart=false
 catalog_lifecycle=false
+catalog_auth=false
+if [[ "${2:-}" == --catalog-auth-lifecycle ]];then
+ catalog_auth=true
+ set -- "$1" --catalog-lifecycle
+fi
 if [[ "${2:-}" == --catalog-lifecycle ]];then
  [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
  catalog_lifecycle=true
@@ -138,6 +143,101 @@ PYCATALOG
  find "$workspace/store" -type f -print0 | sort -z | xargs -0 sha256sum > "$workspace/store-before.sha"
  if "$gc" application install-local "$workspace/catalog.json" "$catpin" "$app" "$removepin" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental;then exit 1;fi
  test ! -e "$workspace/sessions/active-session"
+ if [[ "$catalog_auth" == true ]];then
+ python3 -I - "$gc" "$workspace" "$catpin" "$app" "$installpin" "$removepin" "$pin" <<'PYAUTH'
+import hashlib,http.client,json,os,pathlib,select,ssl,subprocess,sys
+gc,w,catpin,app,installpin,removepin,admissionpin=sys.argv[1:]
+w=pathlib.Path(w);keys=w/"grant-credentials";keys.mkdir(mode=0o700)
+openssl="/usr/bin/openssl"
+assert pathlib.Path(openssl).stat().st_uid==0
+def run(*a):return subprocess.check_output([openssl,*a],cwd=keys,stderr=subprocess.DEVNULL,timeout=10)
+run("req","-new","-x509","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-nodes","-keyout","ca.key","-out","ca.pem","-days","1","-subj","/CN=GC isolated lifecycle CA","-addext","basicConstraints=critical,CA:TRUE","-addext","keyUsage=critical,keyCertSign,cRLSign")
+for i,kind in enumerate(("server","client","other")):
+ run("req","-new","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-nodes","-keyout",kind+".key","-out",kind+".csr","-subj","/CN="+kind)
+ ext=keys/(kind+".ext")
+ ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage="+("serverAuth\nsubjectAltName=IP:127.0.0.1\n" if kind=="server" else "clientAuth\n"))
+ run("x509","-req","-in",kind+".csr","-CA","ca.pem","-CAkey","ca.key","-set_serial",str(i+10),"-days","1","-extfile",ext.name,"-out",kind+".pem")
+def digest(b):return "sha256:"+hashlib.sha256(b).hexdigest()
+clientpin=digest(run("x509","-in","client.pem","-outform","DER"))
+def execute(action,op,source,target):
+ g=dict(version=1,action=action,catalog=str(w/"catalog.json"),catalogSHA256=catpin,application=app,operationSHA256=op,admission=str(w/"admission.json"),admissionSHA256=admissionpin,storeOrSession=source,parentOrReceipt=target,mapping=str(w/"leases"),clientSHA256=clientpin,bootSHA256=digest(pathlib.Path("/proc/sys/kernel/random/boot_id").read_bytes()),cgroupSHA256=digest(pathlib.Path("/proc/self/cgroup").read_bytes()))
+ path=w/("grant-"+action+".json");raw=json.dumps(g,separators=(",",":")).encode();path.write_bytes(raw)
+ pin=digest(raw);intent=w/("grant-"+pin[7:]+"-intent");result=w/("grant-"+pin[7:]+"-result.json")
+ cmd=[gc,"serve-catalog-tls-preview",str(keys/"server.pem"),str(keys/"server.key"),str(keys/"ca.pem"),clientpin,str(path),pin,"0","--experimental"]
+ def invoke(replay=False):
+  with subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as p:
+   try:
+    assert select.select([p.stdout],[],[],8)[0]
+    ready=json.loads(p.stdout.readline());host,port=ready["listen"].split(":");assert host=="127.0.0.1" and ready["stagingOnly"] and not ready["deploymentAuthorized"]
+    def request(cert,grant=pin,method="POST",origin=False):
+     ctx=ssl.create_default_context(cafile=str(keys/"ca.pem"));ctx.minimum_version=ssl.TLSVersion.TLSv1_3
+     if cert:ctx.load_cert_chain(str(keys/(cert+".pem")),str(keys/(cert+".key")))
+     conn=http.client.HTTPSConnection(host,int(port),context=ctx,timeout=95)
+     try:
+      h={"X-GoreeCloud-Grant":grant}
+      if origin:h["Origin"]="https://other.invalid"
+      conn.request(method,"/v1/catalog-operation",headers=h)
+      r=conn.getresponse();return r.status,r.read(2048)
+     finally:conn.close()
+    if not replay:
+     for cert in (None,"other"):
+      try:request(cert)
+      except (ssl.SSLError,ConnectionResetError,BrokenPipeError,http.client.RemoteDisconnected):pass
+      else:raise AssertionError("unadmitted certificate")
+     assert request("client","sha256:"+"0"*64)[0]==403
+     assert request("client",method="GET")[0]==403
+     assert request("client",origin=True)[0]==403
+     assert not intent.exists() and not result.exists()
+     status,b=request("client");assert status==200 and json.loads(b)==dict(completed=True,recoveryReviewRequired=False,deploymentAuthorized=False)
+     assert request("client")[0]==409
+    else:
+     assert request("client")[0]==409
+   finally:
+    if p.poll() is None:p.terminate();p.wait(timeout=10)
+   assert p.returncode==0
+ def review():
+  return json.loads(subprocess.check_output([gc,"application","review-grant",str(path),pin],timeout=8))
+ assert review()==dict(readOnly=True,intentPresent=False,resultPresent=False,recordedCompleted=False,recoveryReviewRequired=False,liveStateVerified=False,replayAuthorized=False)
+ invoke()
+ assert review()==dict(readOnly=True,intentPresent=True,resultPresent=True,recordedCompleted=True,recoveryReviewRequired=False,liveStateVerified=False,replayAuthorized=False)
+ before=(intent.read_bytes(),result.read_bytes())
+ assert before[0]==(pin+"\n").encode()
+ assert all(f.stat().st_mode&0o777==0o600 for f in (intent,result))
+ invoke(True)
+ assert before==(intent.read_bytes(),result.read_bytes())
+ # Simulate a lost result in this synthetic fixture only; retain the exact
+ # original separately. Intent alone must refuse replay and demand review.
+ saved=result.with_name(result.name+".fixture-saved")
+ result.rename(saved)
+ assert review()==dict(readOnly=True,intentPresent=True,resultPresent=False,recordedCompleted=False,recoveryReviewRequired=True,liveStateVerified=False,replayAuthorized=False)
+ invoke(True)
+ assert not result.exists() and intent.read_bytes()==before[0]
+ saved.rename(result)
+ assert before==(intent.read_bytes(),result.read_bytes())
+ print("CATALOG_GRANT_INTENT_ONLY_REVIEW_PASS")
+ record=json.loads(before[1]);assert record["grantSHA256"]==pin and record["outcome"]["completed"]
+ return record["report"]
+r=execute("install",installpin,str(w/"store"),str(w/"sessions"))
+assert r["allRunningObserved"] and r["allDelegatedEvidenceObserved"]
+status=json.loads(subprocess.check_output([gc,"stack","status-local",r["sessionDirectory"],r["receiptSHA256"]]))
+assert status["running"]==3 and status["bindingsObserved"]
+z=execute("uninstall",removepin,r["sessionDirectory"],r["receiptSHA256"])
+assert z["cleanupVerified"] and not z["recoveryReviewRequired"]
+print("AUTHENTICATED_CATALOG_INSTALL_UNINSTALL_REPLAY_PASS")
+# Remove only disposable, exact generated test credential files.
+for f in keys.iterdir():
+ assert f.is_file() and not f.is_symlink() and f.parent==keys
+ f.unlink()
+keys.rmdir()
+PYAUTH
+ test ! -e "$workspace/sessions/active-session"
+ test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
+ find "$workspace/store" -type f -print0 | sort -z | xargs -0 sha256sum > "$workspace/store-after.sha"
+ cmp "$workspace/store-before.sha" "$workspace/store-after.sha"
+ echo CATALOG_LOCAL_INSTALL_UNINSTALL_PASS
+ exit 0
+
+ fi
  "$gc" application install-local "$workspace/catalog.json" "$catpin" "$app" "$installpin" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/catalog-installed.json"
  mapfile -t result < <(python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["allRunningObserved"] and r["allDelegatedEvidenceObserved"] and not r["deploymentAuthorized"];print(r["sessionDirectory"]);print(r["receiptSHA256"])' < "$workspace/catalog-installed.json")
  session="${result[0]}";receipt="${result[1]}"
