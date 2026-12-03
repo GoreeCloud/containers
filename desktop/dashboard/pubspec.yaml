@@ -1,5 +1,5 @@
 name: goreecloud_containers
-description: Privacy-minimized local runtime dashboard for GoreeCloud Containers.
+description: Shared management client for GoreeCloud Containers (development preview).
 publish_to: none
 version: 0.1.0+1
 environment:

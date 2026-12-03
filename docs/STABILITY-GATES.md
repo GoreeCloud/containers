@@ -153,3 +153,7 @@ Integrated preview 00e1c51 contains the qualified bounded continuous supervisor,
 | Cutover | Per-workload compatibility, restore, performance, rollback, operator approval; retain incumbent deployments until accepted |
 
 Do not close milestone issues or promote the source-admission draft merely because preview CI passed. Partial launch contradictions classify the already validated journal prefix against observed inventory, not live binding proof or cleanup permission. Source rights are not established by git authorship. No public tag, production installation, cross-boot recovery, mount or network authorization follows from this candidate.
+
+## Required platform and client acceptance (founder directive, December 2, 2026)
+
+[Platform and management requirements](PLATFORM-REQUIREMENTS.md) are additional hard release gates: actual Linux and Windows host deployment, native Linux and Windows desktop management, web and Android management, and functional role-scoped application/service install, uninstall and other management workflows. macOS is deferred. Windows Linux-OCI hosting via managed WSL2 is a proposed architecture, not verified support. Do not promote runner scaffolds or CI compilation into operational acceptance. Current local dashboard is read-only; authenticated remote API and all client lifecycle mutation gates remain open.

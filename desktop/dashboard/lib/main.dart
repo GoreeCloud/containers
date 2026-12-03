@@ -6,8 +6,9 @@ import 'runtime_summary.dart';
 void main(List<String> args) {
   // No discovery, automatic startup polling, configuration persistence or remote
   // access. The operator supplies a reviewed CLI digest and socket.
-  final SummarySource? source =
-      args.length == 3 ? LocalSummarySource(args[0], args[1], args[2]) : null;
+  final SummarySource? source = supportsLocalSummary && args.length == 3
+      ? LocalSummarySource(args[0], args[1], args[2])
+      : null;
   runApp(ContainersApp(source: source));
 }
 
@@ -192,13 +193,17 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
               Text(page == 0 ? 'Runtime overview' : 'Trust boundaries',
                   style: theme.textTheme.headlineMedium),
               const SizedBox(height: 8),
-              Text('Local · read-only · development preview',
+              Text(
+                  supportsLocalSummary
+                      ? 'Local · read-only · development preview'
+                      : 'Disconnected · development preview',
                   style: theme.textTheme.bodyLarge),
               const SizedBox(height: 24),
               if (page == 0) ...[
                 if (widget.source == null)
-                  const Text(
-                      'Start with a reviewed local CLI path, SHA-256 digest and private Unix socket. No runtime connected.'),
+                  Text(supportsLocalSummary
+                      ? 'Start with a reviewed local CLI path, SHA-256 digest and private Unix socket. No runtime connected.'
+                      : 'No runtime connected. Authenticated remote management is not available in this preview.'),
                 if (monitorStatus != null)
                   Semantics(liveRegion: true, child: Text(monitorStatus!)),
                 if (monitoring) Text('Observations: $monitorSamples / 10'),
@@ -262,7 +267,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
                     label: const Text('Refresh locally')),
               ] else ...[
                 const Text(
-                    'The dashboard calls only the existing privacy-minimized local-query runtime-summary command.'),
+                    'The Linux dashboard calls only the existing privacy-minimized local-query runtime-summary command. Other clients remain disconnected.'),
                 const SizedBox(height: 16),
                 for (final text in [
                   'No container identifiers, paths, PIDs or annotations displayed.',

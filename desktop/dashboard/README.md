@@ -30,3 +30,10 @@ On the authorized Linux laptop, Flutter analyze and four widget/schema tests pas
 ## Source and licensing
 
 The exact gc-ui Flutter adapter files are in `../vendor/gc_ui_expressive`, from cc3e1042dcb13a1c821661ba232c734f230237b6, with MIT license and provenance. Flutter-generated Linux runner from SDK 3.27.4 and Dart crypto 3.0.5 BSD notices are in `../licenses`; package versions and hashes are locked. Full downstream release dependency/security/license review remains required; preserve original repository license notices.
+
+
+## Cross-platform management direction
+
+Linux, Windows, web and Android share this Flutter application and existing GoreeCloud UI dependency. Linux alone currently connects to the local read-only Unix summary. Windows, Android and web runners are scaffolding and intentionally disconnected until authenticated remote API and secure platform-specific connection storage are implemented. No fake workload data, shell proxy, insecure direct engine socket or mutating buttons. Generated Flutter launcher artwork is temporary scaffold artwork, not approved branding. macOS is deferred. Windows hosting is proposed via a managed WSL2 environment, not a Windows-native OCI engine. See [platform requirements](../../docs/PLATFORM-REQUIREMENTS.md).
+
+Local preview evidence: Flutter 3.27.4 / Dart 3.6.2 analysis and six widget/model tests passed; actual isolated Linux native window and private Unix bridge smoke passed. Web release and Android debug scaffold compiled before a final explanatory UI text adjustment. Android package com.goreecloud.containers, version 0.1.0, target SDK 35, debug signature verified with META-INF warnings. Web compilation warned about an unused Cupertino font family. Windows runner and build job added; no Windows host test. Flutter/Gradle tooling freshness, approved artwork, release signing, physical Android acceptance and authenticated remote management remain required. No official artifact or deployment.
