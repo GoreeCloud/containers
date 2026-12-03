@@ -1,0 +1,425 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/GoreeCloud/containers/internal/bundle"
+)
+
+const pairRequest = "goreecloud-private-peer-request"
+const pairResponse = "goreecloud-private-peer-response"
+const pairAck = "goreecloud-private-peer-ack"
+const pairConfirmed = "goreecloud-private-peer-confirmed"
+
+type PairRelayReport struct {
+	RequestDelivered           bool `json:"requestDelivered"`
+	ResponseDelivered          bool `json:"responseDelivered"`
+	ClientAcknowledged         bool `json:"clientAcknowledged"`
+	SeparateNamespacesVerified bool `json:"separateNamespacesVerified"`
+	DeploymentAuthorized       bool `json:"deploymentAuthorized"`
+}
+type pairInput struct {
+	Role, HostUser, HostNet, GuestUser, GuestNet string
+	CallerUID, CallerGID                         int
+}
+type pairEndpoint struct {
+	input pairInput
+	files []*os.File
+	check func() error
+}
+
+func (e *Engine) pairEndpoint(ctx context.Context, b InstanceBinding, role string) (v pairEndpoint, err error) {
+	defer func() {
+		if err != nil {
+			for _, f := range v.files {
+				f.Close()
+			}
+		}
+	}()
+	s, err := bundle.Load(b.Bundle)
+	if err != nil {
+		return v, err
+	}
+	if err = bundle.RequireSingleCallerMapping(s, uint32(os.Geteuid()), uint32(os.Getegid())); err != nil {
+		return v, err
+	}
+	state, got, err := e.boundState(ctx, b.ID, b.Bundle)
+	if err != nil || state.Status != "running" || !sameBinding(b, got, "running") {
+		return v, errors.New("exact running binding required")
+	}
+	p := "/proc/" + strconv.FormatInt(state.PID, 10)
+	v.input.Role = role
+	v.input.CallerUID = os.Geteuid()
+	v.input.CallerGID = os.Getegid()
+	var host, guest []string
+	for _, k := range []string{"user", "net"} {
+		h, err := os.Readlink("/proc/self/ns/" + k)
+		if err != nil {
+			return v, err
+		}
+		g, err := os.Readlink(p + "/ns/" + k)
+		if err != nil || h == g {
+			return v, errors.New("distinct namespace required")
+		}
+		f, err := os.Open(p + "/ns/" + k)
+		if err != nil {
+			return v, err
+		}
+		v.files = append(v.files, f)
+		fd, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd())))
+		if err != nil || fd != g {
+			return v, errors.New("namespace descriptor mismatch")
+		}
+		host = append(host, h)
+		guest = append(guest, g)
+	}
+	v.input.HostUser = host[0]
+	v.input.HostNet = host[1]
+	v.input.GuestUser = guest[0]
+	v.input.GuestNet = guest[1]
+	var targetListener uint64
+	v.check = func() error {
+		now, got, err := e.boundState(ctx, b.ID, b.Bundle)
+		if err != nil || now != state || !sameBinding(b, got, "running") {
+			return errors.New("pair generation changed")
+		}
+		for i, k := range []string{"user", "net"} {
+			h, err := os.Readlink("/proc/self/ns/" + k)
+			if err != nil || h != host[i] {
+				return errors.New("observer namespace changed")
+			}
+			g, err := os.Readlink(p + "/ns/" + k)
+			if err != nil || g != guest[i] {
+				return errors.New("guest namespace changed")
+			}
+		}
+		proc, err := os.OpenRoot(p)
+		if err != nil {
+			return err
+		}
+		defer proc.Close()
+		raw, err := boundedKernelRead(proc, "status")
+		if err != nil {
+			return err
+		}
+		if _, err = observeDelegatedStatus(raw, uint32(os.Geteuid()), uint32(os.Getegid())); err != nil {
+			return err
+		}
+		raw, err = boundedKernelRead(proc, "net/dev")
+		if err != nil {
+			return err
+		}
+		n, err := parseNetDevices(raw)
+		if err != nil || !n.LoopbackOnly {
+			return errors.New("only private loopback allowed")
+		}
+		if role == "server" {
+			raw, err := boundedKernelRead(proc, "net/tcp")
+			if err != nil {
+				return err
+			}
+			inode, err := parseLoopbackListener(raw, 15432)
+			if err != nil || inode == 0 {
+				return errors.New("exact target listener required")
+			}
+			if targetListener != 0 && targetListener != inode {
+				return errors.New("target listener changed")
+			}
+			targetListener = inode
+		}
+		return ctx.Err()
+	}
+	return v, v.check()
+}
+
+// RelayPairPreview proves a fixed, bounded exchange between two separately
+// confined native guests. No routing table, DNS, host listener or generic proxy.
+func (e *Engine) RelayPairPreview(ctx context.Context, source, target InstanceBinding, helperPin string) (r PairRelayReport, err error) {
+	if ctx == nil || os.Geteuid() == 0 || !e.lockMutations || source.ID == target.ID || source.Bundle == target.Bundle {
+		return r, errors.New("distinct nonroot reviewed guests required")
+	}
+	first, second := source.ID, target.ID
+	if first > second {
+		first, second = second, first
+	}
+	err = e.mutate(ctx, first, func() error {
+		return e.mutate(ctx, second, func() error {
+			a, err := e.pairEndpoint(ctx, source, "client")
+			if err != nil {
+				return err
+			}
+			defer func() {
+				for _, f := range a.files {
+					f.Close()
+				}
+			}()
+			b, err := e.pairEndpoint(ctx, target, "server")
+			if err != nil {
+				return err
+			}
+			defer func() {
+				for _, f := range b.files {
+					f.Close()
+				}
+			}()
+			if a.input.GuestUser == b.input.GuestUser || a.input.GuestNet == b.input.GuestNet {
+				return errors.New("pair shares namespaces")
+			}
+			helper, err := pinnedNSHelper(helperPin)
+			if err != nil {
+				return err
+			}
+			defer helper.Close()
+			self, err := os.Open("/proc/self/exe")
+			if err != nil {
+				return err
+			}
+			defer self.Close()
+			fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+			if err != nil {
+				return err
+			}
+			left := os.NewFile(uintptr(fds[0]), "pair-left")
+			right := os.NewFile(uintptr(fds[1]), "pair-right")
+			defer left.Close()
+			defer right.Close()
+			c, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			child := func(v pairEndpoint, peer *os.File) (*exec.Cmd, *boundedOutput, error) {
+				raw, err := json.Marshal(v.input)
+				if err != nil {
+					return nil, nil, err
+				}
+				cmd := exec.CommandContext(c, "/proc/self/fd/6", "--preserve-credentials", "--user=/proc/self/fd/3", "--net=/proc/self/fd/4", "--", "/proc/self/fd/5", "__relay-pair-child")
+				cmd.ExtraFiles = []*os.File{v.files[0], v.files[1], self, helper, peer}
+				cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "GODEBUG=netdns=go"}
+				cmd.Stdin = bytes.NewReader(raw)
+				out := &boundedOutput{}
+				cmd.Stdout = out
+				cmd.Stderr = io.Discard
+				cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+				cmd.WaitDelay = time.Second
+				return cmd, out, nil
+			}
+			x, xo, err := child(a, left)
+			if err != nil {
+				return err
+			}
+			y, yo, err := child(b, right)
+			if err != nil {
+				return err
+			}
+			if err = a.check(); err != nil {
+				return err
+			}
+			if err = b.check(); err != nil {
+				return err
+			}
+			if err = y.Start(); err != nil {
+				return err
+			}
+			if err = x.Start(); err != nil {
+				cancel()
+				_ = y.Wait()
+				return err
+			}
+			left.Close()
+			right.Close()
+			done := make(chan error, 2)
+			go func() { done <- x.Wait() }()
+			go func() { done <- y.Wait() }()
+			one := <-done
+			if one != nil {
+				cancel()
+			}
+			two := <-done
+			if one != nil || two != nil || xo.truncated || yo.truncated || string(xo.data) != "client-acknowledged\n" || string(yo.data) != "server-exchanged\n" {
+				return errors.New("bounded peer exchange failed")
+			}
+			if err = a.check(); err != nil {
+				return err
+			}
+			if err = b.check(); err != nil {
+				return err
+			}
+			r = PairRelayReport{true, true, true, true, false}
+			return nil
+		})
+	})
+	return r, err
+}
+func pairRead(c net.Conn, want string) error {
+	b := make([]byte, len(want))
+	if _, e := io.ReadFull(c, b); e != nil || string(b) != want {
+		return errors.New("peer payload mismatch")
+	}
+	return nil
+}
+func pairWrite(c net.Conn, v string) error {
+	n, e := io.WriteString(c, v)
+	if e != nil || n != len(v) {
+		return errors.New("peer write incomplete")
+	}
+	return nil
+}
+func RunRelayPairChild(in io.Reader, out io.Writer) error {
+	raw, e := io.ReadAll(io.LimitReader(in, 2049))
+	if e != nil || len(raw) > 2048 {
+		return errors.New("invalid relay child input")
+	}
+	var p pairInput
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF || (p.Role != "client" && p.Role != "server") || p.CallerUID <= 0 || p.CallerGID <= 0 || os.Geteuid() != 0 || os.Getegid() != 0 {
+		return errors.New("invalid relay child")
+	}
+	if !userNSPattern.MatchString(p.HostUser) || !userNSPattern.MatchString(p.GuestUser) || p.HostUser == p.GuestUser || p.HostNet == p.GuestNet {
+		return errors.New("distinct namespaces required")
+	}
+	for _, n := range []string{p.HostNet, p.GuestNet} {
+		if _, e = parseNetNamespace(n); e != nil {
+			return e
+		}
+	}
+	for i, k := range []string{"user", "net"} {
+		want := []string{p.GuestUser, p.GuestNet}[i]
+		got, e := os.Readlink("/proc/self/ns/" + k)
+		if e != nil || got != want {
+			return errors.New("wrong relay namespace")
+		}
+		fd, e := os.Readlink("/proc/self/fd/" + strconv.Itoa(i+3))
+		if e != nil || fd != want {
+			return errors.New("wrong relay descriptor")
+		}
+	}
+	for _, m := range []struct {
+		name string
+		id   int
+	}{{"uid_map", p.CallerUID}, {"gid_map", p.CallerGID}} {
+		b, e := os.ReadFile("/proc/self/" + m.name)
+		f := strings.Fields(string(b))
+		if e != nil || len(f) != 3 || f[0] != "0" || f[1] != strconv.Itoa(m.id) || f[2] != "1" {
+			return errors.New("single caller mapping required")
+		}
+	}
+	for fd := 3; fd <= 6; fd++ {
+		syscall.Close(fd)
+	}
+	if e = dropHealthCapabilities(); e != nil {
+		return e
+	}
+	interfaces, e := net.Interfaces()
+	if e != nil || len(interfaces) != 1 || interfaces[0].Name != "lo" {
+		return errors.New("private loopback required")
+	}
+	f := os.NewFile(7, "pair-peer")
+	if f == nil {
+		return errors.New("relay channel unavailable")
+	}
+	channel, e := net.FileConn(f)
+	f.Close()
+	if e != nil {
+		return e
+	}
+	defer channel.Close()
+	if _, ok := channel.(*net.UnixConn); !ok {
+		return errors.New("private Unix channel required")
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	if e = channel.SetDeadline(deadline); e != nil {
+		return e
+	}
+	if p.Role == "server" {
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		defer cancel()
+		target, e := (&net.Dialer{}).DialContext(ctx, "tcp4", "127.0.0.1:15432")
+		if e != nil {
+			return e
+		}
+		defer target.Close()
+		if e = target.SetDeadline(deadline); e != nil {
+			return e
+		}
+		if e = pairRead(channel, pairRequest); e != nil {
+			return e
+		}
+		if e = pairWrite(target, pairRequest); e != nil {
+			return e
+		}
+		if e = pairRead(target, pairResponse); e != nil {
+			return e
+		}
+		if e = pairWrite(channel, pairResponse); e != nil {
+			return e
+		}
+		if e = pairRead(channel, pairAck); e != nil {
+			return e
+		}
+		if e = pairWrite(target, pairAck); e != nil {
+			return e
+		}
+		if e = pairRead(target, pairConfirmed); e != nil {
+			return e
+		}
+		if e = pairWrite(channel, pairConfirmed); e != nil {
+			return e
+		}
+
+		_, e = io.WriteString(out, "server-exchanged\n")
+		return e
+	}
+	l, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 15434})
+	if e != nil {
+		return e
+	}
+	defer l.Close()
+	if e = l.SetDeadline(deadline); e != nil {
+		return e
+	}
+	source, e := l.AcceptTCP()
+	if e != nil {
+		return e
+	}
+	defer source.Close()
+	if e = source.SetDeadline(deadline); e != nil {
+		return e
+	}
+	if e = pairRead(source, pairRequest); e != nil {
+		return e
+	}
+	if e = pairWrite(channel, pairRequest); e != nil {
+		return e
+	}
+	if e = pairRead(channel, pairResponse); e != nil {
+		return e
+	}
+	if e = pairWrite(source, pairResponse); e != nil {
+		return e
+	}
+	if e = pairRead(source, pairAck); e != nil {
+		return e
+	}
+	if e = pairWrite(channel, pairAck); e != nil {
+		return e
+	}
+	if e = pairRead(channel, pairConfirmed); e != nil {
+		return e
+	}
+	if e = pairWrite(source, pairConfirmed); e != nil {
+		return e
+	}
+
+	_, e = io.WriteString(out, "client-acknowledged\n")
+	return e
+}
