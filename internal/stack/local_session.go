@@ -298,6 +298,11 @@ type LocalSessionReport struct {
 	NetworkPolicyMatched              bool   `json:"networkPolicyMatched"`
 	NetworkPlanSHA256                 string `json:"networkPlanSHA256,omitempty"`
 	ProposedConnections               int    `json:"proposedConnections"`
+	EndpointObservationComplete       bool   `json:"endpointObservationComplete"`
+	ProposedEndpoints                 int    `json:"proposedEndpoints"`
+	ObservedListeningEndpoints        int    `json:"observedListeningEndpoints"`
+	MissingListeningEndpoints         int    `json:"missingListeningEndpoints"`
+	EndpointAvailabilityVerified      bool   `json:"endpointAvailabilityVerified"`
 	NetworkInterfacesObserved         int    `json:"networkInterfacesObserved"`
 	LoopbackOnlyInstances             int    `json:"loopbackOnlyInstances"`
 	NetworkObservationComplete        bool   `json:"networkObservationComplete"`
@@ -404,6 +409,7 @@ const (
 	localRestartStop
 	localSupervisorStatus
 	localSupervisorRecoveryReview
+	localEndpointReview
 )
 
 // ReviewLocalNetwork reuses all receipt, lease, mapping, journal and
@@ -544,7 +550,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 	}
 	if policy != nil {
-		if action != localNetworkReview {
+		if action != localNetworkReview && action != localEndpointReview {
 			return r, errors.New("network policy requires read-only review")
 		}
 		if e = matchReceiptNetworkPlan(rec, *policy); e != nil {
@@ -709,12 +715,13 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if e = checkLog(); e != nil {
 		return r, e
 	}
-	if action == localNetworkReview || action == localConfinementReview || action == localListenerReview {
+	if action == localNetworkReview || action == localConfinementReview || action == localListenerReview || action == localEndpointReview {
 		if r.Running != r.Expected || r.Stopped != 0 {
 			return r, errors.New("review requires all original live bindings")
 		}
 		total, loopback, confined := 0, 0, 0
 		var listenerObserved, healthComplete, healthVerified bool
+		var endpointCount, endpointReady int
 		namespaces := map[engine.NamespaceIdentity]bool{}
 		if action == localListenerReview {
 			if listener == nil {
@@ -799,6 +806,21 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 				}
 			}
 		}
+		if action == localEndpointReview {
+			if policy == nil || loopback != r.Expected || len(namespaces) != r.Expected {
+				return r, errors.New("isolated policy-bound endpoints required")
+			}
+			endpointCount, endpointReady, e = reviewPolicyEndpoints(ctx, *policy, func(c context.Context, id string, port int) (bool, error) {
+				b, ok := rec.Bindings[id]
+				if !ok {
+					return false, errors.New("endpoint binding unavailable")
+				}
+				return rt.ObserveBoundListener(c, b, port)
+			})
+			if e != nil {
+				return r, e
+			}
+		}
 		observed, err := rt.Inventory(ctx)
 		if err != nil || !reflect.DeepEqual(before, observed) {
 			return r, errors.New("inventory changed during live review")
@@ -864,6 +886,17 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			r.NetworkPolicyMatched = true
 			r.NetworkPlanSHA256 = policy.NetworkPlanSHA256
 			r.ProposedConnections = len(policy.Connections)
+		}
+		if action == localEndpointReview {
+			r.EndpointObservationComplete = true
+			r.ProposedEndpoints = endpointCount
+			r.ObservedListeningEndpoints = endpointReady
+			r.MissingListeningEndpoints = endpointCount - endpointReady
+			r.EndpointAvailabilityVerified = endpointCount > 0 && endpointReady == endpointCount
+			r.RecoveryReviewRequired = !r.EndpointAvailabilityVerified
+			if r.RecoveryReviewRequired {
+				return r, errors.New("one or more proposed endpoints unavailable; no connectivity verified")
+			}
 		}
 		return r, nil
 	}

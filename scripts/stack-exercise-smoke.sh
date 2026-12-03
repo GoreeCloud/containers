@@ -181,11 +181,27 @@ PYPOLICY
  "$gc" stack review-network-policy-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["networkPolicyMatched"] and r["proposedConnections"]==2 and r["networkObservationComplete"] and not r["networkEnforced"] and not r["deploymentAuthorized"]'
  if "$gc" stack review-network-policy-local "$workspace/stack.json" "$workspace/network-policy.json" "sha256:$(printf '%064d' 0)" "$session" "$receipt";then exit 1;fi
  echo RECEIPT_BOUND_POLICY_MATCH_PASS
+ netpin="$("$gc" stack network-plan "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" | python3 -c 'import json,sys;print(json.load(sys.stdin)["networkPlanSHA256"])')"
+ if "$gc" stack review-endpoints-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$netpin" "$session" "$receipt" > "$workspace/endpoints-missing.json";then exit 1;fi
+ python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["endpointObservationComplete"] and r["proposedEndpoints"]==2 and r["missingListeningEndpoints"]==2 and not r["endpointAvailabilityVerified"] and r["recoveryReviewRequired"] and not r["networkEnforced"] and not r["deploymentAuthorized"]' < "$workspace/endpoints-missing.json"
+ if "$gc" stack review-endpoints-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "sha256:$(printf '%064d' 0)" "$session" "$receipt" > /dev/null;then exit 1;fi
+ echo POLICY_ENDPOINT_ABSENCE_PASS
  "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3 and r["bindingsObserved"] and not r["healthVerified"] and not r["deploymentAuthorized"]'
  if "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "sha256:$(printf '%064d' 0)" >/dev/null 2>&1;then exit 1;fi
  echo RECEIPT_BOUND_CONFINEMENT_PASS
  instance="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["startWaves"][0]["instances"][0]["id"])' "$workspace/plan.json")"
  if [[ "${2:-}" == --active-health ]];then
+  python3 - "$workspace" <<'PYENDPOINT'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1])
+d=json.loads((p/"network-policy.json").read_text())
+d["rules"][0]["port"]=15432
+(p/"endpoint-policy.json").write_text(json.dumps(d))
+PYENDPOINT
+  endpoint_pin="sha256:$(sha256sum "$workspace/endpoint-policy.json" | cut -d' ' -f1)"
+  endpoint_net="$("$gc" stack network-plan "$workspace/stack.json" "$workspace/endpoint-policy.json" "$endpoint_pin" | python3 -c 'import json,sys;print(json.load(sys.stdin)["networkPlanSHA256"])')"
+  "$gc" stack review-endpoints-local "$workspace/stack.json" "$workspace/endpoint-policy.json" "$endpoint_pin" "$endpoint_net" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["endpointObservationComplete"] and r["proposedEndpoints"]==2 and r["observedListeningEndpoints"]==2 and r["missingListeningEndpoints"]==0 and r["endpointAvailabilityVerified"] and not r["recoveryReviewRequired"] and not r["networkEnforced"] and not r["deploymentAuthorized"] and not r["healthVerified"]'
+  echo POLICY_ENDPOINT_AVAILABILITY_PASS
   if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
    helper="sha256:09ea3a612a16b59c04aa55d894a1e868deaddb8a6a9927c4f1993827a3554de1"
   else
