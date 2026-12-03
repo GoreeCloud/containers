@@ -10,6 +10,7 @@ import (
 	"github.com/GoreeCloud/containers/internal/engine"
 	"github.com/GoreeCloud/containers/internal/regularinput"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -287,42 +288,45 @@ func failureSetKey(receipt string, ids []string) string {
 }
 
 type LocalSessionReport struct {
-	stoppedSetKey                     string
-	SupervisorCheckpointSHA256        string `json:"supervisorCheckpointSHA256,omitempty"`
-	HealthObservationComplete         bool   `json:"healthObservationComplete"`
-	DistinctNetworkNamespacesObserved int    `json:"distinctNetworkNamespacesObserved"`
-	ListenerObservationComplete       bool   `json:"listenerObservationComplete"`
-	LoopbackListenerObserved          bool   `json:"loopbackListenerObserved"`
-	ConfinementInstancesObserved      int    `json:"confinementInstancesObserved"`
-	ConfinementObservationComplete    bool   `json:"confinementObservationComplete"`
-	NetworkPolicyMatched              bool   `json:"networkPolicyMatched"`
-	NetworkPlanSHA256                 string `json:"networkPlanSHA256,omitempty"`
-	ProposedConnections               int    `json:"proposedConnections"`
-	EndpointObservationComplete       bool   `json:"endpointObservationComplete"`
-	ProposedEndpoints                 int    `json:"proposedEndpoints"`
-	ObservedListeningEndpoints        int    `json:"observedListeningEndpoints"`
-	MissingListeningEndpoints         int    `json:"missingListeningEndpoints"`
-	EndpointAvailabilityVerified      bool   `json:"endpointAvailabilityVerified"`
-	NetworkInterfacesObserved         int    `json:"networkInterfacesObserved"`
-	LoopbackOnlyInstances             int    `json:"loopbackOnlyInstances"`
-	NetworkObservationComplete        bool   `json:"networkObservationComplete"`
-	NetworkEnforced                   bool   `json:"networkEnforced"`
-	ReadOnly                          bool   `json:"readOnly"`
-	StopResumeChecksPassed            bool   `json:"stopResumeChecksPassed"`
-	StartFinalizationChecksPassed     bool   `json:"startFinalizationChecksPassed"`
-	StartFinalized                    bool   `json:"startFinalized"`
-	ReceiptSHA256                     string `json:"receiptSHA256"`
-	Expected                          int    `json:"expected"`
-	Running                           int    `json:"running"`
-	Stopped                           int    `json:"stopped"`
-	Pending                           bool   `json:"pending"`
-	BindingsObserved                  bool   `json:"bindingsObserved"`
-	MissingProcessAbsent              int    `json:"missingProcessAbsent"`
-	CleanupVerified                   bool   `json:"cleanupVerified"`
-	RecoveryReviewRequired            bool   `json:"recoveryReviewRequired"`
-	TerminalCleanupChecksPassed       bool   `json:"terminalCleanupChecksPassed"`
-	HealthVerified                    bool   `json:"healthVerified"`
-	DeploymentAuthorized              bool   `json:"deploymentAuthorized"`
+	stoppedSetKey                       string
+	SupervisorCheckpointSHA256          string `json:"supervisorCheckpointSHA256,omitempty"`
+	HealthObservationComplete           bool   `json:"healthObservationComplete"`
+	DistinctNetworkNamespacesObserved   int    `json:"distinctNetworkNamespacesObserved"`
+	ListenerObservationComplete         bool   `json:"listenerObservationComplete"`
+	LoopbackListenerObserved            bool   `json:"loopbackListenerObserved"`
+	ConfinementInstancesObserved        int    `json:"confinementInstancesObserved"`
+	ConfinementObservationComplete      bool   `json:"confinementObservationComplete"`
+	NetworkPolicyMatched                bool   `json:"networkPolicyMatched"`
+	NetworkPlanSHA256                   string `json:"networkPlanSHA256,omitempty"`
+	ProposedConnections                 int    `json:"proposedConnections"`
+	EndpointObservationComplete         bool   `json:"endpointObservationComplete"`
+	ProposedEndpoints                   int    `json:"proposedEndpoints"`
+	ObservedListeningEndpoints          int    `json:"observedListeningEndpoints"`
+	MissingListeningEndpoints           int    `json:"missingListeningEndpoints"`
+	EndpointAvailabilityVerified        bool   `json:"endpointAvailabilityVerified"`
+	AddressPlanSHA256                   string `json:"addressPlanSHA256,omitempty"`
+	LocalIPv4OverlapObservationComplete bool   `json:"localIPv4OverlapObservationComplete,omitempty"`
+	LocalIPv4OverlapFound               bool   `json:"localIPv4OverlapFound,omitempty"`
+	NetworkInterfacesObserved           int    `json:"networkInterfacesObserved"`
+	LoopbackOnlyInstances               int    `json:"loopbackOnlyInstances"`
+	NetworkObservationComplete          bool   `json:"networkObservationComplete"`
+	NetworkEnforced                     bool   `json:"networkEnforced"`
+	ReadOnly                            bool   `json:"readOnly"`
+	StopResumeChecksPassed              bool   `json:"stopResumeChecksPassed"`
+	StartFinalizationChecksPassed       bool   `json:"startFinalizationChecksPassed"`
+	StartFinalized                      bool   `json:"startFinalized"`
+	ReceiptSHA256                       string `json:"receiptSHA256"`
+	Expected                            int    `json:"expected"`
+	Running                             int    `json:"running"`
+	Stopped                             int    `json:"stopped"`
+	Pending                             bool   `json:"pending"`
+	BindingsObserved                    bool   `json:"bindingsObserved"`
+	MissingProcessAbsent                int    `json:"missingProcessAbsent"`
+	CleanupVerified                     bool   `json:"cleanupVerified"`
+	RecoveryReviewRequired              bool   `json:"recoveryReviewRequired"`
+	TerminalCleanupChecksPassed         bool   `json:"terminalCleanupChecksPassed"`
+	HealthVerified                      bool   `json:"healthVerified"`
+	DeploymentAuthorized                bool   `json:"deploymentAuthorized"`
 }
 
 func StartLocal(ctx context.Context, s Spec, admission, pin, store, parent, binary, mappingStore string) (ExerciseReport, error) {
@@ -410,6 +414,7 @@ const (
 	localSupervisorStatus
 	localSupervisorRecoveryReview
 	localEndpointReview
+	localAddressReview
 )
 
 // ReviewLocalNetwork reuses all receipt, lease, mapping, journal and
@@ -550,7 +555,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 	}
 	if policy != nil {
-		if action != localNetworkReview && action != localEndpointReview {
+		if action != localNetworkReview && action != localEndpointReview && action != localAddressReview {
 			return r, errors.New("network policy requires read-only review")
 		}
 		if e = matchReceiptNetworkPlan(rec, *policy); e != nil {
@@ -715,14 +720,16 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if e = checkLog(); e != nil {
 		return r, e
 	}
-	if action == localNetworkReview || action == localConfinementReview || action == localListenerReview || action == localEndpointReview {
+	if action == localNetworkReview || action == localConfinementReview || action == localListenerReview || action == localEndpointReview || action == localAddressReview {
 		if r.Running != r.Expected || r.Stopped != 0 {
 			return r, errors.New("review requires all original live bindings")
 		}
 		total, loopback, confined := 0, 0, 0
 		var listenerObserved, healthComplete, healthVerified bool
 		var endpointCount, endpointReady int
+		var addressOverlap bool
 		namespaces := map[engine.NamespaceIdentity]bool{}
+		namespaceByID := map[string]engine.NamespaceIdentity{}
 		if action == localListenerReview {
 			if listener == nil {
 				return r, errors.New("listener review target required")
@@ -800,6 +807,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 					return r, errors.New("shared network namespace observed")
 				}
 				namespaces[n.Namespace] = true
+				namespaceByID[b.ID] = n.Namespace
 				total += n.InterfaceCount
 				if n.LoopbackOnly {
 					loopback++
@@ -819,6 +827,29 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			})
 			if e != nil {
 				return r, e
+			}
+		}
+		if action == localAddressReview {
+			if policy == nil || policy.addressReview == nil || loopback != r.Expected || len(namespaces) != r.Expected {
+				return r, errors.New("isolated receipt-bound address proposal required")
+			}
+			a := policy.addressReview
+			prefix, err := netip.ParsePrefix(a.CIDR)
+			if err != nil || a.NetworkPlanSHA256 != policy.NetworkPlanSHA256 || len(a.Addresses) != r.Expected || !imagePattern.MatchString(a.AddressPlanSHA256) {
+				return r, errors.New("address proposal differs from receipt")
+			}
+			addressOverlap, e = checkLocalAddressOverlap(ctx, prefix, observeLocalIPv4)
+			if e != nil {
+				return r, e
+			}
+			// Recheck all namespace identities after the host observation.
+			finalNS := map[engine.NamespaceIdentity]bool{}
+			for _, b := range rec.Bindings {
+				n, err := rt.ObserveBoundNetwork(ctx, b)
+				if err != nil || !n.LoopbackOnly || namespaceByID[b.ID] != n.Namespace || finalNS[n.Namespace] {
+					return r, errors.New("guest network changed during address review")
+				}
+				finalNS[n.Namespace] = true
 			}
 		}
 		observed, err := rt.Inventory(ctx)
@@ -886,6 +917,15 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 			r.NetworkPolicyMatched = true
 			r.NetworkPlanSHA256 = policy.NetworkPlanSHA256
 			r.ProposedConnections = len(policy.Connections)
+		}
+		if action == localAddressReview {
+			r.AddressPlanSHA256 = policy.addressReview.AddressPlanSHA256
+			r.LocalIPv4OverlapObservationComplete = true
+			r.LocalIPv4OverlapFound = addressOverlap
+			r.RecoveryReviewRequired = addressOverlap
+			if addressOverlap {
+				return r, errors.New("proposed subnet overlaps observed local IPv4 interfaces or main routes")
+			}
 		}
 		if action == localEndpointReview {
 			r.EndpointObservationComplete = true

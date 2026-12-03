@@ -186,6 +186,44 @@ PYPOLICY
  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["endpointObservationComplete"] and r["proposedEndpoints"]==2 and r["missingListeningEndpoints"]==2 and not r["endpointAvailabilityVerified"] and r["recoveryReviewRequired"] and not r["networkEnforced"] and not r["deploymentAuthorized"]' < "$workspace/endpoints-missing.json"
  if "$gc" stack review-endpoints-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "sha256:$(printf '%064d' 0)" "$session" "$receipt" > /dev/null;then exit 1;fi
  echo POLICY_ENDPOINT_ABSENCE_PASS
+ # Read-only host observation, no address or route changes. Choose a
+ # bounded synthetic proposal outside the currently observed prefixes.
+ discpin="$("$gc" stack discovery-plan "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$netpin" | python3 -c 'import json,sys;print(json.load(sys.stdin)["discoverySHA256"])')"
+ mapfile -t address_candidates < <(python3 -I - <<'PYADDR'
+import ipaddress,json,subprocess
+prefixes=[]
+private=[]
+for dev in json.loads(subprocess.check_output(["ip","-j","-4","address","show"],timeout=5)):
+ for a in dev.get("addr_info",[]):
+  n=ipaddress.ip_network(a["local"]+"/"+str(a["prefixlen"]),strict=False)
+  prefixes.append(n)
+  for block in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"):
+   if ipaddress.ip_address(a["local"]) in ipaddress.ip_network(block):
+    private.append(ipaddress.ip_network(a["local"]+"/28",strict=False))
+for r in json.loads(subprocess.check_output(["ip","-j","-4","route","show","table","main"],timeout=5)):
+ if r.get("dst","default")!="default":
+  prefixes.append(ipaddress.ip_network(r["dst"],strict=False))
+for candidate in ("10.99.0.0/28","10.231.0.0/28","172.30.240.0/28","192.168.249.0/28"):
+ n=ipaddress.ip_network(candidate)
+ if all(not n.overlaps(p) for p in prefixes):print(n);break
+else:raise SystemExit("no isolated candidate in bounded test set")
+if private:print(private[0])
+PYADDR
+)
+ [[ "${#address_candidates[@]}" -ge 1 ]]
+ cidr="${address_candidates[0]}"
+ addrpin="$("$gc" stack dns-address-plan "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$netpin" "$discpin" "$cidr" | python3 -c 'import json,sys;print(json.load(sys.stdin)["addressPlanSHA256"])')"
+ "$gc" stack review-addresses-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$netpin" "$discpin" "$cidr" "$addrpin" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["readOnly"] and r["localIPv4OverlapObservationComplete"] and not r.get("localIPv4OverlapFound",False) and r["networkPolicyMatched"] and r["bindingsObserved"] and not r["deploymentAuthorized"] and not r["networkEnforced"]'
+ if "$gc" stack review-addresses-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$netpin" "$discpin" "$cidr" "sha256:$(printf '%064d' 0)" "$session" "$receipt" >/dev/null;then exit 1;fi
+ echo LOCAL_ADDRESS_NO_OVERLAP_PASS
+ if [[ "${#address_candidates[@]}" == 2 ]];then
+  cidr="${address_candidates[1]}"
+  addrpin="$("$gc" stack dns-address-plan "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$netpin" "$discpin" "$cidr" | python3 -c 'import json,sys;print(json.load(sys.stdin)["addressPlanSHA256"])')"
+  if "$gc" stack review-addresses-local "$workspace/stack.json" "$workspace/network-policy.json" "$policy_pin" "$netpin" "$discpin" "$cidr" "$addrpin" "$session" "$receipt" > "$workspace/overlap.json";then exit 1;fi
+  python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["localIPv4OverlapObservationComplete"] and r["localIPv4OverlapFound"] and r["recoveryReviewRequired"] and not r["networkEnforced"]' < "$workspace/overlap.json"
+  echo LOCAL_ADDRESS_COLLISION_REFUSAL_PASS
+ fi
+
  "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "$receipt" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["confinementObservationComplete"] and r["confinementInstancesObserved"]==3 and r["bindingsObserved"] and not r["healthVerified"] and not r["deploymentAuthorized"]'
  if "$gc" stack review-confinement-local "$workspace/stack.json" "$session" "sha256:$(printf '%064d' 0)" >/dev/null 2>&1;then exit 1;fi
  echo RECEIPT_BOUND_CONFINEMENT_PASS
