@@ -1,0 +1,8 @@
+MaterialIcons-Regular.otf
+Copyright 2019 Google LLC. All Rights Reserved.
+
+This font comes from the pinned Flutter 3.27.4 SDK material-font bundle:
+https://storage.googleapis.com/flutter_infra_release/flutter/fonts/3012db47f3130e62f7cc0beabff968a33cbec8d8/fonts.zip
+The source font's distribution includes MaterialIcons_LICENSE.txt (CC BY 4.0);
+its unchanged text is included here as MATERIAL-ICONS-LICENSE.txt.
+The Flutter build subsets the font to the glyphs used by this app.
