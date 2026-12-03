@@ -130,6 +130,7 @@ func captureCreateIntent(ctx context.Context, state, id, dir string, requireAbse
 
 type CreateIntentReview struct {
 	ReadOnly                     bool `json:"readOnly"`
+	PreDispatchRecorded          bool `json:"preDispatchRecorded"`
 	OriginalCreateIntentVerified bool `json:"originalCreateIntentVerified"`
 	RuntimeMetadataPresent       bool `json:"runtimeMetadataPresent"`
 	OriginalProcessAbsent        bool `json:"originalProcessAbsent"`
@@ -166,7 +167,7 @@ func (e *Engine) ReviewCreateIntent(ctx context.Context, id, pin string) (r Crea
 		if err = pinnedVolumeEvidence(root, name, pin, &rec); err != nil {
 			return err
 		}
-		if !validJournalRecord(rec, id) || rec.Version != 3 {
+		if !validJournalRecord(rec, id) || (rec.Version != 3 && rec.Version != 5) {
 			return errors.New("original create intent required; legacy journal remains unresolved")
 		}
 		var previous os.FileInfo
@@ -194,11 +195,12 @@ func (e *Engine) ReviewCreateIntent(ctx context.Context, id, pin string) (r Crea
 				return err
 			}
 			var again journalRecord
-			if err = pinnedVolumeEvidence(root, name, pin, &again); err != nil || !validJournalRecord(again, id) || again.Version != 3 || *again.Create != v {
+			if err = pinnedVolumeEvidence(root, name, pin, &again); err != nil || !validJournalRecord(again, id) || again.Version != rec.Version || *again.Create != v {
 				return errors.New("create journal changed")
 			}
 		}
 		r.OriginalCreateIntentVerified = true
+		r.PreDispatchRecorded = rec.Version == 5
 		r.RuntimeMetadataPresent = previous != nil
 		return ctx.Err()
 	})
