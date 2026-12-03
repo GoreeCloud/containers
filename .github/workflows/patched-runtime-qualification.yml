@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   patched-oci:
-    if: github.repository == 'GoreeCloud/containers' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/patched-runtime-gate-20261203' || github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/patched-volume-recovery-20261203')
+    if: github.repository == 'GoreeCloud/containers' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/patched-runtime-gate-20261203' || github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/patched-volume-recovery-20261203' || github.head_ref == 'test/patched-stack-rollback-20261203')
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     steps:
@@ -162,3 +162,44 @@ jobs:
             -p RuntimeMaxSec=120 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --volume-lifecycle
           [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]
           echo 'DISPOSABLE_VM_NATIVE_VOLUME_RECOVERY_PASS'
+      - name: Exercise running replacement rollback with patched runc
+        if: github.head_ref == 'test/patched-stack-rollback-20261203'
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 ]]
+          for cmd in newuidmap newgidmap; do command -v "$cmd"; done
+          d="$(mktemp -d /tmp/gc-vps-canary.XXXXXXXX)"
+          python3 - "$d" <<'PY'
+          import pathlib,sys
+          d=pathlib.Path(sys.argv[1])
+          base='d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f'
+          patch='84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4'
+          pairs={
+              'scripts/vps-delegated-stack-canary.sh':('canary.sh','"$2" == --recovery-evidence','"$2" == --recovery-evidence || "$2" == --running-replacement-rollback'),
+              'scripts/stack-exercise-smoke.sh':('stack-exercise-smoke.sh','"${2:-}" == --health-order ) && -n','"${2:-}" == --health-order || "${2:-}" == --running-replacement-rollback ) && -n'),
+          }
+          for file,(out,old,new) in pairs.items():
+              s=pathlib.Path(file).read_text(); assert s.count(old)==1 and s.count(base)==1 and 'export PATH=/usr/bin:/bin' in s
+              s=s.replace(old,new).replace('/usr/bin/runc','/usr/local/bin/runc').replace(base,patch)
+              s=s.replace('export PATH=/usr/bin:/bin','export PATH=/usr/local/bin:/usr/bin:/bin')
+              (d/out).write_text(s)
+          PY
+          bash -n "$d/canary.sh" "$d/stack-exercise-smoke.sh"
+          CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
+          gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS=900 scripts/fixtures/oci-smoke-guest.c -o "$d/probe"
+          (cd "$d"; sha256sum gcontainers probe canary.sh stack-exercise-smoke.sh > SHA256SUMS)
+          # The fixtures reject missing/overlapping subordinate allocations;
+          # do not create or modify host allocations to make this pass.
+          unit="gc-containers-canary-managed-${d##*.}"
+          sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" \
+            -p Type=exec -p Delegate=yes -p CPUQuota=200% -p MemoryMax=512M -p TasksMax=128 \
+            -p RuntimeMaxSec=160 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --running-replacement-rollback
+          [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]
+          echo 'DISPOSABLE_VM_RUNNING_REPLACEMENT_ROLLBACK_PASS'
