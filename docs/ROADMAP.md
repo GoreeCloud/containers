@@ -18,4 +18,4 @@ Feature design order favors isolation and reversible migration over breadth. Con
 
 ## Cross-platform release scope
 
-Linux and Windows host support plus Linux, Windows, web and Android management clients are required Stable deliverables; macOS is deferred. Add platform installation/recovery and authenticated management feature parity to M5–M8 acceptance. See [Platform and management requirements](PLATFORM-REQUIREMENTS.md). Reuse the engine and client code.
+Linux host support plus Linux, web and Android management clients are required Stable deliverables. Windows and macOS are removed from the roadmap. Add platform installation/recovery and authenticated management feature parity to M5–M8 acceptance. See [Platform and management requirements](PLATFORM-REQUIREMENTS.md). Reuse the engine and client code.

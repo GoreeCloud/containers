@@ -32,4 +32,4 @@ Status vocabulary: **development** means code exists but is not accepted as stab
 
 ## Required cross-platform clients and feature parity
 
-See [Platform and management requirements](PLATFORM-REQUIREMENTS.md). Linux and Windows hosting and native management, web and Android management are required for Stable; macOS is deferred. Existing Linux aggregate dashboard is development-only. Windows, web and Android runner scaffolds are not functional remote clients. Application/service install, upgrade, uninstall and recovery, detailed inventory, image, volume, network, resource and audit management are required; authenticated mutation remains unimplemented.
+See [Platform and management requirements](PLATFORM-REQUIREMENTS.md). Linux hosting and native Linux, web and Android management are required for Stable. Windows and macOS are excluded. Existing Linux aggregate dashboard is development-only. Web and Android runner scaffolds are not functional remote clients. Application/service install, upgrade, uninstall and recovery, detailed inventory, image, volume, network, resource and audit management are required; authenticated mutation remains unimplemented.

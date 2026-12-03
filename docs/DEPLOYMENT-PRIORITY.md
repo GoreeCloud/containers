@@ -19,4 +19,4 @@ GoreeCloud Containers can only become the operational default after it independe
 
 ## Responsibility
 
-This repository records implementation status. The canonical GoreeCloud OpenCloud governance is the documentation authority; synchronize verified requirements in place. See [platform requirements](PLATFORM-REQUIREMENTS.md) for mandatory Linux and Windows hosting and web, Android and desktop management. This page is not a substitute for verified operational acceptance.
+This repository records implementation status. The canonical GoreeCloud OpenCloud governance is the documentation authority; synchronize verified requirements in place. See [platform requirements](PLATFORM-REQUIREMENTS.md) for mandatory Linux hosting and native Linux, web and Android management. This page is not a substitute for verified operational acceptance.

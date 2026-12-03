@@ -2,7 +2,7 @@
 
 ## Objective
 
-Deliver a GoreeCloud-owned Linux and Windows-deployable container platform that directly manages OCI containers, image lifecycle, networking, persistent storage, application stacks, and optional multi-host orchestration; provide migration from Docker/Podman without forcing vendor-specific app changes.
+Deliver a GoreeCloud-owned Linux-deployable container platform that directly manages OCI containers, image lifecycle, networking, persistent storage, application stacks, and optional multi-host orchestration; provide migration from Docker/Podman without forcing vendor-specific app changes.
 
 ## Current prototype (0.1-dev)
 
@@ -52,4 +52,4 @@ Primary development is the founder's Linux laptop; VPS Mesh is the sole designat
 
 ## Cross-platform client architecture
 
-Reuse the Linux OCI engine behind a proposed dedicated managed WSL2 environment on Windows. A shared Flutter management UI targets Linux, Windows, web and Android, with platform-specific local/remote adapters and a common authenticated versioned API; macOS is deferred. The current Unix read-only API is not exposed remotely. See [platform requirements](PLATFORM-REQUIREMENTS.md).
+A shared Flutter management UI targets Linux, web and Android, with platform-specific local/remote adapters and a common authenticated versioned API. Windows and macOS are outside native product scope. The current Unix read-only API is not exposed remotely. See [platform requirements](PLATFORM-REQUIREMENTS.md).

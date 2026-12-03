@@ -4,22 +4,20 @@ import hashlib
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import urllib.request
-import zipfile
 
 BASE = "https://storage.googleapis.com/flutter_infra_release/releases/"
 ARCHIVES = {
     "Linux": ("stable/linux/flutter_linux_3.27.4-stable.tar.xz",
               "64df4273de625433c7ba41967932b782f5f9abf3199db8330782d64508379344"),
-    "Windows": ("stable/windows/flutter_windows_3.27.4-stable.zip",
-                "1141d3edb64c454273feac88f31f84945a1f3309a72c58aa9a5f2bb2b0fc8db3"),
 }
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ARCH") != "X64":
         raise SystemExit("CI x64 runner required")
     os_name = os.environ.get("RUNNER_OS")
-    if os_name not in ARCHIVES or (os.name == "nt") != (os_name == "Windows"):
+    if os_name != "Linux" or not sys.platform.startswith("linux"):
         raise SystemExit("unsupported CI runner")
     root = pathlib.Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     relative, expected = ARCHIVES[os_name]
@@ -42,14 +40,10 @@ def main():
     print("Flutter SDK archive digest verified", flush=True)
     sdk = work / "sdk"
     sdk.mkdir()
-    if os_name == "Windows":
-        with zipfile.ZipFile(archive) as z:
-            z.extractall(sdk)
-    else:
-        subprocess.run(["tar", "-xJf", str(archive), "-C", str(sdk)], check=True)
+    subprocess.run(["tar", "-xJf", str(archive), "-C", str(sdk)], check=True)
     archive.unlink()
     flutter = sdk / "flutter" / "bin"
-    binary = flutter / ("flutter.bat" if os_name == "Windows" else "flutter")
+    binary = flutter / "flutter"
     if not binary.is_file():
         raise RuntimeError("SDK launcher missing")
     with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path:
