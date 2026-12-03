@@ -563,7 +563,7 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	if e != nil {
 		return r, e
 	}
-	if action == localRestartStop || action == localSupervisorStatus || action == localSupervisorRecoveryReview {
+	if action == localRestartStop || action == localSupervisorStatus || action == localSupervisorRecoveryReview || (action == localStop && restart != nil) {
 		if e = matchSupervisorAdmission(rec, restart); e != nil {
 			return r, e
 		}
