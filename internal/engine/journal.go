@@ -26,9 +26,10 @@ type PendingMutation struct {
 }
 
 type journalRecord struct {
-	Version   int    `json:"version"`
-	ID        string `json:"id"`
-	Operation string `json:"operation"`
+	Version   int              `json:"version"`
+	ID        string           `json:"id"`
+	Operation string           `json:"operation"`
+	Binding   *InstanceBinding `json:"binding,omitempty"`
 }
 
 func journalRoot(stateRoot string) (*os.Root, error) {
@@ -72,6 +73,9 @@ func journalOp(op string) bool {
 // An incomplete or failing operation leaves a durable marker and blocks all
 // subsequent mutations, even if the runtime may have completed the change.
 func RunJournaledMutation(ctx context.Context, stateRoot, id, op string, action func() ([]byte, error)) ([]byte, error) {
+	return runJournaledMutation(ctx, stateRoot, id, op, nil, action)
+}
+func runJournaledMutation(ctx context.Context, stateRoot, id, op string, binding *InstanceBinding, action func() ([]byte, error)) ([]byte, error) {
 	if ctx == nil || action == nil {
 		return nil, errors.New("context and action required")
 	}
@@ -102,7 +106,18 @@ func RunJournaledMutation(ctx context.Context, stateRoot, id, op string, action 
 		return nil, err
 	}
 	name := "journal/" + id + ".pending"
-	output, err := json.Marshal(journalRecord{Version: 1, ID: id, Operation: op})
+	record := journalRecord{Version: 1, ID: id, Operation: op}
+	if binding != nil {
+		record.Version = 2
+		record.Binding = binding
+	}
+	if !validJournalRecord(record, id) {
+		return nil, errors.New("invalid bound journal record")
+	}
+	output, err := json.Marshal(record)
+	if len(output) > 8192 {
+		return nil, errors.New("journal record too large")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +246,7 @@ func ReadPendingMutation(ctx context.Context, stateRoot, id string) (PendingMuta
 	if err != nil {
 		return empty, err
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 512 || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 8192 || info.Mode().Perm()&0077 != 0 {
 		return empty, errors.New("unsafe OCI pending marker")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
@@ -247,7 +262,7 @@ func ReadPendingMutation(ctx context.Context, stateRoot, id string) (PendingMuta
 	if err != nil || !os.SameFile(info, opened) {
 		return empty, errors.New("pending marker changed while opening")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, 513))
+	raw, err := io.ReadAll(io.LimitReader(f, 8193))
 	if err != nil || int64(len(raw)) != info.Size() {
 		return empty, errors.New("pending marker changed while reading")
 	}
@@ -269,11 +284,34 @@ func ReadPendingMutation(ctx context.Context, stateRoot, id string) (PendingMuta
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return empty, errors.New("trailing pending marker data")
 	}
-	if parsed.Version != 1 || parsed.ID != id || !journalOp(parsed.Operation) {
+	if !validJournalRecord(parsed, id) || (parsed.Version == 1 && len(raw) > 512) {
 		return empty, errors.New("inconsistent pending marker")
+	}
+	if parsed.Version == 1 {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || len(fields) != 3 || fields["version"] == nil || fields["id"] == nil || fields["operation"] == nil {
+			return empty, errors.New("invalid legacy journal fields")
+		}
+	}
+	if parsed.Version == 2 {
+		canonical, e := json.Marshal(parsed)
+		if e != nil || !bytes.Equal(raw, canonical) {
+			return empty, errors.New("noncanonical bound journal")
+		}
 	}
 	if err = verifyDirs(); err != nil {
 		return empty, err
 	}
 	return PendingMutation{ID: id, Operation: parsed.Operation, Pending: true, RecoveryRequired: true, ReadOnly: true}, nil
+}
+
+func validJournalRecord(r journalRecord, id string) bool {
+	if r.ID != id || ValidateID(id) != nil || !journalOp(r.Operation) {
+		return false
+	}
+	if r.Version == 1 {
+		return r.Binding == nil
+	}
+	b := r.Binding
+	return r.Version == 2 && r.Operation == "kill" && b != nil && b.ID == id && b.MetadataInode > 0 && b.ProcessPID > 1 && filepath.IsAbs(b.Bundle) && filepath.Clean(b.Bundle) == b.Bundle && len(b.Bundle) <= 4096 && helperDigestPattern.MatchString(b.BootSHA256) && helperDigestPattern.MatchString(b.ProcessSHA256)
 }

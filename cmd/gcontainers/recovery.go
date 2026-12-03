@@ -108,3 +108,36 @@ func recoveryCommand(args []string, out io.Writer, assess bool) error {
 	}
 	return nil
 }
+
+func recoveryBoundStop(args []string, out io.Writer) error {
+	if len(args) != 3 || args[0] != "runc" {
+		return errors.New("usage: recovery-bound-stop runc ID JOURNAL_SHA")
+	}
+	base := os.Getenv("XDG_RUNTIME_DIR")
+	real, err := filepath.EvalSymlinks(base)
+	if err != nil || !filepath.IsAbs(base) || filepath.Clean(base) != base || real != base {
+		return errors.New("private runtime base required")
+	}
+	binary, err := exec.LookPath("runc")
+	if err != nil {
+		return err
+	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		return err
+	}
+	e, err := engine.New(binary, filepath.Join(base, "goreecloud-containers"), nil)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r, err := e.ReviewBoundStop(ctx, args[1], args[2])
+	if err != nil {
+		return err
+	}
+	if err = json.NewEncoder(out).Encode(r); err != nil {
+		return err
+	}
+	return engine.ErrUnresolvedMutation
+}
