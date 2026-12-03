@@ -233,3 +233,87 @@ func (l *previewListener) Accept() (net.Conn, error) {
 		}
 	}
 }
+
+// ServeCatalogTLSPreview accepts one operator-selected staging action only.
+// No request can supply a path, command, application or deployment argument.
+func ServeCatalogTLSPreview(ctx context.Context, certPath, keyPath, caPath, clientPin, grantPin string, port int, ready func(string) error, execute func(context.Context) (json.RawMessage, error)) error {
+	if ctx == nil || os.Geteuid() == 0 || port < 0 || port > 65535 || port > 0 && port < 1024 || ready == nil || execute == nil {
+		return errors.New("nonroot loopback grant required")
+	}
+	if len(grantPin) != 71 || !strings.HasPrefix(grantPin, "sha256:") {
+		return errors.New("exact grant pin required")
+	}
+	cert, e := previewCredential(certPath)
+	if e != nil {
+		return e
+	}
+	key, e := previewCredential(keyPath)
+	if e != nil {
+		return e
+	}
+	ca, e := previewCredential(caPath)
+	if e != nil {
+		return e
+	}
+	conf, e := previewTLS(cert, key, ca, clientPin)
+	if e != nil {
+		return e
+	}
+	l, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if e != nil {
+		return e
+	}
+	defer l.Close()
+	host := l.Addr().String()
+	bounded, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.Host != host || r.Method != "POST" || r.URL.Path != "/v1/catalog-operation" || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.IsAbs() || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.Header.Get("Origin") != "" || len(r.Header.Values("X-GoreeCloud-Grant")) != 1 || r.Header.Get("X-GoreeCloud-Grant") != grantPin {
+			http.Error(w, "operation refused", 403)
+			return
+		}
+		// Independent of HTTP disconnect; service cancellation still stops the
+		// bounded operation and requires review of the durable intent.
+		op, stop := context.WithTimeout(bounded, 90*time.Second)
+		defer stop()
+		raw, err := execute(op)
+		if err != nil {
+			http.Error(w, "operation refused or incomplete; review private evidence", 409)
+			return
+		}
+		if len(raw) > 1024 || !json.Valid(raw) {
+			http.Error(w, "result uncertain", 503)
+			return
+		}
+		_, _ = w.Write(raw)
+	})
+	s := &http.Server{Handler: handler, TLSConfig: conf, TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 2 * time.Second, MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0)}
+	s.SetKeepAlivesEnabled(false)
+	if e = ready(host); e != nil {
+		return e
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-bounded.Done():
+			_ = l.Close()
+		case <-done:
+		}
+	}()
+	e = s.ServeTLS(&previewListener{Listener: l, slots: make(chan struct{}, 4)}, "", "")
+	close(done)
+	cancel()
+	stop, finish := context.WithTimeout(context.Background(), 95*time.Second)
+	defer finish()
+	if err := s.Shutdown(stop); err != nil {
+		_ = s.Close()
+		return errors.New("catalog service shutdown uncertain; review durable evidence")
+	}
+	if errors.Is(e, net.ErrClosed) || errors.Is(e, http.ErrServerClosed) {
+		return nil
+	}
+	return e
+}

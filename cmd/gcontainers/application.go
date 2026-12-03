@@ -13,6 +13,16 @@ import (
 )
 
 func application(args []string, out io.Writer) error {
+	if len(args) == 3 && args[0] == "review-grant" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		r, e := stack.ReviewCatalogGrantEvidence(ctx, args[1], args[2])
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(r)
+	}
+
 	if len(args) == 3 && args[0] == "catalog" {
 		r, e := stack.ListCatalog(args[1], args[2])
 		if e != nil {
