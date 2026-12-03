@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   patched-oci:
-    if: github.repository == 'GoreeCloud/containers' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/patched-runtime-gate-20261203' || github.head_ref == 'test/interrupted-recovery-gate-20261203')
+    if: github.repository == 'GoreeCloud/containers' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/patched-runtime-gate-20261203' || github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/patched-volume-recovery-20261203')
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     steps:
@@ -129,3 +129,36 @@ jobs:
             -p RuntimeMaxSec=90 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --recovery-evidence
           [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]
           echo 'DISPOSABLE_VM_INTERRUPTED_RECOVERY_PASS'
+      - name: Verify volume attachment and recovery with patched runc
+        if: github.head_ref == 'test/patched-volume-recovery-20261203'
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 ]]
+          d="$(mktemp -d /tmp/gc-vps-canary.XXXXXXXX)"
+          python3 - "$d/canary.sh" <<'PY'
+          import pathlib,sys
+          s=pathlib.Path('scripts/vps-delegated-stack-canary.sh').read_text()
+          assert s.count('/usr/bin/runc')==2 and s.count('d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f')==1
+          assert s.count('export PATH=/usr/bin:/bin')==1
+          s=s.replace('/usr/bin/runc','/usr/local/bin/runc').replace('d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f','84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4').replace('export PATH=/usr/bin:/bin','export PATH=/usr/local/bin:/usr/bin:/bin')
+          pathlib.Path(sys.argv[1]).write_text(s)
+          PY
+          CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
+          # This canary mounts /data/fixture, not the standalone guest default.
+          # Hold the successful guest briefly for the engine's live readback.
+          gcc -static -O2 -Wall -Wextra -Werror '-DGC_VOLUME_TARGET="/data/fixture"' -DGC_VOLUME_HOLD=2 scripts/fixtures/oci-volume-guest.c -o "$d/probe"
+          install -m 0600 scripts/volume-exercise-smoke.sh "$d/volume-exercise-smoke.sh"
+          (cd "$d"; sha256sum gcontainers probe canary.sh volume-exercise-smoke.sh > SHA256SUMS)
+          unit="gc-containers-canary-managed-${d##*.}"
+          sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" \
+            -p Type=exec -p Delegate=yes -p CPUQuota=200% -p MemoryMax=512M -p TasksMax=128 \
+            -p RuntimeMaxSec=120 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --volume-lifecycle
+          [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]
+          echo 'DISPOSABLE_VM_NATIVE_VOLUME_RECOVERY_PASS'
