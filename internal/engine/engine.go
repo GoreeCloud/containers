@@ -208,7 +208,26 @@ func (e *Engine) callWithJournalBinding(ctx context.Context, resources *bundle.R
 				}
 			}
 		}
-		return runJournaledMutation(ctx, e.StateRoot, id, op, binding, func() ([]byte, error) {
+		var creation *createIntent
+		// Only real runc create operations acquire this extra evidence. Mock
+		// runners retain their original contract; crun has not been qualified.
+		if _, real := e.Runner.(guardedRuntimeRunner); real && op == "create" && filepath.Base(e.Binary) == "runc" {
+			if len(args) != 3 || args[0] != "--bundle" {
+				return nil, errors.New("exact create arguments required")
+			}
+			v, err := captureCreateIntent(ctx, e.StateRoot, id, args[1], true)
+			if err != nil {
+				return nil, err
+			}
+			creation = &v
+		}
+		return runJournaledMutationWithCreate(ctx, e.StateRoot, id, op, binding, creation, func() ([]byte, error) {
+			if creation != nil {
+				now, err := captureCreateIntent(ctx, e.StateRoot, id, creation.Bundle, true)
+				if err != nil || now != *creation {
+					return nil, errors.New("create intent identity changed after durable journal")
+				}
+			}
 			var deletionRoot *os.Root
 			var deletionIdentity os.FileInfo
 			if op == "delete" {

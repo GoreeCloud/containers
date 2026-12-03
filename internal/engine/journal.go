@@ -30,6 +30,7 @@ type journalRecord struct {
 	ID        string           `json:"id"`
 	Operation string           `json:"operation"`
 	Binding   *InstanceBinding `json:"binding,omitempty"`
+	Create    *createIntent    `json:"create,omitempty"`
 }
 
 func journalRoot(stateRoot string) (*os.Root, error) {
@@ -76,6 +77,9 @@ func RunJournaledMutation(ctx context.Context, stateRoot, id, op string, action 
 	return runJournaledMutation(ctx, stateRoot, id, op, nil, action)
 }
 func runJournaledMutation(ctx context.Context, stateRoot, id, op string, binding *InstanceBinding, action func() ([]byte, error)) ([]byte, error) {
+	return runJournaledMutationWithCreate(ctx, stateRoot, id, op, binding, nil, action)
+}
+func runJournaledMutationWithCreate(ctx context.Context, stateRoot, id, op string, binding *InstanceBinding, create *createIntent, action func() ([]byte, error)) ([]byte, error) {
 	if ctx == nil || action == nil {
 		return nil, errors.New("context and action required")
 	}
@@ -110,6 +114,10 @@ func runJournaledMutation(ctx context.Context, stateRoot, id, op string, binding
 	if binding != nil {
 		record.Version = 2
 		record.Binding = binding
+	}
+	if create != nil {
+		record.Version = 3
+		record.Create = create
 	}
 	if !validJournalRecord(record, id) {
 		return nil, errors.New("invalid bound journal record")
@@ -293,7 +301,7 @@ func ReadPendingMutation(ctx context.Context, stateRoot, id string) (PendingMuta
 			return empty, errors.New("invalid legacy journal fields")
 		}
 	}
-	if parsed.Version == 2 {
+	if parsed.Version == 2 || parsed.Version == 3 {
 		canonical, e := json.Marshal(parsed)
 		if e != nil || !bytes.Equal(raw, canonical) {
 			return empty, errors.New("noncanonical bound journal")
@@ -310,8 +318,11 @@ func validJournalRecord(r journalRecord, id string) bool {
 		return false
 	}
 	if r.Version == 1 {
-		return r.Binding == nil
+		return r.Binding == nil && r.Create == nil
+	}
+	if r.Version == 3 {
+		return r.Operation == "create" && r.Binding == nil && validCreateIntent(r.Create)
 	}
 	b := r.Binding
-	return r.Version == 2 && r.Operation == "kill" && b != nil && b.ID == id && b.MetadataInode > 0 && b.ProcessPID > 1 && filepath.IsAbs(b.Bundle) && filepath.Clean(b.Bundle) == b.Bundle && len(b.Bundle) <= 4096 && helperDigestPattern.MatchString(b.BootSHA256) && helperDigestPattern.MatchString(b.ProcessSHA256)
+	return r.Version == 2 && r.Create == nil && r.Operation == "kill" && b != nil && b.ID == id && b.MetadataInode > 0 && b.ProcessPID > 1 && filepath.IsAbs(b.Bundle) && filepath.Clean(b.Bundle) == b.Bundle && len(b.Bundle) <= 4096 && helperDigestPattern.MatchString(b.BootSHA256) && helperDigestPattern.MatchString(b.ProcessSHA256)
 }

@@ -106,6 +106,8 @@ func run(args []string, out io.Writer) error {
 		return inventoryCommand(args[1:], out)
 	case "recovery-summary":
 		return recoverySummary(args[1:], out)
+	case "recovery-create-intent":
+		return recoveryCreateIntent(args[1:], out)
 	case "recovery-bound-stop":
 		return recoveryBoundStop(args[1:], out)
 	case "recovery-assess":
@@ -422,6 +424,7 @@ Usage:
   gcontainers recovery-assess runc|crun ID [--expected-observation-sha256 DIGEST]
   gcontainers recovery-observe runc|crun ID
   gcontainers recovery-bound-stop runc ID JOURNAL_SHA
+  gcontainers recovery-create-intent runc ID JOURNAL_SHA
   gcontainers kernel-probe  # inert rootless namespace check, NOT OCI acceptance
   gcontainers image audit --store ABS_EXISTING_STORE_DIR
   gcontainers image verify OCI_LAYOUT_DIR
