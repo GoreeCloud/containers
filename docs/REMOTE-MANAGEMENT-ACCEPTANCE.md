@@ -82,3 +82,40 @@ until the relevant capability is qualified.
 
 This contract is a proposed design change, not evidence that any
 remote access or deployment has been implemented.
+
+## December 4 development checkpoint
+
+Reviewed current source-owner main revisions (source evidence only):
+Identity 192abc25a093700a8e8b00b51342298ecf6570fe lacks token issuance/login;
+Mesh bbc9838d16e2f0bdd5ab92080166a0f4ff4515f1 has no deployed fabric;
+GoreeShield 1d882d9148d0211281e2e1cb47d6e66478f51f7b has no released policy
+service; Wardveil 2c48fed8c91e1166ee5eb2b4f2f7b7b806fa895d remains a
+development prototype, not a verified live admission authority. These
+are real dependency gates. Do not substitute another provider or infer
+authorization from synthetic policy fixtures.
+
+internal/managementcontract adds a transport-free in-process contract.
+Trusted callers must supply exact session/host/request binding and all
+four independently reviewed policy gates; missing/denied/error/expired
+gates refuse before observation, and policy is rechecked before returning
+data. Reject mismatched target/request, stale or malformed counters,
+unknown/unavailable observations and cancellation. Cooperative context
+deadline is not a process sandbox or a hard timeout for a non-cooperative
+adapter. Real adapter isolation and authorization-to-disclosure race
+handling require separate integration review. No listener, CLI wiring,
+engine adapter or real gate is provided.
+
+The shared Dart RemoteObservationState is an inert request-generation
+guard, not an authenticated transport or a rendered host selector. Clears
+old observations, rejects stale host/request responses, and invalidates
+in-flight results on explicit invalidation. Request identifiers are local
+correlation values, not secrets or authorization. Future UI/session
+wiring must call invalidation on expiry, disconnect, identity changes
+and backgrounding. No production connection enabled.
+
+Five focused Go tests passed offline in a bounded VPS scope against the
+exact copied sources; standalone Dart smoke passed in a bounded laptop
+scope against the formatted client module. Full Flutter test/build and
+hosted CI remain to be verified. All 48 incumbent VPS Docker IDs unchanged.
+Both installed Stable engines remain untouched. Next integrate real
+owner contracts, not a mock-based production authentication path.
