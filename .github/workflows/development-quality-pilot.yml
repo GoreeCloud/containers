@@ -8,4 +8,4 @@ permissions:
   contents: read
 jobs:
   quality:
-    uses: GoreeCloud/.github/.github/workflows/development-quality.yml@8504f46866dd8af349b031b6064b1c70b0f466a2
+    uses: GoreeCloud/.github/.github/workflows/development-quality.yml@4a967459f91827ba7f63ddd664d6e2ce20d39140
