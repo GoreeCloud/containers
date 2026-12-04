@@ -73,7 +73,6 @@ mkdir -p "$w/bundle/rootfs"/{bin,dev/pts,proc}
 cp -- "$w/probe" "$w/bundle/rootfs/bin/probe"
 chmod 0500 "$w/bundle/rootfs/bin/probe"
 export XDG_RUNTIME_DIR="$w/runtime"
-gc="$w/gcontainers"
 python3 -I - "$w/bundle/config.json" "${2:-}" <<'PY'
 import json,os,sys
 caps={n:[] for n in ('bounding','effective','inheritable','permitted','ambient')}

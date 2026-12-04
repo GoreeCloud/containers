@@ -10,7 +10,7 @@ w="$(printf '%s\n' "$prepare" | sed -n 's/^Private fixture directory: //p')"
 trap 'echo "Incomplete pair fixture: retain private evidence; no forced cleanup" >&2' ERR
 export PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$w/runtime"
 gc="$w/gcontainers"
-suffix="$(printf %s "${w##*.}" | tr A-Z a-z)"
+suffix="$(printf %s "${w##*.}" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
 [[ "$suffix" =~ ^[a-z0-9]{8}$ ]]
 server_id="gc-pair-server-$suffix"; client_id="gc-pair-client-$suffix"
 cp -a "$w/bundle" "$w/client"
@@ -70,7 +70,7 @@ assert r["connectionsCompleted"]==int(sys.argv[2])
 print("POLICY_NATIVE_TCP_DNS_PASS",r["connectionsCompleted"])
 PYREPORT
 for role in client server;do
- for i in {1..50};do
+ for _attempt in {1..50};do
   if "$gc" oci state --runtime runc --id "gc-pair-$role-$suffix" | python3 -c 'import json,sys;assert json.load(sys.stdin)["status"]=="stopped"' 2>/dev/null;then break;fi
   sleep .2
  done

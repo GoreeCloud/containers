@@ -65,7 +65,7 @@ with open(sys.argv[1],'w') as f:json.dump(s,f)
 PY
 "$gc" preflight "$w/bundle" >/dev/null
 snapshot="$("$gc" snapshot "$w/bundle" "$w/snapshots" --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert not r["executionAuthorized"];print(r["directory"])')"
-id=gc-vps-canary
+id='gc-vps-canary'
 trap 'echo "Canary incomplete; retain private state, guest self-expires; no forced cleanup" >&2' ERR
 "$gc" oci create --runtime runc --id "$id" --bundle "$snapshot" --experimental
 # Check the created init before the guest entrypoint is released.

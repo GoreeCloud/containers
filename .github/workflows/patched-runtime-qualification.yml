@@ -105,6 +105,7 @@ jobs:
           GOTOOLCHAIN: local
           GOPROXY: off
           GOSUMDB: off
+          GC_RECONCILE_MODE: ${{ github.head_ref == 'fix/scoped-stop-reconciliation-20261204' && '1' || '0' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -119,7 +120,7 @@ jobs:
           unit="gc-containers-canary-managed-${d##*.}"
           sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
             --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" \
-            --setenv=GC_LIVE_RECOVERY_TARGET=github-disposable --setenv=RUNNER_ENVIRONMENT=github-hosted --setenv=CI=true --setenv=GC_LIVE_STOP_RECONCILIATION=${{ github.head_ref == 'fix/scoped-stop-reconciliation-20261204' && '1' || '0' }} \
+            --setenv=GC_LIVE_RECOVERY_TARGET=github-disposable --setenv=RUNNER_ENVIRONMENT=github-hosted --setenv=CI=true --setenv="GC_LIVE_STOP_RECONCILIATION=$GC_RECONCILE_MODE" \
             -p Type=exec -p Delegate=yes -p CPUQuota=200% -p MemoryMax=512M -p TasksMax=128 \
             -p RuntimeMaxSec=90 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --recovery-evidence
           [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]

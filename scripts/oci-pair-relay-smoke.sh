@@ -39,7 +39,7 @@ r=json.load(open(sys.argv[1]));assert r==dict(requestDelivered=True,responseDeli
 print("TWO_NATIVE_OCI_GUEST_RELAY_PASS")
 PYREPORT
 for role in client server;do
- for i in {1..50};do
+ for _attempt in {1..50};do
   if "$gc" oci state --runtime runc --id "gc-pair-$role" | python3 -c 'import json,sys;assert json.load(sys.stdin)["status"]=="stopped"' 2>/dev/null;then break;fi
   sleep .2
  done
