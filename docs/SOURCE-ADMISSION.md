@@ -65,3 +65,33 @@ All ten tracked dashboard PNGs have identified upstream sources: eight match the
 ### Packaged attribution CI regression gate (2026-12-04)
 
 Each existing cross-platform preview CI job now checks the actual output's embedded attribution assets against source and fixed license digests. Linux runs eight regression tests covering valid fixtures, missing or altered files, mismatched source license, missing or duplicate APK entries, modified Maven license and optimized-interpreter refusal. Web release and Linux debug check directory outputs; Android debug checks embedded assets, not the resolved release graph. The existing full private release-graph verifier remains required for official release qualification. No release signing, upload, new dependency or trademark clearance is implied.
+
+### Source license scope and trademark separation (December 4)
+
+Protected review 752aa986a8034904d00bf5b29afa532f38af9eb7 integrates the
+patch-aware trial inventory (#221), whose six applicable checks passed.
+The CLI-ADM release pattern origin is independently verified at exact
+upstream 98cfc8798de42e91978e0e48f1bdbf216db26b62:
+qualification/release/package.py SHA256
+a636dcc701630edc6d26c5408f9642bc69da680996764d57a62916672fc43d1b;
+upstream MIT LICENSE SHA256
+cf6d03d1d5b1a0bf28ce369c3df4a9386ca5fe1449014a2f540a8d21181a10f6.
+Retain the full upstream license separately. Exact AST comparison identified
+the canonical helper match; do not treat adaptation as a new upstream grant.
+The pinned Flutter SDK root LICENSE matches the tracked BSD notice.
+Conservatively classify retained Android/Linux/web and root scaffold
+files as containing upstream portions; generated plugin registrants and
+metadata are included. NOTICE.md and SOURCE-LICENSES.json preserve the
+component boundaries and pins for 48 upstream/scaffold/notice paths,
+11 first-party client candidates, five primary notices, and adapted
+CLI-ADM source. No blanket MIT assignment to third-party material.
+Ten Flutter placeholder PNGs and active icon references are removed,
+with original attribution retained historically. Platform defaults are
+used; branded app artwork and web installability remain deferred. The
+first scoped CLI distribution excludes client binaries and external runc.
+The new source-admission check verifies exact coverage, notice/source
+pins, absence of unreviewed artwork/binary suffixes and module boundaries;
+technical validation is not legal authority or trademark clearance.
+Owner authorization for remaining owned code/docs/scripts/client changes
+and disclosure of any other third-party/contributor rights remains needed.
+No official distribution or main admission from this inventory alone.
