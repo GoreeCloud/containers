@@ -98,6 +98,10 @@ func TestBoundStopReview(t *testing.T) {
 			if mode == "stopped" && (!r.OriginalBindingRecorded || !r.StoppedMetadataVerified || !r.OriginalProcessAbsent) {
 				t.Fatal(r)
 			}
+			receipt, err := rt.RecordBoundStopReview(ctx, "worker", pin)
+			if err == nil || receipt.ReceiptPersisted || receipt.JournalCleared || receipt.RecoveryAuthorized {
+				t.Fatal("legacy/incomplete receipt admitted", receipt, err)
+			}
 			after, e := os.ReadFile(p)
 			if e != nil || string(after) != string(raw) {
 				t.Fatal("journal changed", e)

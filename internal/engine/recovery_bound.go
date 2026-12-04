@@ -25,7 +25,13 @@ type BoundStopReview struct {
 	JournalCleared           bool `json:"journalCleared"`
 }
 
-func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (r BoundStopReview, err error) {
+func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (BoundStopReview, error) {
+	return e.reviewBoundStop(ctx, id, pin, nil)
+}
+
+// The optional observer runs under the same cooperative lock, only after all
+// original evidence is verified. It cannot authorize journal clearance.
+func (e *Engine) reviewBoundStop(ctx context.Context, id, pin string, observer func(*os.Root, os.FileInfo, os.FileInfo, os.FileInfo, BoundStopReview) error) (r BoundStopReview, err error) {
 	r = BoundStopReview{ReadOnly: true, RecoveryRequired: true}
 	if ctx == nil || !helperDigestPattern.MatchString(pin) {
 		return r, errors.New("independent journal digest required")
@@ -150,6 +156,29 @@ func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (r BoundSt
 		r.OriginalProcessAbsent = true
 		r.OriginalCgroupEmpty = observation == groupEmpty
 		r.OriginalCgroupPathAbsent = observation == groupPathAbsent
+		if observer != nil {
+			if err = ctx.Err(); err != nil {
+				return err
+			}
+			if err = observer(root, before, j, marker, r); err != nil {
+				return err
+			}
+			if err = check(); err != nil {
+				return err
+			}
+			if group != nil {
+				value, e := reviewStopGroup(group, id, *record.Cgroup)
+				if e != nil || value != observation {
+					return errors.New("post-receipt cgroup observation changed")
+				}
+			}
+			if err = verifyRuntimeDirectories(root, e.StateRoot, before, "journal", j); err != nil {
+				return err
+			}
+			if err = verifyRecoveryMarker(root, name, marker); err != nil {
+				return err
+			}
+		}
 		return ctx.Err()
 	})
 	return r, err
