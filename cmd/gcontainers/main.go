@@ -260,6 +260,9 @@ func run(args []string, out io.Writer) error {
 		if len(args) > 1 && (args[1] == "start-local" || args[1] == "restart-failed-local" || args[1] == "supervise-local" || args[1] == "supervise-continuous-local" || args[1] == "resume-supervisor-local" || args[1] == "run-managed-supervisor-local" || args[1] == "review-supervisor-checkpoint" || args[1] == "status-local" || args[1] == "review-network-local" || args[1] == "review-confinement-local" || args[1] == "review-listener-local" || args[1] == "probe-health-local" || args[1] == "review-network-policy-local" || args[1] == "review-endpoints-local" || args[1] == "review-addresses-local" || args[1] == "watch-local" || args[1] == "stop-local" || args[1] == "resume-stop" || args[1] == "review-stop" || args[1] == "review-cleanup" || args[1] == "release-cleanup" || args[1] == "review-start" || args[1] == "finalize-start" || args[1] == "review-prelaunch" || args[1] == "cancel-prelaunch") {
 			return localSession(args[1], args[2:], out)
 		}
+		if len(args) > 1 && args[1] == "review-partial-launch" {
+			return partialLaunchReview(args[2:], out)
+		}
 		if len(args) > 1 && args[1] == "audit-session" {
 			return sessionAudit(args[2:], out)
 		}
@@ -466,6 +469,7 @@ Usage:
   gcontainers stack stop-local SESSION RECEIPT_SHA --experimental
   gcontainers stack review-stop SESSION RECEIPT_SHA
   gcontainers stack resume-stop SESSION RECEIPT_SHA --experimental
+  gcontainers stack review-partial-launch SPEC ADMISSION ADMISSION_SHA SESSION PRELAUNCH_SHA WAVE_SHA [WAVE_SHA...]
   gcontainers stack audit-session SPEC ADMISSION ADMISSION_SHA SESSION
   gcontainers stack review-exercise SPEC ADMISSION ADMISSION_SHA
   gcontainers stack exercise SPEC ADMISSION ADMISSION_SHA EXISTING_STORE PRIVATE_PARENT --experimental
