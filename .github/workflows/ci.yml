@@ -109,6 +109,8 @@ jobs:
         run: python3 -I -B scripts/test-release-manifest.py
       - name: Authenticated native candidate generation tests
         run: python3 -I -B scripts/test-native-install.py
+      - name: Patched qualification signed installation regressions
+        run: python3 -I -B scripts/test-patched-qualification-install.py
       - name: Native distribution inventory regressions
         run: python3 -I -B scripts/test-native-distribution-sbom.py
       - name: Go security trial refusal regressions

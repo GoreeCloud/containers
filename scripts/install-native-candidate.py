@@ -46,14 +46,22 @@ def authenticate(selection, trust):
     require(set(files) == set(MODES), "installed schema mismatch")
     return files
 
+def modes_for(files):
+    # Authentication establishes the exact fixed schema; transaction helpers
+    # also reject path components even for independently authenticated schemas.
+    require(all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", n)
+                for n in files) and "gcontainers" in files, "invalid generation names")
+    return {n: 0o700 if n == "gcontainers" else 0o600 for n in files}
+
+
 def review(fd, name, files):
     d = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
     try:
         info = os.fstat(d)
         require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700,
                 "unsafe generation")
-        require(set(os.listdir(d)) == set(MODES), "unexpected installed files")
-        for n, mode in MODES.items():
+        require(set(os.listdir(d)) == set(files), "unexpected installed files")
+        for n, mode in modes_for(files).items():
             require(p.read_private(d, n, mode) == files[n], "installed bytes mismatch")
         identity(fd, name, d)
         return d
@@ -71,7 +79,7 @@ def publish(fd, name, files, parent):
     os.mkdir(stage, 0o700, dir_fd=fd)
     d = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
     try:
-        for n, mode in MODES.items():
+        for n, mode in modes_for(files).items():
             with os.fdopen(os.open(n, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                                    mode, dir_fd=d), "wb") as out:
                 out.write(files[n])
@@ -101,7 +109,7 @@ def retire(fd, name, files, parent):
         os.fsync(fd)
         identity(fd, retired, d)
         os.close(review(fd, retired, files))
-        for n in MODES:
+        for n in modes_for(files):
             os.unlink(n, dir_fd=d)
         os.fsync(d)
         require(not os.listdir(d), "retired generation not empty")
@@ -111,7 +119,8 @@ def retire(fd, name, files, parent):
     finally:
         os.close(d)
 
-def operate(action, parent, first, trust, second=None):
+def operate(action, parent, first, trust, second=None, *, authenticator=authenticate,
+            generation_identity="BUILD-INFO"):
     require(os.geteuid() != 0 and os.uname().sysname == "Linux" and os.uname().machine == "x86_64",
             "nonroot Linux amd64 required")
     require(re.fullmatch(r"gc-native-install\.[A-Za-z0-9]{8}", Path(parent).name) is not None,
@@ -120,13 +129,13 @@ def operate(action, parent, first, trust, second=None):
             "unknown operation")
     paired = action in ("stage", "inspect-pair", "exchange", "remove-reserve")
     require(paired == (second is not None), "exact generation selections required")
-    a = authenticate(first, trust)
+    a = authenticator(first, trust)
     b = None
     if paired:
         require(first.commit != second.commit and first.archive_pin != second.archive_pin,
                 "distinct original source and archive pins required")
-        b = authenticate(second, trust)
-        require(a["BUILD-INFO"] != b["BUILD-INFO"], "distinct generations required")
+        b = authenticator(second, trust)
+        require(a[generation_identity] != b[generation_identity], "distinct generations required")
     # Never target either distribution or trust directory or its ancestors/descendants.
     dest = Path(parent)
     for source in [Path(first.directory), Path(trust[0]).parent] + ([Path(second.directory)] if paired else []):

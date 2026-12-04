@@ -208,3 +208,36 @@ package, official signature, authorization, or final Stable artifact.
 Do not distribute or install it as Stable. Still require current
 advisory assessment, scoped rights, final versioned build/signature
 and both-host acceptance. Preserve current production workloads.
+
+### Authenticated patched-generation installation qualification
+
+The separately versioned 0.1.0 qualification executable from 27ac000
+has independent laptop/VPS reproducibility and runtime qualification.
+The exact unsigned manifests are 587761d5a791e3cbfd2384af8a169f5e7501ec427a75f79a3560afd5f6c4a4d5
+(patched RC2, 6099641) and
+a09f95dffd0b43ba37a147eeae4913f245d684de65e305ea64f91975aa1e954b
+(final-version qualification, 27ac000). They remain releaseAuthorized=false.
+
+install-patched-qualification.py authenticates the two actual qualification
+formats using an independently supplied manifest/source/trust pin, fixed file
+schemas, canonical manifest, exact patch receipt, static ELF, notice pins and
+deterministically reconstructed SBOM. It uses a separate signature namespace
+goreecloud-containers-patched-qualification-v1 and only the disposable
+qualification-test-only principal. It cannot authorize the official release
+or accept the owner official signer. Existing legacy authentication remains
+unchanged; transaction internals are reused for both authenticated schemas.
+
+Both authorized hosts passed install, inspect, stage, inspect-pair, atomic
+exchange, reverse exchange, reserve removal and generation removal with the
+actual two test-signed distributions. Unrelated fixture data was preserved,
+no package executable was launched, no production location touched and the
+48 incumbent VPS Docker IDs were unchanged. The test private key was removed
+before transferring public trust, signatures and artifacts to the laptop.
+Four legacy installer tests and two new signed inert fixture tests passed.
+An initial fixture permission refusal was resolved by requiring private
+fixture umask; no verifier permission check was weakened.
+
+Still require final source/provenance review, exact official distribution
+and signer trust enrollment, owner-only signature, final authenticated
+installation acceptance for official trust, protected main admission and
+publication/readback. Test signatures are not official release signatures.
