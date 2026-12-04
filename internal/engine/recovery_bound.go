@@ -26,12 +26,12 @@ type BoundStopReview struct {
 }
 
 func (e *Engine) ReviewBoundStop(ctx context.Context, id, pin string) (BoundStopReview, error) {
-	return e.reviewBoundStop(ctx, id, pin, nil)
+	return e.reviewBoundStop(ctx, id, pin, nil, nil)
 }
 
 // The optional observer runs under the same cooperative lock, only after all
 // original evidence is verified. It cannot authorize journal clearance.
-func (e *Engine) reviewBoundStop(ctx context.Context, id, pin string, observer func(*os.Root, os.FileInfo, os.FileInfo, os.FileInfo, BoundStopReview) error) (r BoundStopReview, err error) {
+func (e *Engine) reviewBoundStop(ctx context.Context, id, pin string, observer func(*os.Root, os.FileInfo, os.FileInfo, os.FileInfo, BoundStopReview) error, commit func(*os.Root, os.FileInfo, os.FileInfo, os.FileInfo, BoundStopReview) error) (r BoundStopReview, err error) {
 	r = BoundStopReview{ReadOnly: true, RecoveryRequired: true}
 	if ctx == nil || !helperDigestPattern.MatchString(pin) {
 		return r, errors.New("independent journal digest required")
@@ -178,6 +178,12 @@ func (e *Engine) reviewBoundStop(ctx context.Context, id, pin string, observer f
 			if err = verifyRecoveryMarker(root, name, marker); err != nil {
 				return err
 			}
+		}
+		if commit != nil {
+			if err = ctx.Err(); err != nil {
+				return err
+			}
+			return commit(root, before, j, marker, r)
 		}
 		return ctx.Err()
 	})

@@ -183,4 +183,38 @@ func TestLiveInterruptedRecoveryFixture(t *testing.T) {
 	// Preserve both original markers and the stopped test guest metadata.
 	// No repair or journal bypass; this is deliberate retained test evidence.
 	t.Log("RECOVERY_FIXTURE_ORIGINAL_MARKERS_RETAINED")
+	if os.Getenv("GC_LIVE_STOP_RECONCILIATION") == "1" {
+		if os.Getenv("GC_LIVE_RECOVERY_TARGET") != "github-disposable" {
+			t.Fatal("disposable runner required")
+		}
+		for _, pins := range [][2]string{{"sha256:" + strings.Repeat("0", 64), receipt.ReceiptSHA256}, {stopPin, "sha256:" + strings.Repeat("0", 64)}} {
+			if got, err := rt.ReconcileCanaryStop(ctx, stopID, pins[0], pins[1]); err == nil || got.JournalCleared {
+				t.Fatal("wrong pin accepted", got, err)
+			}
+		}
+		got, err := rt.ReconcileCanaryStop(ctx, stopID, stopPin, receipt.ReceiptSHA256)
+		if err != nil || !got.OriginalArchived || !got.JournalCleared || got.RuntimeMutated || got.DeploymentAuthorized {
+			t.Fatal(got, err)
+		}
+		archive := "locks/reconciled-stop-" + strings.TrimPrefix(receipt.ReceiptSHA256, "sha256:") + ".json"
+		raw, err := rootDir.ReadFile(archive)
+		if err != nil || !bytes.Equal(raw, faultStop.marker) {
+			t.Fatal("archive differs", err)
+		}
+		pending, err := ReadPendingMutation(ctx, root, stopID)
+		if err != nil || pending.Pending {
+			t.Fatal("pending stop remains", pending, err)
+		}
+		if _, err = rt.ReconcileCanaryStop(ctx, stopID, stopPin, receipt.ReceiptSHA256); err == nil {
+			t.Fatal("replay accepted")
+		}
+		raw, err = rootDir.ReadFile("journal/" + createID + ".pending")
+		if err != nil || !bytes.Equal(raw, fault.marker) {
+			t.Fatal("unrelated pending marker changed", err)
+		}
+		if err = rt.DeleteBound(ctx, b); err != nil {
+			t.Fatal("ordinary bound deletion after reconciliation", err)
+		}
+		t.Log("LIVE_SCOPED_STOP_RECONCILIATION_PASS")
+	}
 }

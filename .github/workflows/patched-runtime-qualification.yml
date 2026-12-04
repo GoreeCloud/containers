@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   patched-oci:
-    if: github.repository == 'GoreeCloud/containers' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/patched-runtime-gate-20261203' || (github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/integrated-recovery-gate-20261203' || github.head_ref == 'fix/bound-stop-receipt-20261204') || github.head_ref == 'test/patched-volume-recovery-20261203' || github.head_ref == 'test/patched-stack-rollback-20261203')
+    if: github.repository == 'GoreeCloud/containers' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/patched-runtime-gate-20261203' || (github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/integrated-recovery-gate-20261203' || github.head_ref == 'fix/bound-stop-receipt-20261204' || github.head_ref == 'fix/scoped-stop-reconciliation-20261204') || github.head_ref == 'test/patched-volume-recovery-20261203' || github.head_ref == 'test/patched-stack-rollback-20261203')
     runs-on: ubuntu-22.04
     timeout-minutes: 12
     steps:
@@ -100,7 +100,7 @@ jobs:
           [[ "$state" == inactive ]]
           echo 'DISPOSABLE_VM_DELEGATED_CGROUP_PASS'
       - name: Verify interrupted create and stop with the patched runtime
-        if: (github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/integrated-recovery-gate-20261203' || github.head_ref == 'fix/bound-stop-receipt-20261204')
+        if: (github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/integrated-recovery-gate-20261203' || github.head_ref == 'fix/bound-stop-receipt-20261204' || github.head_ref == 'fix/scoped-stop-reconciliation-20261204')
         env:
           GOTOOLCHAIN: local
           GOPROXY: off
@@ -124,7 +124,7 @@ jobs:
           unit="gc-containers-canary-managed-${d##*.}"
           sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
             --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" \
-            --setenv=GC_LIVE_RECOVERY_TARGET=github-disposable --setenv=RUNNER_ENVIRONMENT=github-hosted --setenv=CI=true \
+            --setenv=GC_LIVE_RECOVERY_TARGET=github-disposable --setenv=RUNNER_ENVIRONMENT=github-hosted --setenv=CI=true --setenv=GC_LIVE_STOP_RECONCILIATION=${{ github.head_ref == 'fix/scoped-stop-reconciliation-20261204' && '1' || '0' }} \
             -p Type=exec -p Delegate=yes -p CPUQuota=200% -p MemoryMax=512M -p TasksMax=128 \
             -p RuntimeMaxSec=90 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --recovery-evidence
           [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]
