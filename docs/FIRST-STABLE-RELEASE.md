@@ -113,3 +113,57 @@ scope and artifact acceptance gates are satisfied.
 A draft release is not publication. Do not change RC2 build metadata to
 claim Stable or releaseAuthorized=true as a shortcut. Preserve all existing
 service workloads and the incumbent runtime.
+
+## December 4 dependency security trial — not release authorization
+
+Exact protected review 3bbc58c508ee78cb5513cdb8608d0fdc3f3ca07a passed
+all nine integrated admission checks. Owner custody receipt has separately
+passed independent public verification (#218). Main's hardened CI pin was
+reconciled by #219. The previous RC2 artifact remains unsigned for official
+distribution.
+
+The conservative advisory screen of the actual native executable found
+GO-2026-5026 (IDNA), GO-2026-5942 (DNS parser), and GO-2026-5970 (normalization).
+Do not infer absence from offline scope: an isolated native-only link trial
+still retained the relevant vendor package symbols. The installed 1.27.4
+vendor source and independently checksum-verified official Linux amd64
+archive agreed on all four affected replacement-file hashes. The official
+archive SHA256 is 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+(https://go.dev/dl/). The current Unicode version is 17.0.0; the conditional
+IDNA ASCII-only label rejection is active, and a bounded regression for
+Lookup, Registration and Punycode profiles passed. DNS standard-library
+version coverage and the upstream parser bounds check do not establish
+complete parser correctness: the fixed-module invalid-record suite exposed
+duplicate/out-of-order parameter acceptance on the original vendor source.
+Normalization progress on the upstream regression case failed on the
+original source. These are isolated library tests, not proof of remote
+exploitability of the restricted CLI.
+
+Official module downloads were checksum-database verified: x/net v0.56.0
+and v0.57.0, x/text v0.39.0 and v0.37.0. Four exact replacement source files
+from fixed x/net v0.56.0 and x/text v0.39.0 passed the same bounded regression
+suites in an isolated copy. Unmodified LICENSE/PATENTS matched the base
+and upstream module notices. No system Go, incumbent runtime or service
+changed. The trial preserves the actual base module identities; it is a
+four-file source overlay, not a claim of upgrading the entire modules.
+
+Use prepare-go-security-trial.py with an empty private output directory
+and independently acquired exact archive inputs. It authenticates pinned
+archive and before/after source bytes, validates member paths/types/bounds,
+preserves notices, and writes GC-SECURITY-TRIAL.json in the private
+toolchain. It does not install or execute the compiler. The canonical
+marker for the actual trial has SHA256
+8b6b471529b5ecdc086fb1d897de5a6a50d75fff79edab7ab2199bbc80a7cc0e.
+The legacy packager and RC2 SBOM rebuild now refuse this trial and check
+the original source pins, to prevent silently labeling a patched binary
+as the original toolchain. The marker is not an official signature,
+general toolchain certification or authority to ship.
+
+Next: integrate and qualify the exact patched build, record the patch
+overlay and all upstream notice/provenance evidence in final artifact
+metadata and SBOM, refresh advisory assessment, independently reproduce,
+test both supported hosts and obtain owner signature only after final
+scope, rights and protected source admission gates. The full source
+rights delta remains open (#13): the founder's previous approval covers
+owned engine code at 49b1c0f; additional code and deferred clients are
+not a blanket grant. No Stable publication or production migration.

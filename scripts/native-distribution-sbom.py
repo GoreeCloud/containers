@@ -114,6 +114,9 @@ def prepare(repo, dist, commit, pin, manifest_pin, output):
          "GOPROXY":"off","GOSUMDB":"off","GOFLAGS":"","CGO_ENABLED":"0","GOOS":"linux","GOARCH":"amd64",
          "GOAMD64":"v1","GOMAXPROCS":"1","LC_ALL":"C"}
     m.require(run([go,"version"],repo,env).strip()==b"go version go1.27.4 linux/amd64","wrong toolchain")
+    goroot = run([go,"env","GOROOT"],repo,env).decode().strip()
+    run(["/usr/bin/python3","-I","-B",str(Path(__file__).with_name("prepare-go-security-trial.py")),
+         "check-legacy","--goroot",goroot],repo,env)
     m.require(run(["/usr/bin/git","rev-parse",commit+"^{commit}"],repo,env).decode().strip()==commit,"wrong source")
     raw=run(["/usr/bin/git","archive","--format=tar",commit,"go.mod","cmd","internal","LICENSE"],repo,env)
     m.require(len(raw)<=32*1024*1024,"source archive exceeds bound")
