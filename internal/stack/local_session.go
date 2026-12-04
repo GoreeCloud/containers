@@ -350,6 +350,25 @@ type LocalSessionReport struct {
 	DeploymentAuthorized                bool   `json:"deploymentAuthorized"`
 }
 
+// LaunchEvidence contains only independently retainable original pins, not
+// guest processes, credentials, or a claim of recovery authority.
+type LaunchEvidence struct {
+	Phase   string `json:"phase"`
+	Session string `json:"session"`
+	Pin     string `json:"pin"`
+	Wave    int    `json:"wave,omitempty"`
+}
+
+// StartLocalWithEvidence reports persisted original pins before proceeding.
+// The callback must acknowledge retention, or the controller returns without
+// the next mutation. Only exact completed boundaries are recoverable.
+func StartLocalWithEvidence(ctx context.Context, s Spec, admission, pin, store, parent, binary, mappingStore string, observe func(LaunchEvidence) error) (ExerciseReport, error) {
+	if observe == nil {
+		return ExerciseReport{}, errors.New("independent evidence observer required")
+	}
+	return runExerciseWithEvidence(ctx, s, admission, pin, store, parent, binary, true, mappingStore, nil, observe)
+}
+
 func StartLocal(ctx context.Context, s Spec, admission, pin, store, parent, binary, mappingStore string) (ExerciseReport, error) {
 	return runExercise(ctx, s, admission, pin, store, parent, binary, true, mappingStore)
 }

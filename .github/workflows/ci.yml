@@ -122,6 +122,8 @@ jobs:
         run: go build ./cmd/gcontainers
       - name: Restricted release candidate entrypoint qualification
         run: bash scripts/release-scope-smoke.sh
+      - name: Bounded native candidate entrypoint qualification
+        run: bash scripts/native-profile-smoke.sh
       - name: Nonproduction native CLI smoke
         run: |
           set -euo pipefail

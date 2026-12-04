@@ -469,6 +469,10 @@ func runExercise(ctx context.Context, s Spec, admissionPath, pin, storePath, par
 
 // Internal observation boundary; the production caller supplies nil.
 func runExerciseWithBoundary(ctx context.Context, s Spec, admissionPath, pin, storePath, parent, runtimeBinary string, persistent bool, mappingStore string, beforeRecord eventWriter) (ExerciseReport, error) {
+	return runExerciseWithEvidence(ctx, s, admissionPath, pin, storePath, parent, runtimeBinary, persistent, mappingStore, beforeRecord, nil)
+}
+
+func runExerciseWithEvidence(ctx context.Context, s Spec, admissionPath, pin, storePath, parent, runtimeBinary string, persistent bool, mappingStore string, beforeRecord eventWriter, evidence func(LaunchEvidence) error) (ExerciseReport, error) {
 
 	var report ExerciseReport
 	if ctx == nil || os.Geteuid() == 0 || filepath.Base(runtimeBinary) != "runc" {
@@ -617,6 +621,11 @@ func runExerciseWithBoundary(ctx context.Context, s Spec, admissionPath, pin, st
 			return report, err
 		}
 		report.PrelaunchSHA256 = digestBytes(raw)
+		if evidence != nil {
+			if e = evidence(LaunchEvidence{Phase: "prelaunch", Session: dir, Pin: report.PrelaunchSHA256}); e != nil {
+				return report, e
+			}
+		}
 	}
 	input := map[string]ExerciseInput{}
 	for _, i := range a.Instances {
@@ -766,7 +775,15 @@ func runExerciseWithBoundary(ctx context.Context, s Spec, admissionPath, pin, st
 					return err
 				}
 			}
-			return record(ev)
+			if err := record(ev); err != nil {
+				return err
+			}
+			if evidence != nil && ev.Phase == "running-observed" {
+				if err := evidence(LaunchEvidence{Phase: "completed-wave", Session: dir, Pin: checkpoints.pins[len(checkpoints.pins)-1], Wave: len(checkpoints.pins)}); err != nil {
+					return err
+				}
+			}
+			return ctx.Err()
 		}
 		var gate dependencyHealthGate
 		var healthWaves [][]string
@@ -814,6 +831,11 @@ func runExerciseWithBoundary(ctx context.Context, s Spec, admissionPath, pin, st
 			return report, err
 		}
 		report.ReceiptSHA256 = receiptPin
+		if evidence != nil {
+			if e = evidence(LaunchEvidence{Phase: "receipt", Session: dir, Pin: receiptPin}); e != nil {
+				return report, e
+			}
+		}
 		if e = checkpointRecord(exerciseEvent{Phase: "persistent-running-verified"}); e != nil {
 			return report, e
 		}

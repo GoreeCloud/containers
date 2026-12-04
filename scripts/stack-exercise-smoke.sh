@@ -7,6 +7,12 @@ policy_restart=false
 catalog_lifecycle=false
 catalog_auth=false
 partial_rollback=false
+native_profile=false
+if [[ "${2:-}" == --native-profile ]];then
+ [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
+ native_profile=true
+ set -- "$1" --persistent
+fi
 if [[ "${2:-}" == --partial-crash ]];then
  [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
  export GC_TEST_CONTROLLER_CRASH=1
@@ -44,7 +50,7 @@ if [[ "${2:-}" == --oom-restart ]];then
 fi
 [[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --persistent || "$2" == --persistent-soak || "$2" == --natural-exit || "$2" == --interrupted-stop || "$2" == --prelaunch-failure || "$2" == --terminal-cleanup || "$2" == --abrupt-guest || "$2" == --replacement-rollback || "$2" == --running-replacement-rollback || "$2" == --native-restart || "$2" == --supervised-restart || "$2" == --active-health || "$2" == --health-order ) ) ) && "$1" == --execute && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
- [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "$catalog_lifecycle" == true || "${2:-}" == --supervised-restart || "${2:-}" == --active-health || "${2:-}" == --health-order ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
+ [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "$native_profile" == true || "$catalog_lifecycle" == true || "${2:-}" == --supervised-restart || "${2:-}" == --active-health || "${2:-}" == --health-order ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
  workspace="$GC_VPS_STACK_WORKSPACE"
  [[ "$workspace" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
  if [[ "$GC_CANARY_EXPECTED_HOST" == goreecloud-vps-mesh ]]; then
@@ -110,7 +116,15 @@ def service(n,replicas,dep):
  return r
 json.dump(dict(apiVersion="goreecloud.containers/v1alpha1",kind="Stack",metadata=dict(name="synthetic"),services=[service("db",2,[]),service("api",1,["db"])]),open(p/"stack.json","w"))
 PY
-for n in layer imageconfig manifest;do "$gc" image import --store "$workspace/store" --file "$workspace/$n" --experimental >/dev/null;done
+if "$native_profile"; then
+ test "$("$gc" version)" = 0.1.0-rc.2
+ for n in layer imageconfig manifest; do
+  blobpin="sha256:$(sha256sum "$workspace/$n" | cut -d' ' -f1)"
+  "$gc" native import "$workspace" "$n" "$blobpin" "$(stat -c %s "$workspace/$n")" --confirm-local >/dev/null
+ done
+else
+ for n in layer imageconfig manifest;do "$gc" image import --store "$workspace/store" --file "$workspace/$n" --experimental >/dev/null;done
+fi
 "$gc" stack instance-plan "$workspace/stack.json" > "$workspace/plan.json"
 python3 - "$workspace" "${2:-}" "$policy_restart" <<'PY'
 import json,os,pwd,sys,pathlib,hashlib,copy
@@ -149,6 +163,95 @@ if sys.argv[2]=="--health-order":
 raw=json.dumps(admission).encode();(p/"admission.json").write_bytes(raw);(p/"admission.pin").write_text(pin(raw))
 PY
 pin="$(cat "$workspace/admission.pin")"
+if "$native_profile"; then
+ python3 -I - "$gc" "$workspace" "$pin" <<'PYNATIVE'
+import hashlib,json,os,pathlib,select,subprocess,sys
+gc,w,pin=sys.argv[1:];w=pathlib.Path(w)
+bad="sha256:"+"0"*64
+def run(*args,success=True):
+    r=subprocess.run([gc,*map(str,args)],capture_output=True,timeout=95)
+    assert (r.returncode==0)==success,(args,r.stderr.decode(errors="replace"))
+    return json.loads(r.stdout) if r.stdout else None
+def start(label,success=True,crash=False,wrong_ack=False):
+    obs=[]
+    with open(w/("observer-"+label+".ndjson"),"xb") as evidence:
+        with subprocess.Popen([gc,"native","start",str(w),pin,"--confirm-local"],
+                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
+            final=None
+            try:
+                while True:
+                    assert select.select([child.stdout],[],[],95)[0], "observer deadline"
+                    line=child.stdout.readline(4096)
+                    if not line:break
+                    event=json.loads(line)
+                    if event["type"]=="result":final=event["report"];break
+                    assert event["type"]=="evidence" and event["pin"].startswith("sha256:")
+                    assert pathlib.Path(event["session"]).parent==w/"sessions"
+                    obs.append(event)
+                    evidence.write(line);evidence.flush();os.fsync(evidence.fileno())
+                    if crash and event["phase"]=="completed-wave":
+                        assert event["wave"]==1 and len(obs)==2
+                        child.kill();assert child.wait(timeout=10)==-9
+                        return obs
+                    child.stdin.write(((bad if wrong_ack else event["pin"])+"\n").encode())
+                    child.stdin.flush()
+                child.stdin.close()
+                code=child.wait(timeout=10)
+                assert (code==0)==success,(label,child.stderr.read().decode(errors="replace"))
+                return final,obs
+            finally:
+                if child.poll() is None:child.kill();child.wait(timeout=10)
+def vacant():
+    assert not (w/"sessions/active-session").exists()
+    assert not list((w/"leases").glob("lease-*.json"))
+def census():
+    return {str(p.relative_to(w)):hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in (w/"store").rglob("*") if p.is_file()}
+before=census()
+run("native","import",w,"layer",bad,(w/"layer").stat().st_size,"--confirm-local",success=False)
+assert census()==before
+run("native","start",w,bad,"--confirm-local",success=False);vacant()
+run("stack","start-local",success=False)
+run("oci","create",success=False)
+# A wrong acknowledgement prevents launch and retains only prelaunch evidence.
+_,obs=start("wrong-ack",success=False,wrong_ack=True)
+assert len(obs)==1 and obs[0]["phase"]=="prelaunch"
+s=pathlib.Path(obs[0]["session"]).name
+run("native","cancel-prelaunch",w,s,bad,"--confirm-local",success=False)
+run("native","review-prelaunch",w,s,obs[0]["pin"])
+run("native","cancel-prelaunch",w,s,obs[0]["pin"],"--confirm-local");vacant()
+# Actual public entrypoint controller kill while blocked on first completed wave.
+obs=start("crash",crash=True)
+s=pathlib.Path(obs[0]["session"]).name
+pre,wave=obs[0]["pin"],obs[1]["pin"]
+r=run("native","review-partial",w,s,pin,pre,wave)
+assert r["evidenceVerified"] and r["boundRunning"]==2 and r["completedWaves"]==1
+run("native","rollback-partial",w,s,pin,pre,bad,"--confirm-local",success=False)
+r=run("native","rollback-partial",w,s,pin,pre,wave,"--confirm-local")
+assert r["cleanupVerified"] and r["reservationReleased"] and not r["recoveryReviewRequired"]
+vacant();assert census()==before
+run("native","rollback-partial",w,s,pin,pre,wave,"--confirm-local",success=False)
+print("NATIVE_PROFILE_PUBLIC_CONTROLLER_CRASH_RECOVERY_PASS")
+r,obs=start("normal")
+(w/"native-start.json").write_text(json.dumps(r))
+assert [o["phase"] for o in obs]==["prelaunch","completed-wave","completed-wave","receipt"]
+assert r["allRunningObserved"] and r["allDelegatedEvidenceObserved"] and r["prepared"]==3
+assert r["persistent"] and not r["deploymentAuthorized"] and not r["mipsAuthorizationVerified"]
+s=pathlib.Path(r["sessionDirectory"]);receipt=r["receiptSHA256"]
+assert s.parent==w/"sessions" and receipt==obs[-1]["pin"]
+_,dup=start("duplicate",success=False);assert not dup
+run("native","stop",w,s.name,bad,"--confirm-local",success=False)
+r=run("native","status",w,s.name,receipt)
+assert r["running"]==3 and r["bindingsObserved"] and not r["recoveryReviewRequired"]
+r=run("native","stop",w,s.name,receipt,"--confirm-local")
+(w/"native-stop.json").write_text(json.dumps(r))
+assert r["cleanupVerified"] and not r["recoveryReviewRequired"]
+vacant();assert census()==before
+run("native","stop",w,s.name,receipt,"--confirm-local",success=False)
+print("NATIVE_PROFILE_LIFECYCLE_AND_REFUSALS_PASS")
+PYNATIVE
+ exit 0
+fi
 if [[ "$partial_rollback" == true ]];then
  sha256sum -c SHA256SUMS
  find "$workspace/store" -type f -print0 | sort -z | xargs -0 sha256sum > "$workspace/store-before.sha"

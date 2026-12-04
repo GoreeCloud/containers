@@ -2,7 +2,7 @@
 # Local unsigned development or restricted qualification artifact. No install, upload, tag or signature.
 set -euo pipefail
 umask 077
-[[ ( $# == 2 || ( $# == 3 && "$3" == --restricted-candidate ) ) && "$1" =~ ^[a-f0-9]{40}$ && "$(id -u)" != 0 && "$(uname -s)" == Linux ]]
+[[ ( $# == 2 || ( $# == 3 && ( "$3" == --restricted-candidate || "$3" == --native-candidate ) ) ) && "$1" =~ ^[a-f0-9]{40}$ && "$(id -u)" != 0 && "$(uname -s)" == Linux ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 commit="$1"
 parent="$2"
@@ -15,6 +15,11 @@ if [[ "${3:-}" == --restricted-candidate ]]; then
   expected_version=0.1.0-rc.1
   archive_name=gcontainers-0.1.0-rc.1-linux-amd64.tar.gz
   notice_name=gcontainers-0.1.0-rc.1-linux-amd64-with-notices.tar.gz
+elif [[ "${3:-}" == --native-candidate ]]; then
+  tags=(-tags gc_native_qualification)
+  expected_version=0.1.0-rc.2
+  archive_name=gcontainers-0.1.0-rc.2-linux-amd64.tar.gz
+  notice_name=gcontainers-0.1.0-rc.2-linux-amd64-with-notices.tar.gz
 fi
 [[ "$parent" == /* && "$(realpath -e -- "$parent")" == "$parent" && -d "$parent" && ! -L "$parent" && "$(stat -c %u "$parent")" == "$(id -u)" && "$(stat -c %a "$parent")" == 700 ]]
 [[ "$(git rev-parse --verify "$commit^{commit}")" == "$commit" ]]
@@ -36,6 +41,8 @@ version="$("$work/payload/gcontainers" version)"
 printf 'sourceCommit=%s\nversion=%s\ntarget=linux/amd64\ntoolchain=go1.27.4\nreleaseAuthorized=false\nprovenanceVerified=false\n' "$commit" "$version" > "$work/payload/BUILD-INFO"
 if [[ "${3:-}" == --restricted-candidate ]]; then
   printf 'profile=restricted-qualification\n' >> "$work/payload/BUILD-INFO"
+elif [[ "${3:-}" == --native-candidate ]]; then
+  printf 'profile=bounded-native-qualification\n' >> "$work/payload/BUILD-INFO"
 fi
 chmod 0644 "$work/payload/BUILD-INFO"
 (cd "$work/payload"; sha256sum BUILD-INFO LICENSE gcontainers > SHA256SUMS; chmod 0644 SHA256SUMS)
