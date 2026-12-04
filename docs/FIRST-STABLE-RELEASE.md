@@ -167,3 +167,44 @@ scope, rights and protected source admission gates. The full source
 rights delta remains open (#13): the founder's previous approval covers
 owned engine code at 49b1c0f; additional code and deferred clients are
 not a blanket grant. No Stable publication or production migration.
+
+### Independent patched native runtime and inventory qualification
+
+The exact patched native trial executable (SHA256
+24ed03a95011061b168b799a2f37dc128929e26b9ea608f5f136996f84688ced)
+passed the full existing VPS Mesh native-profile crash/recovery and
+native-workloads single/parallel/dependency-chain canaries, including
+socket policy, receipt refusals, resumed stop, cleanup, and scope exit.
+All 48 incumbent Docker IDs and both runtime executable pins were
+unchanged. Laptop live tests are pending the conservative 1.5 GiB
+available-memory gate; do not infer two-host qualification.
+
+The private VPS rebuild used a fresh pinned Go archive and two pinned
+upstream modules, exact git archive of protected review
+609964183aff1cb34abc8a08cbb3d5cdc177e289 (source archive SHA256
+6acf787fb845e615c071dc34cd1102cd02899d40c08db080a219ec6cb48611f8)
+and isolated resource-bounded compilation. Engine/build inputs are
+identical to the previously tested 3bbc58c tree. The output binary
+matched the independent laptop trial exactly. The new
+patched-native-trial-inventory.py verifies these independent source and
+binary pins, freshly prepares the private patched toolchain, inspects
+the static ELF header, preserves base-module versions and exact
+source-overlay identities, and produces a patch-aware CycloneDX 1.5
+SBOM plus canonical unsigned trial manifest. Four inert tests cover
+source identity/path refusal, static ELF checks, inventory
+determinism, and mismatched patch/binary/release claims. An initial
+VPS inventory attempt refused because readelf was missing; the
+bounded standard-library ELF validator removes that dependency
+without installing any system package. Fresh retry succeeded.
+
+Actual SBOM SHA256
+377407d1c379bfab35733634cdc0e88367d6fe069e08432e286f8481b3dc4613
+passed the independently pinned official CycloneDX 1.5 schema offline.
+Unsigned trial manifest SHA256
+587761d5a791e3cbfd2384af8a169f5e7501ec427a75f79a3560afd5f6c4a4d5
+binds all 14 payload files; exact bytes and sizes independently
+validated. This is a qualification directory, not a legacy release
+package, official signature, authorization, or final Stable artifact.
+Do not distribute or install it as Stable. Still require current
+advisory assessment, scoped rights, final versioned build/signature
+and both-host acceptance. Preserve current production workloads.
