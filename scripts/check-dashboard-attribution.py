@@ -17,10 +17,25 @@ def check(root, apk, graph):
     assert hashlib.sha256(license_file).hexdigest() == FONT_PIN
     notice = (material / "MATERIAL-ICONS-NOTICE.txt").read_bytes()
     assert b"Copyright 2019 Google LLC." in notice and b"subsets the font" in notice
+    template_files = {
+        "FLUTTER-SDK-LICENSE.txt": "a598db94b6290ffbe10b5ecf911057b6a943351c727fdda9e5f2891d68700a20",
+        "FLUTTER-TEMPLATE-IMAGES-LICENSE.txt": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9",
+    }
+    template_bytes = {}
+    for name, digest in template_files.items():
+        content = (material / name).read_bytes()
+        assert hashlib.sha256(content).hexdigest() == digest
+        template_bytes[name] = content
+    template_notice = (material / "FLUTTER-TEMPLATE-NOTICE.txt").read_bytes()
+    assert b"flutter_template_images 4.2.0" in template_notice
+    assert b"does not grant trademark rights" in template_notice
+    template_bytes["FLUTTER-TEMPLATE-NOTICE.txt"] = template_notice
     output_dirs = [root / "build/web/assets", root / "build/linux/x64/debug/bundle/data/flutter_assets"]
     for output in output_dirs:
         assert (output / FONT / "MATERIAL-ICONS-LICENSE.txt").read_bytes() == license_file
         assert (output / FONT / "MATERIAL-ICONS-NOTICE.txt").read_bytes() == notice
+        for name, content in template_bytes.items():
+            assert (output / FONT / name).read_bytes() == content
     text = graph.read_text()
     assert "releaseRuntimeClasspath" in text and "BUILD SUCCESSFUL" in text and "FAILED" not in text
     deps = {
@@ -37,6 +52,9 @@ def check(root, apk, graph):
         ):
             member = folder + name
             assert entries.count(member) == 1 and z.read(member) == expected
+        for name, content in template_bytes.items():
+            member = "assets/flutter_assets/" + FONT + name
+            assert entries.count(member) == 1 and z.read(member) == content
         assert entries.count(MAVEN + "APACHE-2.0.txt") == 1
         assert hashlib.sha256(z.read(MAVEN + "APACHE-2.0.txt")).hexdigest() == APACHE_PIN
         assert entries.count(MAVEN + "ANDROID-MAVEN-ATTRIBUTION.txt") == 1
