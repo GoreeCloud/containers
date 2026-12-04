@@ -24,6 +24,7 @@ fi
 [[ "$parent" == /* && "$(realpath -e -- "$parent")" == "$parent" && -d "$parent" && ! -L "$parent" && "$(stat -c %u "$parent")" == "$(id -u)" && "$(stat -c %a "$parent")" == 700 ]]
 [[ "$(git rev-parse --verify "$commit^{commit}")" == "$commit" ]]
 [[ "$(go version)" == 'go version go1.27.4 linux/amd64' ]]
+python3 -I -B scripts/prepare-go-security-trial.py check-legacy --goroot "$(GOENV=off GOTOOLCHAIN=local go env GOROOT)" >&2
 work="$(mktemp -d "$parent/package-preview.XXXXXXXX")"
 # Keep failed artifacts for review; no deletion of an operator-selected path.
 mkdir -m 700 "$work/source" "$work/payload"
