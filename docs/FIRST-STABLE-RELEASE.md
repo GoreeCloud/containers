@@ -241,3 +241,40 @@ Still require final source/provenance review, exact official distribution
 and signer trust enrollment, owner-only signature, final authenticated
 installation acceptance for official trust, protected main admission and
 publication/readback. Test signatures are not official release signatures.
+
+### Owner release envelope and source freeze
+
+The qualified binary, SBOM and qualification manifest retain their original
+0.1.0 qualification identities and releaseAuthorized=false. Do not edit or
+repackage those bytes to relabel them. The distinct RELEASE.json envelope
+binds every exact payload and the original manifest, build commit 27ac000,
+source archive, final protected review commit/tree, owner rights record,
+public signer pin, intended Stable channel and existing narrow scope.
+Publication still requires the independently verified owner signature,
+protected default-branch admission and final acceptance; production
+migration is not authorized. Identity remains deferred.
+
+final-release-envelope.py never signs or reads a private key. Its prepare
+operation consumes only the pinned unsigned qualification input and separate
+pinned public trust, creates a new private output, and requires the exact
+owner rights record and final review commit/tree. Its verify operation
+requires an independent envelope SHA256, exact review identity and rights
+record, verifies the official detached SSH signature under
+goreecloud-containers-stable-envelope-v1, and rechecks all exact bytes.
+A qualification signature is not accepted as an official signature.
+The official first-generation install/inspect/remove acceptance operations
+reuse the reviewed private atomic generation transaction; there is no
+previous officially signed Stable release to exchange with. Test-signed
+rollback evidence remains separately recorded. Never deploy to production
+or add this qualification installation to PATH. Keep the owner private
+signing key and unlocking secret under owner control.
+
+Five inert envelope and refusal tests cover exact field binding, bad
+source/rights references, wrong trust, unexpected file sets and signature
+refusal. Independently reverified the actual 15 payload files, original
+manifest and owner public trust in a fresh unsigned laptop directory.
+An initial copy made under the caller's permissive umask was refused;
+fresh owner-private input passed without weakening validation. No test
+signature copied and no official signature produced. Freeze the source
+after this release-tooling review; obtain owner confirmation of authority
+for the exact final tree, not a new grant for third-party material.
