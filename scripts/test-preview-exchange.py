@@ -143,6 +143,70 @@ m.exchange(sys.argv[2],tuple(sys.argv[3:5]),tuple(sys.argv[5:7]))
         self.state("first-active")
 
 
+    def test_retention_and_third_generation_rotation(self):
+        self.stage()
+        self.call(m.exchange, str(self.parent), self.first, self.second)
+        archived = self.parent / m.retained_name(*self.first)
+        inode = self.reserve.stat().st_ino
+        with self.assertRaises(RuntimeError):
+            self.call(m.retain_reserve, str(self.parent), self.first, self.second)
+        self.call(m.retain_reserve, str(self.parent), self.second, self.first)
+        self.assertFalse(self.reserve.exists())
+        self.assertEqual(archived.stat().st_ino, inode)
+        self.assertIn("retainedGenerationVerified=true", self.call(m.inspect_retained, str(self.parent), self.second, self.first))
+        with self.assertRaises((RuntimeError, OSError)):
+            self.call(m.retain_reserve, str(self.parent), self.second, self.first)
+        c = "3" * 40
+        ca, ch, cp = self.archive(c)
+        third = (c, cp)
+        self.call(m.install, str(self.parent), ca, ch, c, self.second)
+        self.call(m.exchange, str(self.parent), self.second, third)
+        self.assertIn("retainedGenerationVerified=true", self.call(m.inspect_retained, str(self.parent), third, self.first))
+        self.call(m.exchange, str(self.parent), third, self.second)
+        self.assertIn("first-active", self.call(m.inspect, str(self.parent), self.second, third))
+        self.assertEqual(archived.stat().st_ino, inode)
+        self.assertEqual(self.sibling.read_bytes(), b"unchanged\x00")
+
+    def test_retention_collision_and_corruption(self):
+        self.stage()
+        archived = self.parent / m.retained_name(*self.second)
+        archived.mkdir(mode=0o700)
+        with self.assertRaises(RuntimeError):
+            self.call(m.retain_reserve, str(self.parent), self.first, self.second)
+        self.assertTrue(archived.is_dir())
+        archived.rmdir()
+        f = self.reserve / "LICENSE"
+        raw = f.read_bytes()
+        f.write_bytes(b"tampered")
+        with self.assertRaises(RuntimeError):
+            self.call(m.retain_reserve, str(self.parent), self.first, self.second)
+        self.assertFalse(archived.exists())
+        f.write_bytes(raw)
+        self.call(m.retain_reserve, str(self.parent), self.first, self.second)
+        (archived / "LICENSE").write_bytes(b"tampered")
+        with self.assertRaises(RuntimeError):
+            self.call(m.inspect_retained, str(self.parent), self.first, self.second)
+        self.assertTrue(self.active.is_dir())
+
+    def test_interrupted_retention_inspection(self):
+        self.stage()
+        child = """import importlib.util,os,sys
+s=importlib.util.spec_from_file_location('preview',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+real=m.rename_new
+def interrupted(*a):
+ real(*a);os._exit(74)
+m.rename_new=interrupted
+m.retain_reserve(sys.argv[2],tuple(sys.argv[3:5]),tuple(sys.argv[5:7]))
+"""
+        r = subprocess.run([sys.executable, "-I", "-B", "-c", child, str(SCRIPT), str(self.parent), *self.first, *self.second], timeout=10)
+        self.assertEqual(r.returncode, 74)
+        self.assertFalse(self.reserve.exists())
+        self.assertIn("retainedGenerationVerified=true", self.call(m.inspect_retained, str(self.parent), self.first, self.second))
+        with self.assertRaises((RuntimeError, OSError)):
+            self.call(m.retain_reserve, str(self.parent), self.first, self.second)
+        self.assertEqual(self.sibling.read_bytes(), b"unchanged\x00")
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     unittest.main(verbosity=2)
