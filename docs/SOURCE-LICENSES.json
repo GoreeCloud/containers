@@ -1,0 +1,247 @@
+{
+  "approvedEngineBaseline": "49b1c0f702ff603f633964db60b9eea0ee36f86b",
+  "desktopFiles": {
+    "desktop/dashboard/.gitignore": {
+      "origin": "flutter-scaffold",
+      "sha256": "329c08d55c687f3b8024210a85b7dd3c6338ad69c0cc228776ac42a7e4dcfa2d"
+    },
+    "desktop/dashboard/.metadata": {
+      "origin": "flutter-scaffold",
+      "sha256": "2a852aa0ee1f3b4091d8989182f68d4e71ebb9b4938c269a00ee02136aab609b"
+    },
+    "desktop/dashboard/analysis_options.yaml": {
+      "origin": "flutter-scaffold",
+      "sha256": "e0ea485cfdbc3e12b93efb8679a5ea73ebfe20ea4ca0c473dc594fc2fb274ed5"
+    },
+    "desktop/dashboard/android/.gitignore": {
+      "origin": "flutter-scaffold",
+      "sha256": "b97dd21ea377acd068ce45903e6bd983dee58a3522bcea558e674821af080495"
+    },
+    "desktop/dashboard/android/app/build.gradle": {
+      "origin": "flutter-scaffold",
+      "sha256": "681e22a86ee765c30dcb24aa60dfc50087116d95ca1aba1454390793359b690e"
+    },
+    "desktop/dashboard/android/app/src/debug/AndroidManifest.xml": {
+      "origin": "flutter-scaffold",
+      "sha256": "30b0832ed8b92dfbd6ae2abfa939ccf26333d37600056b1572bd4a397a18a74b"
+    },
+    "desktop/dashboard/android/app/src/main/AndroidManifest.xml": {
+      "origin": "flutter-scaffold",
+      "sha256": "bc1f8cd209744e4dfbf183ec77bbc5f976b36c7e229cf78d855426c27c0354ab"
+    },
+    "desktop/dashboard/android/app/src/main/assets/third_party/flutter_dashboard/ANDROID-MAVEN-ATTRIBUTION.txt": {
+      "origin": "retained-notice",
+      "sha256": "76d5056f3759ae247c32f29be8ca90b13012650b6084dab3c9e5515afc3f7b0c"
+    },
+    "desktop/dashboard/android/app/src/main/assets/third_party/flutter_dashboard/APACHE-2.0.txt": {
+      "origin": "retained-notice",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "desktop/dashboard/android/app/src/main/kotlin/com/goreecloud/containers/MainActivity.kt": {
+      "origin": "flutter-scaffold",
+      "sha256": "acea3b6f5f88118893e448d74fee6aeac0258fb73773eb513f5a43a69003d69b"
+    },
+    "desktop/dashboard/android/app/src/main/res/drawable-v21/launch_background.xml": {
+      "origin": "flutter-scaffold",
+      "sha256": "7ca6d5cec2169c5a98661a119db23a6f3399c8fef2256ff04f3a642831282478"
+    },
+    "desktop/dashboard/android/app/src/main/res/drawable/launch_background.xml": {
+      "origin": "flutter-scaffold",
+      "sha256": "94433756fe10005ddd6fc55cc5c0b1e9f3c10b66a08ceac795ece6713d34e28a"
+    },
+    "desktop/dashboard/android/app/src/main/res/values-night/styles.xml": {
+      "origin": "flutter-scaffold",
+      "sha256": "8c5bad5152f217e837519f9c15211d19f39bd45f5f67faf6dd81cb4b299e518f"
+    },
+    "desktop/dashboard/android/app/src/main/res/values/styles.xml": {
+      "origin": "flutter-scaffold",
+      "sha256": "937d7c82f539c72eb94fd3a3773f29b3d3fef1997213c92cb632298cedf4bda9"
+    },
+    "desktop/dashboard/android/app/src/profile/AndroidManifest.xml": {
+      "origin": "flutter-scaffold",
+      "sha256": "30b0832ed8b92dfbd6ae2abfa939ccf26333d37600056b1572bd4a397a18a74b"
+    },
+    "desktop/dashboard/android/build.gradle": {
+      "origin": "flutter-scaffold",
+      "sha256": "37bb5e2370be94561043add48ffcc5a939b438f226fc0666a6a1e6a826794d1a"
+    },
+    "desktop/dashboard/android/gradle.properties": {
+      "origin": "flutter-scaffold",
+      "sha256": "d6b056bd3b740d434cade7c847233d82e4b92d2787ee5db68411faf5e8c838ec"
+    },
+    "desktop/dashboard/android/gradle/wrapper/gradle-wrapper.properties": {
+      "origin": "flutter-scaffold",
+      "sha256": "e52da11bf3e4e9a80da3af87f058dc82bacdc6e4d46ebeb09343076f7377758b"
+    },
+    "desktop/dashboard/android/settings.gradle": {
+      "origin": "flutter-scaffold",
+      "sha256": "27d4ff92e498d9844ca2edcd9200107da08d06aedef2934b76df008e04a51464"
+    },
+    "desktop/dashboard/assets/attribution/FLUTTER-SDK-LICENSE.txt": {
+      "origin": "retained-notice",
+      "sha256": "a598db94b6290ffbe10b5ecf911057b6a943351c727fdda9e5f2891d68700a20"
+    },
+    "desktop/dashboard/assets/attribution/FLUTTER-TEMPLATE-IMAGES-LICENSE.txt": {
+      "origin": "retained-notice",
+      "sha256": "89519eca6f7b9529b35bdddd623a58c3af06a88c458dbd6531ddb4675acf75a9"
+    },
+    "desktop/dashboard/assets/attribution/FLUTTER-TEMPLATE-NOTICE.txt": {
+      "origin": "retained-notice",
+      "sha256": "3c2a224ec6f3602fb083c0b407b49fc8f44cefe64a2f0e8bc67b7313ef46d7d0"
+    },
+    "desktop/dashboard/assets/attribution/MATERIAL-ICONS-LICENSE.txt": {
+      "origin": "retained-notice",
+      "sha256": "be698262aecd042c0de6f886cc0af622f8def446462026992cc530275d8a9e74"
+    },
+    "desktop/dashboard/assets/attribution/MATERIAL-ICONS-NOTICE.txt": {
+      "origin": "retained-notice",
+      "sha256": "21b395ee1fda985f730eeea0f03744a203fc19ea801040e2e56630d32f6d5d92"
+    },
+    "desktop/dashboard/linux/.gitignore": {
+      "origin": "flutter-scaffold",
+      "sha256": "5ded4f1a9d10d34bf6ee5beb0711d88ee2ef07b0f07ace9ed77935a246e8eb82"
+    },
+    "desktop/dashboard/linux/CMakeLists.txt": {
+      "origin": "flutter-scaffold",
+      "sha256": "bad65da8ae3ebff7b0ef145f922ed93b78aec828e559a440e92dcf5e501c2a27"
+    },
+    "desktop/dashboard/linux/flutter/CMakeLists.txt": {
+      "origin": "flutter-scaffold",
+      "sha256": "787189e2623313cfee590a0b553338eb9fc68b3af922ddd77c5d39c75f989aeb"
+    },
+    "desktop/dashboard/linux/flutter/generated_plugin_registrant.cc": {
+      "origin": "flutter-scaffold",
+      "sha256": "7861b227b10a10cc1d7643f82a246b7db35b503f2d9ff1d3c906136e6c260dce"
+    },
+    "desktop/dashboard/linux/flutter/generated_plugin_registrant.h": {
+      "origin": "flutter-scaffold",
+      "sha256": "00f93bb5b1faefdede8f6065df327522900fb0b8efee86bacf424fd947ed14bb"
+    },
+    "desktop/dashboard/linux/flutter/generated_plugins.cmake": {
+      "origin": "flutter-scaffold",
+      "sha256": "d5aaa52ef8594d3128b35b6619c6a353e1be5f3c5a63a9c29c0a32b424e91952"
+    },
+    "desktop/dashboard/linux/runner/CMakeLists.txt": {
+      "origin": "flutter-scaffold",
+      "sha256": "8cdcfd911e770fd7d511c97c7bce6559486a815352a47c953f7ef632e236d2cc"
+    },
+    "desktop/dashboard/linux/runner/main.cc": {
+      "origin": "flutter-scaffold",
+      "sha256": "ea23f7cdf74091d63bba29ef60486370b766157b848f0cfe62bd8b1c1695a0c1"
+    },
+    "desktop/dashboard/linux/runner/my_application.cc": {
+      "origin": "flutter-scaffold",
+      "sha256": "b19043bea982acb7d122c8fa507c4d7900cb4831420b902394c3be9aa31013a7"
+    },
+    "desktop/dashboard/linux/runner/my_application.h": {
+      "origin": "flutter-scaffold",
+      "sha256": "a044da4b485c93d0e1a79c62356b22c8856dd2bab537ffb6a9446fc905131316"
+    },
+    "desktop/dashboard/pubspec.lock": {
+      "origin": "flutter-scaffold",
+      "sha256": "565c8b36857eaec6257397d89dedf07b918bb8eb109d0af7b1688e6002bd504f"
+    },
+    "desktop/dashboard/pubspec.yaml": {
+      "origin": "flutter-scaffold",
+      "sha256": "af39db800efd5551768649ca434456d7ceff95d4e20218ff95c2c1d7cb188ff6"
+    },
+    "desktop/dashboard/web/index.html": {
+      "origin": "flutter-scaffold",
+      "sha256": "c0e9f03363834bcb8b308b33d70b3b3acbbfb969422b2f3f1ff54aa98b67ec51"
+    },
+    "desktop/dashboard/web/manifest.json": {
+      "origin": "flutter-scaffold",
+      "sha256": "dcebb8b5790a0209bbe429fd6bcbfe77840187c2a30939e060b8812810bd2387"
+    },
+    "desktop/licenses/Dart-crypto-LICENSE": {
+      "origin": "retained-notice",
+      "sha256": "ad6a71997da90924b2cfb1fb47ec46537f70faf469efe016168794ae45ed6888"
+    },
+    "desktop/licenses/Flutter-LICENSE": {
+      "origin": "retained-notice",
+      "sha256": "a598db94b6290ffbe10b5ecf911057b6a943351c727fdda9e5f2891d68700a20"
+    },
+    "desktop/vendor/gc_ui_expressive/LICENSE": {
+      "origin": "gc-ui",
+      "sha256": "cf6d03d1d5b1a0bf28ce369c3df4a9386ca5fe1449014a2f540a8d21181a10f6"
+    },
+    "desktop/vendor/gc_ui_expressive/PROVENANCE.md": {
+      "origin": "gc-ui",
+      "sha256": "86de89b20784ee47b4ec913e9d2e2283fe62827dce61e14682b5a9aa76944014"
+    },
+    "desktop/vendor/gc_ui_expressive/README.md": {
+      "origin": "gc-ui",
+      "sha256": "56552c619f2f5efe20d9c84d8666336fcee6fd930cfa5e06f26c61fa02ca06fb"
+    },
+    "desktop/vendor/gc_ui_expressive/analysis_options.yaml": {
+      "origin": "gc-ui",
+      "sha256": "c1e9534c05acb3643e72a82ad3d92d56d2ba9b0df2add014c18f7e1d462f24e4"
+    },
+    "desktop/vendor/gc_ui_expressive/lib/goreecloud_ui_expressive.dart": {
+      "origin": "gc-ui",
+      "sha256": "4a6bf52736ade164504d30f70fdadb89fd6c3df126ecfb060b70d061497b996d"
+    },
+    "desktop/vendor/gc_ui_expressive/lib/src/generated/gc_ui_palettes.g.dart": {
+      "origin": "gc-ui",
+      "sha256": "aefd75b64f7e948e21392effdc0d5f6079a2c6a7659e6441a0b1bb8b39f41987"
+    },
+    "desktop/vendor/gc_ui_expressive/pubspec.yaml": {
+      "origin": "gc-ui",
+      "sha256": "016477edadd27baddd55740d726f7893e2fc43487fb88c82f1c0ea40a98de3b9"
+    },
+    "desktop/vendor/gc_ui_expressive/test/gc_ui_expressive_test.dart": {
+      "origin": "gc-ui",
+      "sha256": "406f3139080603f6f464f582a8ef45a413329c20fe7e2ab7a51e13e67264c238"
+    }
+  },
+  "firstPartyClientCandidates": [
+    "desktop/dashboard/README.md",
+    "desktop/dashboard/lib/local_summary_io.dart",
+    "desktop/dashboard/lib/local_summary_stub.dart",
+    "desktop/dashboard/lib/main.dart",
+    "desktop/dashboard/lib/resources_page.dart",
+    "desktop/dashboard/lib/runtime_summary.dart",
+    "desktop/dashboard/lib/summary_model.dart",
+    "desktop/dashboard/test/journal_test.dart",
+    "desktop/dashboard/test/live_summary_test.dart",
+    "desktop/dashboard/test/resources_test.dart",
+    "desktop/dashboard/test/widget_test.dart"
+  ],
+  "noticeSHA256": {
+    "LICENSE": "dbc18f31325c34a27d47c160789f369278d7f2e071d2003cb78c6c5c8396d947",
+    "desktop/licenses/Dart-crypto-LICENSE": "ad6a71997da90924b2cfb1fb47ec46537f70faf469efe016168794ae45ed6888",
+    "desktop/licenses/Flutter-LICENSE": "a598db94b6290ffbe10b5ecf911057b6a943351c727fdda9e5f2891d68700a20",
+    "desktop/vendor/gc_ui_expressive/LICENSE": "cf6d03d1d5b1a0bf28ce369c3df4a9386ca5fe1449014a2f540a8d21181a10f6",
+    "licenses/CLI-ADM-MIT.txt": "cf6d03d1d5b1a0bf28ce369c3df4a9386ca5fe1449014a2f540a8d21181a10f6"
+  },
+  "origins": {
+    "cli-adm": {
+      "adaptation": "scripts/release-manifest.py",
+      "adaptedSourceSHA256": "dc99ee404dbccdadb3a59c10c2a1e90f868e855e756656d2edda013842fbd07a",
+      "license": "MIT",
+      "notice": "licenses/CLI-ADM-MIT.txt",
+      "revision": "98cfc8798de42e91978e0e48f1bdbf216db26b62",
+      "sourcePath": "qualification/release/package.py",
+      "upstreamSourceSHA256": "a636dcc701630edc6d26c5408f9642bc69da680996764d57a62916672fc43d1b"
+    },
+    "flutter-scaffold": {
+      "license": "BSD-3-Clause for upstream portions; modifications separately owned",
+      "notice": "desktop/licenses/Flutter-LICENSE",
+      "revision": "d8a9f9a52e5af486f80d932e838ee93861ffd863"
+    },
+    "gc-ui": {
+      "license": "MIT",
+      "notice": "desktop/vendor/gc_ui_expressive/LICENSE",
+      "revision": "cc3e1042dcb13a1c821661ba232c734f230237b6"
+    },
+    "retained-notice": {
+      "license": "Original terms as stated in retained notices; not relicensed",
+      "notice": "NOTICE.md"
+    }
+  },
+  "releaseAuthorized": false,
+  "reviewStatus": "technical-inventory-owner-authority-pending",
+  "reviewedBase": "752aa986a8034904d00bf5b29afa532f38af9eb7",
+  "schema": 1,
+  "stableScope": "CLI only; no client binaries or external runtime redistribution"
+}

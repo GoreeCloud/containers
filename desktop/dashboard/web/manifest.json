@@ -1,0 +1,9 @@
+{
+  "name": "GoreeCloud Containers",
+  "short_name": "Containers",
+  "start_url": ".",
+  "display": "standalone",
+  "description": "GoreeCloud Containers management preview.",
+  "orientation": "any",
+  "prefer_related_applications": false
+}

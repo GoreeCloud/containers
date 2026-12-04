@@ -38,6 +38,8 @@ jobs:
             exit 1
           fi
           if test -f go.mod; then
+            python3 -I -B scripts/check-source-license-scope.py
+            python3 -I -B scripts/test-source-license-scope.py
             test -z "$(gofmt -l "${go_files[@]}")"
             go test -race -shuffle=on ./...
             go vet ./...
