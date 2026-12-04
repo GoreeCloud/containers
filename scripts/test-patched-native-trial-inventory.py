@@ -71,6 +71,19 @@ class TrialInventory(unittest.TestCase):
         self.assertIn("releaseAuthorized",str(bom["metadata"]))
         self.assertEqual(raw,s.metadata("a"*40,"b"*64,pin,marker,graph,files))
 
+    def test_final_profile_separate_and_requires_scope(self):
+        marker,files,graph=self.fixture()
+        pin=s.m.digest(files["gcontainers"])
+        with self.assertRaises(ValueError):
+            s.metadata("a"*40,"b"*64,pin,marker,graph,files,True)
+        files["FINAL-NATIVE-SCOPE.md"]=b"scope"
+        bom=json.loads(s.metadata("a"*40,"b"*64,pin,marker,graph,files,True))
+        self.assertEqual(bom["metadata"]["component"]["version"],"0.1.0")
+        props={x["name"]:x["value"] for x in bom["metadata"]["properties"]}
+        self.assertEqual(props["goreecloud:releaseAuthorized"],"false")
+        self.assertEqual(props["goreecloud:profile"],s.FINAL_PROFILE)
+        self.assertEqual(s.profile_config(False)[0],"0.1.0-rc.2")
+
     def test_refuses_wrong_binary_patch_and_release_claim(self):
         for case in ("binary","patch","release"):
             marker,files,graph=self.fixture()

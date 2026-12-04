@@ -25,6 +25,12 @@ m = p.m
 PROFILE = "bounded-native-security-trial"
 VERSION = "0.1.0-rc.2"
 TOOLCHAIN = "go1.27.4+gc-security-trial.1"
+FINAL_PROFILE = "bounded-native-final-qualification"
+FINAL_SCOPE = "docs/FINAL-NATIVE-SCOPE.md"
+def profile_config(final):
+    if final:
+        return "0.1.0", FINAL_PROFILE, "gc_native_final_qualification"
+    return VERSION, PROFILE, "gc_native_qualification"
 
 def hexpin(value, n=64):
     m.require(re.fullmatch("[a-f0-9]{%d}" % n, value) is not None,
@@ -45,7 +51,8 @@ def unpack_source(raw, dest, commit):
             path = PurePosixPath(item.name)
             m.require(not path.is_absolute() and ".." not in path.parts and
                       path.parts and str(path) == item.name and item.name not in names and
-                      path.parts[0] in {"cmd", "internal", "scripts", "go.mod", "LICENSE"} and
+                      (path.parts[0] in {"cmd", "internal", "scripts", "go.mod", "LICENSE"} or
+                       item.name in {"docs", FINAL_SCOPE}) and
                       (item.isfile() or item.isdir()), "unsafe source archive")
             names.add(item.name)
         tar.extractall(dest, filter="data")
@@ -72,7 +79,10 @@ def static_elf(raw):
               "entrypoint outside executable file-backed load")
 
 
-def metadata(commit, source_pin, binary_pin, marker, graph, payloads):
+def metadata(commit, source_pin, binary_pin, marker, graph, payloads, final=False):
+    version, profile, _ = profile_config(final)
+    if final:
+        m.require("FINAL-NATIVE-SCOPE.md" in payloads, "missing final scope")
     first, std, vendors = graph
     m.require(marker["profile"] == TOOLCHAIN and marker["releaseAuthorized"] is False,
               "trial provenance required")
@@ -97,12 +107,12 @@ def metadata(commit, source_pin, binary_pin, marker, graph, payloads):
              for n,raw in sorted(payloads.items())]
     bom = {"bomFormat":"CycloneDX","specVersion":"1.5","version":1,
            "metadata":{"component":{"type":"application","bom-ref":root,"name":"gcontainers",
-                                    "version":VERSION,"hashes":s.hashref(payloads["gcontainers"]),
+                                    "version":version,"hashes":s.hashref(payloads["gcontainers"]),
                                     "licenses":[{"license":{"id":"MIT"}}]},
                        "properties":[
                            {"name":"goreecloud:sourceCommit","value":commit},
                            {"name":"goreecloud:sourceArchiveSHA256","value":source_pin},
-                           {"name":"goreecloud:profile","value":PROFILE},
+                           {"name":"goreecloud:profile","value":profile},
                            {"name":"goreecloud:toolchainReceiptSHA256",
                             "value":m.digest(payloads["GC-SECURITY-TRIAL.json"])},
                            {"name":"goreecloud:releaseAuthorized","value":"false"},
@@ -121,6 +131,7 @@ def build(a):
               "unprivileged Linux amd64 required")
     root = m.private_dir(a.output)
     m.require(not any(root.iterdir()), "new empty trial output required")
+    version, profile, tag = profile_config(a.final_version_candidate)
     commit, source_pin, binary_pin = hexpin(a.source_commit,40), hexpin(a.source_sha256), hexpin(a.binary_sha256)
     raw = p.checked(m.bounded(a.source_archive, 32*1024*1024), source_pin)
     src = root/"source"
@@ -139,11 +150,11 @@ def build(a):
               "base compiler mismatch")
     m.require(s.run([go,"list","-m","-f","{{.Path}} {{.Version}}","all"],src,env).decode().strip()==s.ROOT,
               "unreviewed external module")
-    rows=s.run([go,"list","-deps","-tags","gc_native_qualification","-f","{{.ImportPath}}","./cmd/gcontainers"],src,env).decode().splitlines()
+    rows=s.run([go,"list","-deps","-tags",tag,"-f","{{.ImportPath}}","./cmd/gcontainers"],src,env).decode().splitlines()
     m.require(len(rows)==len(set(rows)),"duplicate package import")
     graph=s.graph(rows)
     binary=root/"rebuilt"
-    s.run([go,"build","-tags","gc_native_qualification","-trimpath","-buildvcs=false",
+    s.run([go,"build","-tags",tag,"-trimpath","-buildvcs=false",
            "-o",str(binary),"./cmd/gcontainers"],src,env)
     exe=p.checked(m.bounded(binary),binary_pin)
     static_elf(exe)
@@ -158,9 +169,13 @@ def build(a):
         payloads["Go-"+name]=p.checked((go_root/name).read_bytes(),pin)
         for n in m.MODULES:
             payloads["Go-vendor-"+n+"-"+name]=p.checked((vendor/n/name).read_bytes(),pin)
-    payloads["SBOM.cdx.json"]=metadata(commit,source_pin,binary_pin,marker,graph,payloads)
+    if a.final_version_candidate:
+        scope=m.bounded(src/FINAL_SCOPE,16384)
+        m.require(b"0.1.0" in scope and b"NOT release authorization" in scope, "invalid scope record")
+        payloads["FINAL-NATIVE-SCOPE.md"]=scope
+    payloads["SBOM.cdx.json"]=metadata(commit,source_pin,binary_pin,marker,graph,payloads,a.final_version_candidate)
     manifest={"schema":1,"project":"GoreeCloud/containers","channel":"qualification",
-              "version":VERSION,"profile":PROFILE,"target":"linux-amd64",
+              "version":version,"profile":profile,"target":"linux-amd64",
               "sourceCommit":commit,"sourceArchiveSHA256":source_pin,
               "toolchain":TOOLCHAIN,"releaseAuthorized":False,
               "files":{n:{"sha256":m.digest(b),"bytes":len(b)} for n,b in sorted(payloads.items())}}
@@ -181,6 +196,7 @@ def main():
     for name in ("output","source-commit","source-sha256","binary-sha256","source-archive",
                  "base-archive","net-archive","text-archive"):
         parser.add_argument("--"+name,required=True)
+    parser.add_argument("--final-version-candidate",action="store_true")
     try:
         build(parser.parse_args())
     except (ValueError,OSError,EOFError,KeyError,tarfile.TarError,subprocess.SubprocessError):

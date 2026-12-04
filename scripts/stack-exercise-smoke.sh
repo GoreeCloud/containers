@@ -127,7 +127,9 @@ def service(n,replicas,dep):
 json.dump(dict(apiVersion="goreecloud.containers/v1alpha1",kind="Stack",metadata=dict(name="synthetic"),services=[service("db",2,[]),service("api",1,["db"])]),open(p/"stack.json","w"))
 PY
 if "$native_profile"; then
- test "$("$gc" version)" = 0.1.0-rc.2
+ expected_native_version="${GC_NATIVE_EXPECTED_VERSION:-0.1.0-rc.2}"
+ [[ "$expected_native_version" == 0.1.0-rc.2 || "$expected_native_version" == 0.1.0 ]]
+ test "$("$gc" version)" = "$expected_native_version"
  for n in layer imageconfig manifest; do
   blobpin="sha256:$(sha256sum "$workspace/$n" | cut -d' ' -f1)"
   "$gc" native import "$workspace" "$n" "$blobpin" "$(stat -c %s "$workspace/$n")" --confirm-local >/dev/null

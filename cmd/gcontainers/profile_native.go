@@ -1,4 +1,4 @@
-//go:build gc_native_qualification
+//go:build gc_native_qualification && !gc_native_final_qualification
 
 package main
 
