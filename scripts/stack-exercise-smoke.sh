@@ -7,6 +7,11 @@ policy_restart=false
 catalog_lifecycle=false
 catalog_auth=false
 partial_rollback=false
+if [[ "${2:-}" == --partial-crash ]];then
+ [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
+ export GC_TEST_CONTROLLER_CRASH=1
+ set -- "$1" --partial-rollback
+fi
 persistent_health=false
 if [[ "${2:-}" == --persistent-health ]];then
  [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
