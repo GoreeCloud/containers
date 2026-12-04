@@ -113,6 +113,8 @@ jobs:
         run: python3 -I -B scripts/test-native-distribution-sbom.py
       - name: Go security trial refusal regressions
         run: python3 -I -B scripts/test-go-security-trial.py
+      - name: Patched native trial inventory regressions
+        run: python3 -I -B scripts/test-patched-native-trial-inventory.py
       - name: Owner custody pure format regressions
         run: python3 -I -B scripts/test-owner-release-custody.py
       - name: Public owner custody evidence verification
