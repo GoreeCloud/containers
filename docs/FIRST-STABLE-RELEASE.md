@@ -78,8 +78,13 @@ fingerprint and recovery receipt. Run scripts/owner-release-custody.py in the ow
 --original-key, --restored-key and --output (a fresh private 0700 receipt
 directory separate from both key directories). It verifies encrypted key
 headers, matching public identities and both challenge signatures after
-explicit owner recovery attestation. The public receipt is not release
-authorization. Keep actual key bytes,
+explicit owner recovery attestation. The public receipt is not release authorization. Independently verify the
+public-only evidence directory with scripts/verify-owner-custody.py using
+--directory, --expected-fingerprint and --expected-trust-sha256. Both
+expected pins must be independently retained from the owner public key,
+not copied from an untrusted receipt. Verification checks both signatures
+and exact receipt bytes; backup independence is an owner attestation,
+not something signatures can prove. Keep actual key bytes,
 passphrases, backup contents and private paths out of project records.
 No official manifest may be signed until the exact final source/rights,
 scope and artifact acceptance gates are satisfied.
