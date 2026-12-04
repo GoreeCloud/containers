@@ -72,7 +72,7 @@ func (c *launchCheckpoints) verify(ctx context.Context) error {
 }
 
 func (c *launchCheckpoints) capture(ctx context.Context, ev exerciseEvent) error {
-	if ev.Phase != "running-observed" || ev.Wave != len(c.pins)+1 || ev.Wave < 1 || ev.Wave > 4 || len(ev.IDs) < 1 || len(ev.IDs) > 4 {
+	if ev.Phase != "running-observed" || ev.Wave != len(c.pins) || ev.Wave < 0 || ev.Wave >= 4 || len(ev.IDs) < 1 || len(ev.IDs) > 4 {
 		return errors.New("invalid launch checkpoint wave")
 	}
 	if err := c.verify(ctx); err != nil {
@@ -105,7 +105,7 @@ func (c *launchCheckpoints) capture(ctx context.Context, ev exerciseEvent) error
 	if err != nil {
 		return err
 	}
-	name := launchCheckpointName(ev.Wave)
+	name := launchCheckpointName(ev.Wave + 1)
 	if err = writePrelaunchRecord(c.root, name, raw); err != nil {
 		return err
 	}

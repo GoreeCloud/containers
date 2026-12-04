@@ -54,13 +54,13 @@ func checkpointFixture(t *testing.T) (*launchCheckpoints, *checkpointObserver) {
 func TestLaunchCheckpointChainAndRefusals(t *testing.T) {
 	ctx := context.Background()
 	c, f := checkpointFixture(t)
-	if err := c.capture(ctx, exerciseEvent{"running-observed", 1, []string{"a", "b"}}); err != nil {
+	if err := c.capture(ctx, exerciseEvent{"running-observed", 0, []string{"a", "b"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(c.pins) != 1 || len(c.bindings) != 2 {
 		t.Fatal("missing checkpoint")
 	}
-	if err := c.capture(ctx, exerciseEvent{"running-observed", 2, []string{"c"}}); err != nil {
+	if err := c.capture(ctx, exerciseEvent{"running-observed", 1, []string{"c"}}); err != nil {
 		t.Fatal(err)
 	}
 	raw, _, err := readPrivateRecord(c.root, launchCheckpointName(2), 64<<10)
@@ -71,7 +71,7 @@ func TestLaunchCheckpointChainAndRefusals(t *testing.T) {
 	if err = json.Unmarshal(raw, &rec); err != nil || rec.PreviousSHA256 != c.pins[0] || digestBytes(raw) != c.pins[1] || rec.Bindings["c"] != c.bindings["c"] {
 		t.Fatal(rec, err)
 	}
-	if err = c.capture(ctx, exerciseEvent{"running-observed", 2, []string{"c"}}); err == nil {
+	if err = c.capture(ctx, exerciseEvent{"running-observed", 1, []string{"c"}}); err == nil {
 		t.Fatal("replay accepted")
 	}
 	f.changed = true
@@ -98,11 +98,11 @@ func TestLaunchCheckpointChainAndRefusals(t *testing.T) {
 func TestLaunchCheckpointFailurePreservesPriorWave(t *testing.T) {
 	ctx := context.Background()
 	c, f := checkpointFixture(t)
-	if err := c.capture(ctx, exerciseEvent{"running-observed", 1, []string{"a", "b"}}); err != nil {
+	if err := c.capture(ctx, exerciseEvent{"running-observed", 0, []string{"a", "b"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.fail = "runtime-c"
-	if err := c.capture(ctx, exerciseEvent{"running-observed", 2, []string{"c"}}); err == nil {
+	if err := c.capture(ctx, exerciseEvent{"running-observed", 1, []string{"c"}}); err == nil {
 		t.Fatal("failed capture accepted")
 	}
 	if len(c.pins) != 1 || len(c.bindings) != 2 {
@@ -115,7 +115,7 @@ func TestLaunchCheckpointFailurePreservesPriorWave(t *testing.T) {
 	if err := writePrelaunchRecord(c.root, launchCheckpointName(2), []byte("occupied")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.capture(ctx, exerciseEvent{"running-observed", 2, []string{"c"}}); err == nil {
+	if err := c.capture(ctx, exerciseEvent{"running-observed", 1, []string{"c"}}); err == nil {
 		t.Fatal("occupied checkpoint replaced")
 	}
 	raw, _, err := readPrivateRecord(c.root, launchCheckpointName(2), 64)

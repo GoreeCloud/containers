@@ -250,7 +250,7 @@ initial=pin((session/"receipt.json").read_bytes());prelaunch=pin((session/"prela
 bindings={};previous=None
 for i,expected in enumerate(pins,1):
  f=session/f"launch-wave-{i}.json";assert stat.S_IMODE(f.stat().st_mode)==0o600 and not f.is_symlink();raw=f.read_bytes();r=json.loads(raw)
- assert pin(raw)==expected and r["version"]==1 and r["wave"]==i and r["prelaunchSHA256"]==prelaunch and r["initialReceiptSHA256"]==initial and r.get("previousSHA256")==previous
+ assert pin(raw)==expected and r["version"]==1 and r["wave"]==i-1 and r["prelaunchSHA256"]==prelaunch and r["initialReceiptSHA256"]==initial and r.get("previousSHA256")==previous
  assert not set(bindings)&set(r["bindings"]);bindings.update(r["bindings"]);previous=expected
 final=(session/"local-receipt.json").read_bytes();assert pin(final)==report["receiptSHA256"] and json.loads(final)["bindings"]==bindings and len(bindings)==3
 print("DURABLE_LAUNCH_WAVE_BINDINGS_PASS")
