@@ -41,6 +41,9 @@ func TestQualificationHelpMatchesAllowlist(t *testing.T) {
 			t.Fatalf("missing supported command: %s", name)
 		}
 	}
+	if nativeQualification && !strings.Contains(out.String(), "GoreeCloud Containers "+version+" — bounded native qualification") {
+		t.Fatal("native version mismatch")
+	}
 	if !strings.Contains(out.String(), "NOT Stable") {
 		t.Fatal("missing qualification warning")
 	}

@@ -136,6 +136,8 @@ jobs:
         run: bash scripts/release-scope-smoke.sh
       - name: Bounded native candidate entrypoint qualification
         run: bash scripts/native-profile-smoke.sh
+      - name: Final version native qualification entrypoint
+        run: bash scripts/native-profile-smoke.sh final
       - name: Nonproduction native CLI smoke
         run: |
           set -euo pipefail
