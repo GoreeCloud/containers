@@ -3,6 +3,7 @@ package stack
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 // never converted into a recoverable binding.
 type PartialLaunchReport struct {
 	ReadOnly               bool `json:"readOnly"`
+	CleanupVerified        bool `json:"cleanupVerified"`
+	ReservationReleased    bool `json:"reservationReleased"`
 	CompletedWaves         int  `json:"completedWaves"`
 	BoundRunning           int  `json:"boundRunning"`
 	BoundStopped           int  `json:"boundStopped"`
@@ -120,10 +123,24 @@ func observePartial(ctx context.Context, rt partialObserver, bindings map[string
 // must originate from the original invocation and be retained independently.
 // Cooperating session/mapping and runtime observation locks may be acquired.
 func ReviewPartialLaunch(ctx context.Context, s Spec, admission, admissionPin, dir, binary, prePin string, pins []string) (r PartialLaunchReport, err error) {
-	r.ReadOnly = true
+	return partialLaunch(ctx, s, admission, admissionPin, dir, binary, prePin, pins, false)
+}
+
+// RollbackPartialLaunch is intentionally limited to the same verified boundary
+// and a bounded staging scope. No automatic retry of an interrupted rollback.
+func RollbackPartialLaunch(ctx context.Context, s Spec, admission, admissionPin, dir, binary, prePin string, pins []string) (PartialLaunchReport, error) {
+	return partialLaunch(ctx, s, admission, admissionPin, dir, binary, prePin, pins, true)
+}
+func partialLaunch(ctx context.Context, s Spec, admission, admissionPin, dir, binary, prePin string, pins []string, apply bool) (r PartialLaunchReport, err error) {
+	r.ReadOnly = !apply
 	r.RecoveryReviewRequired = true
 	if ctx == nil || os.Geteuid() == 0 || filepath.Base(binary) != "runc" || !localSessionName.MatchString(filepath.Base(dir)) || !imagePattern.MatchString(prePin) || len(pins) < 1 || len(pins) > 4 {
 		return r, errors.New("original partial launch pins required")
+	}
+	if apply {
+		if e := engine.VerifyManagedStaging(ctx); e != nil {
+			return r, e
+		}
 	}
 	_, p, review, e := LoadExercise(s, admission, admissionPin)
 	if e != nil {
@@ -222,6 +239,7 @@ func ReviewPartialLaunch(ctx context.Context, s Spec, admission, admissionPin, d
 		}
 		previous = pin
 	}
+	var intent *partialRecord
 	check := func() error {
 		if e := ctx.Err(); e != nil {
 			return e
@@ -244,10 +262,17 @@ func ReviewPartialLaunch(ctx context.Context, s Spec, admission, admissionPin, d
 		if e != nil || !os.SameFile(a, stateIdentity) {
 			return errors.New("partial runtime root changed")
 		}
-		for _, n := range []string{"local-receipt.json", "stop-intent", "cleanup-verified", "prelaunch-cancelled", "partial-rollback-intent", "partial-rollback-complete"} {
+		for _, n := range []string{"local-receipt.json", "stop-intent", "cleanup-verified", "prelaunch-cancelled", "partial-rollback-complete"} {
 			if _, e := root.Lstat(n); !os.IsNotExist(e) {
 				return errors.New("complete or prior recovery evidence exists")
 			}
+		}
+		if intent == nil {
+			if _, e := root.Lstat("partial-rollback-intent"); !os.IsNotExist(e) {
+				return errors.New("prior rollback intent exists")
+			}
+		} else if e := intent.recheck(root); e != nil {
+			return e
 		}
 		for n := len(pins) + 1; n <= 4; n++ {
 			if _, e := root.Lstat(launchCheckpointName(n)); !os.IsNotExist(e) {
@@ -279,5 +304,97 @@ func ReviewPartialLaunch(ctx context.Context, s Spec, admission, admissionPin, d
 	r.BoundRunning = running
 	r.BoundStopped = stopped
 	r.EvidenceVerified = true
+	if !apply {
+		return r, nil
+	}
+	// The original binding evidence, not an observed replacement, is used.
+	if e = engine.VerifyManagedStaging(ctx); e != nil {
+		return r, e
+	}
+	if e = check(); e != nil {
+		return r, e
+	}
+	raw, e = json.Marshal(struct {
+		Version   int              `json:"version"`
+		Prelaunch string           `json:"prelaunchSHA256"`
+		Waves     []string         `json:"waveSHA256"`
+		Mapping   mappingReference `json:"mapping"`
+	}{1, prePin, pins, ref})
+	if e != nil {
+		return r, e
+	}
+	if e = writePrelaunchRecord(root, "partial-rollback-intent", raw); e != nil {
+		return r, e
+	}
+	v, e := loadPartialRecord(root, "partial-rollback-intent", 4096)
+	if e != nil || !bytes.Equal(v.raw, raw) {
+		return r, errors.New("rollback intent readback failed")
+	}
+	intent = &v
+	remaining := map[string]engine.InstanceBinding{}
+	for id, b := range bindings {
+		remaining[id] = b
+	}
+	for _, wave := range p.StopWaves {
+		ids := []string{}
+		for _, id := range wave {
+			if _, ok := remaining[id]; ok {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		if e = check(); e != nil {
+			return r, e
+		}
+		if _, _, e = observePartial(ctx, rt, remaining); e != nil {
+			return r, e
+		}
+		if e = parallelInstances(ctx, ids, func(c context.Context, id string) error { return rt.StopBound(c, bindings[id]) }); e != nil {
+			return r, errors.New("partial rollback stop incomplete; preserve evidence")
+		}
+		if e = check(); e != nil {
+			return r, e
+		}
+		if _, _, e = observePartial(ctx, rt, remaining); e != nil {
+			return r, e
+		}
+		if e = parallelInstances(ctx, ids, func(c context.Context, id string) error { return rt.DeleteBound(c, bindings[id]) }); e != nil {
+			return r, errors.New("partial rollback delete incomplete; preserve evidence")
+		}
+		for _, id := range ids {
+			if e = rt.CheckAbsentBinding(ctx, bindings[id]); e != nil {
+				return r, e
+			}
+			delete(remaining, id)
+		}
+	}
+	if len(remaining) != 0 {
+		return r, errors.New("partial rollback plan incomplete")
+	}
+	if _, _, e = observePartial(ctx, rt, remaining); e != nil {
+		return r, e
+	}
+	for _, b := range bindings {
+		if e = rt.CheckAbsentBinding(ctx, b); e != nil {
+			return r, e
+		}
+	}
+	if e = check(); e != nil {
+		return r, e
+	}
+	if e = writePrelaunchRecord(root, "partial-rollback-complete", []byte(digestBytes(raw)+"\n")); e != nil {
+		return r, e
+	}
+	if e = releaseMappings(mapping, ref, dir); e != nil {
+		return r, e
+	}
+	if e = lease.release(session); e != nil {
+		return r, e
+	}
+	r.CleanupVerified = true
+	r.ReservationReleased = true
+	r.RecoveryReviewRequired = false
 	return r, nil
 }

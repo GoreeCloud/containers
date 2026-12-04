@@ -6,6 +6,12 @@ oom_restart=false
 policy_restart=false
 catalog_lifecycle=false
 catalog_auth=false
+partial_rollback=false
+if [[ "${2:-}" == --partial-rollback ]];then
+ [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
+ partial_rollback=true
+ set -- "$1" --catalog-lifecycle
+fi
 if [[ "${2:-}" == --catalog-auth-lifecycle ]];then
  catalog_auth=true
  set -- "$1" --catalog-lifecycle
@@ -126,6 +132,17 @@ if sys.argv[2]=="--health-order":
 raw=json.dumps(admission).encode();(p/"admission.json").write_bytes(raw);(p/"admission.pin").write_text(pin(raw))
 PY
 pin="$(cat "$workspace/admission.pin")"
+if [[ "$partial_rollback" == true ]];then
+ sha256sum -c SHA256SUMS
+ find "$workspace/store" -type f -print0 | sort -z | xargs -0 sha256sum > "$workspace/store-before.sha"
+ GC_LIVE_PARTIAL_ROLLBACK="$workspace" "$workspace/partial-test" -test.run '^TestLivePartialLaunchRollback$' -test.v -test.timeout=65s
+ test ! -e "$workspace/sessions/active-session"
+ test -z "$(find "$workspace/leases" -name 'lease-*.json' -print -quit)"
+ find "$workspace/store" -type f -print0 | sort -z | xargs -0 sha256sum > "$workspace/store-after.sha"
+ cmp "$workspace/store-before.sha" "$workspace/store-after.sha"
+ echo NATIVE_PARTIAL_ROLLBACK_CANARY_PASS
+ exit 0
+fi
 if [[ "$catalog_lifecycle" == true ]];then
  python3 -I - "$workspace" <<'PYCATALOG'
 import json,pathlib,sys,hashlib

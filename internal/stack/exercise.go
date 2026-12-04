@@ -464,6 +464,11 @@ func RunExercise(ctx context.Context, s Spec, admissionPath, pin, storePath, par
 	return runExercise(ctx, s, admissionPath, pin, storePath, parent, runtimeBinary, false, "")
 }
 func runExercise(ctx context.Context, s Spec, admissionPath, pin, storePath, parent, runtimeBinary string, persistent bool, mappingStore string) (ExerciseReport, error) {
+	return runExerciseWithBoundary(ctx, s, admissionPath, pin, storePath, parent, runtimeBinary, persistent, mappingStore, nil)
+}
+
+// Internal observation boundary; the production caller supplies nil.
+func runExerciseWithBoundary(ctx context.Context, s Spec, admissionPath, pin, storePath, parent, runtimeBinary string, persistent bool, mappingStore string, beforeRecord eventWriter) (ExerciseReport, error) {
 
 	var report ExerciseReport
 	if ctx == nil || os.Geteuid() == 0 || filepath.Base(runtimeBinary) != "runc" {
@@ -753,6 +758,11 @@ func runExercise(ctx context.Context, s Spec, admissionPath, pin, storePath, par
 				}
 			} else if err := checkpoints.verify(ctx); err != nil {
 				return err
+			}
+			if beforeRecord != nil {
+				if err := beforeRecord(ev); err != nil {
+					return err
+				}
 			}
 			return record(ev)
 		}
