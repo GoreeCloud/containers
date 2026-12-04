@@ -46,7 +46,7 @@ mkdir -m 700 "$workspace/snapshots"
 "$gc" snapshot "$workspace/bundle" "$workspace/snapshots" --experimental > "$workspace/snapshot.json"
 snapshot="$(python3 -c 'import json,sys; s=json.load(sys.stdin); assert not s["immutable"] and not s["executionAuthorized"]; print(s["directory"])' < "$workspace/snapshot.json")"
 echo "PRIVATE_BUNDLE_SNAPSHOT_PASS"
-id="gc-smoke-$(printf %s "${workspace##*.}" | tr A-Z a-z)"
+id="gc-smoke-$(printf %s "${workspace##*.}" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
 state_root="$XDG_RUNTIME_DIR/goreecloud-containers"
 # Failures preserve the private workspace and journal. The guest self-expires.
 trap 'echo "OCI smoke incomplete: inspect private fixture at $workspace; no force cleanup performed" >&2' ERR
@@ -93,7 +93,7 @@ if os.environ.get("GC_SMOKE_RESOURCES") == "1":
 print("running state observed after guest checks")
 PYHOST
 "$gc" oci stop --runtime runc --id "$id" --experimental
-for i in {1..30}; do
+for _attempt in {1..30}; do
     if "$gc" oci state --runtime runc --id "$id" | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="stopped"' 2>/dev/null; then break; fi
     sleep .2
 done

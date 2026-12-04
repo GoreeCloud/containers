@@ -67,7 +67,7 @@ PY
 "$gc" preflight "$w/bundle" >/dev/null
 snapshot="$("$gc" snapshot "$w/bundle" "$w/snapshots" --experimental | python3 -c 'import json,sys;r=json.load(sys.stdin);assert not r["executionAuthorized"];print(r["directory"])')"
 
-id=gc-network-fixture
+id='gc-network-fixture'
 state="$XDG_RUNTIME_DIR/goreecloud-containers"
 trap 'echo "HTTP staging incomplete; preserve private evidence, no forced cleanup" >&2' ERR
 "$gc" oci create --runtime runc --id "$id" --bundle "$snapshot" --experimental
@@ -111,7 +111,7 @@ try:
 finally:
     for fd in fds:os.close(fd)
 PYHOST
-for i in {1..15};do
+for _attempt in {1..15};do
  if /usr/bin/runc --root "$state" state gc-network-fixture | python3 -c 'import json,sys;assert json.load(sys.stdin)["status"]=="stopped"';then break;fi
  sleep .2
 done

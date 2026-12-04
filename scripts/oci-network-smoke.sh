@@ -16,7 +16,7 @@ go_cmd="$(command -v go)"
 export PATH=/usr/local/bin:/usr/bin:/bin
 export XDG_RUNTIME_DIR="$w/runtime"
 mkdir -m700 "$w/state"
-mode=echo
+mode='echo'
 flags=()
 if [[ "${2:-}" == --http ]];then mode=http;flags=(-DGC_HTTP_FIXTURE);"$go_cmd" test -c -o "$w/http-probe-test" ./internal/health;fi
 gcc -static -O2 -Wall -Wextra -Werror "${flags[@]}" scripts/fixtures/oci-network-guest.c -o "$w/bundle/rootfs/bin/probe"
@@ -70,7 +70,7 @@ try:
 finally:
     for fd in fds:os.close(fd)
 PYHOST
-for i in {1..15};do
+for _attempt in {1..15};do
  if "$runc" --root "$state" state gc-network-fixture | python3 -c 'import json,sys;assert json.load(sys.stdin)["status"]=="stopped"';then break;fi
  sleep .2
 done

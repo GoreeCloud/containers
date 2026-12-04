@@ -18,7 +18,7 @@ go build -o "$d/gcontainers" ./cmd/gcontainers
 pin="sha256:$(sha256sum "$d/gcontainers" | cut -d' ' -f1)"
 export PATH=/usr/local/bin:$PATH
 XDG_RUNTIME_DIR="$d/xdg" "$d/gcontainers" serve-local "$d/xdg/api.sock" --runtime runc --experimental >"$d/server.log" 2>&1 & pid=$!
-for i in {1..100}; do [[ -S "$d/xdg/api.sock" ]] && break; sleep 0.05; done
+for _attempt in {1..100}; do [[ -S "$d/xdg/api.sock" ]] && break; sleep 0.05; done
 test -S "$d/xdg/api.sock"
 "$d/gcontainers" local-query "$d/xdg/api.sock" runtime-summary | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["total"]==0 and v["readOnly"]'
 cd "$repo/desktop/dashboard"
@@ -26,6 +26,8 @@ GC_TEST_CLI="$d/gcontainers" GC_TEST_CLI_PIN="$pin" GC_TEST_SOCKET="$d/xdg/api.s
 exe="$PWD/build/linux/x64/debug/bundle/goreecloud_containers"
 test -x "$exe"
 export GC_NATIVE_TEST_EXE="$exe" GC_NATIVE_TEST_CLI="$d/gcontainers" GC_NATIVE_TEST_PIN="$pin" GC_NATIVE_TEST_SOCKET="$d/xdg/api.sock" GC_NATIVE_TEST_ROOT="$d"
+# Let the child Bash expand its own variables and trap.
+# shellcheck disable=SC2016
 xvfb-run -a --server-args="-screen 0 1280x800x24" bash -c '
  set -euo pipefail
  export HOME="$GC_NATIVE_TEST_ROOT/home" XDG_RUNTIME_DIR="$GC_NATIVE_TEST_ROOT/xdg" XDG_CONFIG_HOME="$GC_NATIVE_TEST_ROOT/config" XDG_CACHE_HOME="$GC_NATIVE_TEST_ROOT/cache" XDG_DATA_HOME="$GC_NATIVE_TEST_ROOT/data" LIBGL_ALWAYS_SOFTWARE=1
