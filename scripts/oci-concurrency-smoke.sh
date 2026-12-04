@@ -7,7 +7,38 @@ umask 077
 [[ "$(id -u)" != 0 && "$(id -g)" != 0 && "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 [[ -x /usr/local/bin/runc && "$(stat -c %u /usr/local/bin/runc)" == 0 ]]
-printf '%s  %s\n' 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e /usr/local/bin/runc | sha256sum -c -
+printf '%s  %s\n' 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 /usr/local/bin/runc | sha256sum -c -
+# Reuse the dedicated staging-scope pattern. Never enable controllers in
+# the caller's normal login scope or move another process.
+scope="$(python3 -I - <<'PYSCOPE'
+import os,pathlib,re
+raw=pathlib.Path('/proc/self/cgroup').read_text().strip()
+assert raw.startswith('0::/') and '\n' not in raw
+base=pathlib.Path('/sys/fs/cgroup')
+p=base/raw[4:]
+assert p.resolve(strict=True)==p and p.is_relative_to(base)
+assert re.fullmatch(r'gc-containers-canary-[A-Za-z0-9-]{1,80}[.]scope',p.name)
+assert (p/'cpu.max').read_text().split()==['200000','100000']
+assert (p/'memory.max').read_text().strip()==str(512*1024*1024)
+assert (p/'pids.max').read_text().strip()=='128'
+assert os.access(p,os.W_OK)
+print(p)
+PYSCOPE
+)"
+[[ "$scope" == /sys/fs/cgroup/*/gc-containers-canary-*.scope && -d "$scope" && ! -L "$scope" ]]
+test ! -e "$scope/launcher"
+mkdir -- "$scope/launcher"
+printf '%s\n' "$$" > "$scope/launcher/cgroup.procs"
+test -z "$(cat "$scope/cgroup.procs")"
+printf '+cpu +memory +pids\n' > "$scope/cgroup.subtree_control"
+python3 -I - "$scope" <<'PYDELEGATE'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1])
+assert set((p/'cgroup.subtree_control').read_text().split()) >= {'cpu','memory','pids'}
+assert pathlib.Path('/proc/self/cgroup').read_text().strip()[3:]==str(p).removeprefix('/sys/fs/cgroup')+'/launcher'
+print('CONCURRENCY_SCOPE_DELEGATION_PASS')
+PYDELEGATE
+export GC_REQUIRE_STAGING_SCOPE=1
 prepare="$(GC_SMOKE_RESOURCES=1 bash scripts/oci-smoke.sh --prepare-only)"
 workspace="$(printf '%s\n' "$prepare" | sed -n 's/^Private fixture directory: //p')"
 [[ "$workspace" =~ ^/tmp/gcontainers-smoke\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
@@ -41,7 +72,7 @@ sleep 1
 for id in worker-a worker-b; do
   "$gc" oci state --runtime runc --id "$id" > "$workspace/$id-running.json"
 done
-python3 - "$workspace" <<'PY'
+python3 -I - "$workspace" "$scope" <<'PY'
 import json,os,pathlib,sys
 p=pathlib.Path(sys.argv[1]);states=[json.load(open(p/f"worker-{x}-running.json")) for x in ("a","b")]
 assert all(s["status"]=="running" and s["pid"]>0 for s in states)
@@ -59,7 +90,7 @@ for s in states:
     paths=[line[3:] for line in rows if line.startswith("0::")]
     assert len(paths)==1
     cg=pathlib.Path("/sys/fs/cgroup").joinpath(paths[0].lstrip("/")).resolve(strict=True)
-    assert cg.is_relative_to("/sys/fs/cgroup") and cg.name==s["id"]
+    assert cg.is_relative_to(pathlib.Path(sys.argv[2])) and cg.name==s["id"]
     assert (cg/"cpu.max").read_text().split()==["50000","100000"]
     assert (cg/"memory.max").read_text().strip()=="67108864"
     assert (cg/"pids.max").read_text().strip()=="32" and str(pid) in (cg/"cgroup.procs").read_text().split()
