@@ -7,10 +7,24 @@ umask 077
 cd "$(dirname -- "${BASH_SOURCE[0]}")"
 w="$PWD"
 [[ "$w" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && ! -L "$w" && "$(stat -c %u "$w")" == "$(id -u)" && "$(stat -c %a "$w")" == 700 ]]
-export PATH=/usr/bin:/bin
-[[ "$(stat -Lc '%u:%g:%a' /usr/bin/runc)" == 0:0:755 ]]
-printf '%s  %s\n' d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f /usr/bin/runc | sha256sum -c -
+# Fixed dedicated path on VPS; the already qualified laptop path remains
+# explicit for laptop-only fixtures. Never select Docker's incumbent runtime.
+if [[ "$GC_CANARY_EXPECTED_HOST" == goreecloud-vps-mesh ]]; then
+  runtime=/usr/local/libexec/goreecloud-containers/runc
+elif [[ "$GC_CANARY_EXPECTED_HOST" == personal-laptop-ideapad3-01 || "${RUNNER_ENVIRONMENT:-}" == github-hosted || "${GC_LIVE_RECOVERY_TARGET:-}" == github-disposable ]]; then
+  runtime=/usr/local/bin/runc
+else
+  echo "No reviewed runtime for this fixture target" >&2; exit 1
+fi
+[[ "$(stat -c '%u:%g:%a' "$runtime")" == 0:0:755 && ! -L "$runtime" ]]
+printf '%s  %s\n' 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 "$runtime" | sha256sum -c -
+export PATH="${runtime%/*}:/usr/bin:/bin"
+export GC_CANARY_RUNC="$runtime"
 sha256sum -c SHA256SUMS
+# The actual Go engine independently enforces runtime trust/version on
+# every operation. Refuse unavailable/ineligible runtimes before scope edits.
+"$w/gcontainers" doctor | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["runc_security_baseline_met"] is True'
+
 if [[ "${2:-}" == --oom-restart ]];then
  export GC_OOM_CANARY=1
 fi
