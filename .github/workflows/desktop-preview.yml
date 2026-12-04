@@ -7,6 +7,8 @@ on:
       - "scripts/ci-prepare-flutter.py"
       - "scripts/ci-android-build.py"
       - "scripts/test-ci-android-build.py"
+      - "scripts/check-dashboard-attribution.py"
+      - "scripts/test-dashboard-attribution.py"
       - ".github/workflows/desktop-preview.yml"
   push:
     branches: ["feat/**"]
@@ -15,6 +17,8 @@ on:
       - "scripts/ci-prepare-flutter.py"
       - "scripts/ci-android-build.py"
       - "scripts/test-ci-android-build.py"
+      - "scripts/check-dashboard-attribution.py"
+      - "scripts/test-dashboard-attribution.py"
       - ".github/workflows/desktop-preview.yml"
 permissions:
   contents: read
@@ -41,6 +45,10 @@ jobs:
         run: flutter test --reporter expanded
       - working-directory: desktop/dashboard
         run: flutter build linux --debug --no-pub
+      - name: Test attribution verifier
+        run: python -I -B scripts/test-dashboard-attribution.py
+      - name: Verify packaged Linux attribution
+        run: python -I -B scripts/check-dashboard-attribution.py --directory desktop/dashboard desktop/dashboard/build/linux/x64/debug/bundle/data/flutter_assets
 
   web:
     runs-on: ubuntu-24.04
@@ -56,6 +64,8 @@ jobs:
         run: flutter pub get --enforce-lockfile
       - working-directory: desktop/dashboard
         run: flutter build web --release --no-pub --no-web-resources-cdn --pwa-strategy=none
+      - name: Verify packaged web attribution
+        run: python -I -B scripts/check-dashboard-attribution.py --directory desktop/dashboard desktop/dashboard/build/web/assets
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -76,3 +86,5 @@ jobs:
         run: python -I -B scripts/test-ci-android-build.py
       - name: Build Android APK with bounded dependency retry
         run: python -I -B scripts/ci-android-build.py
+      - name: Verify packaged Android attribution assets
+        run: python -I -B scripts/check-dashboard-attribution.py --apk-assets desktop/dashboard desktop/dashboard/build/app/outputs/flutter-apk/app-debug.apk
