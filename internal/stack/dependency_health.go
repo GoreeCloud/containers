@@ -123,3 +123,23 @@ func probeDependencyHealth(ctx context.Context, r dependencyHealthRuntime, profi
 	}
 	return negatives, ctx.Err()
 }
+
+// Persistent readiness must use the original completed-wave generation,
+// never a newly captured replacement.
+type originalHealthRuntime struct {
+	dependencyHealthRuntime
+	bindings map[string]engine.InstanceBinding
+}
+
+func (r originalHealthRuntime) CaptureBinding(ctx context.Context, id, dir string) (engine.InstanceBinding, error) {
+	for _, b := range r.bindings {
+		if b.ID == id && b.Bundle == dir {
+			state, e := r.CheckBinding(ctx, b)
+			if e != nil || state != "running" {
+				return engine.InstanceBinding{}, errors.New("original dependency no longer running")
+			}
+			return b, nil
+		}
+	}
+	return engine.InstanceBinding{}, errors.New("original dependency binding unavailable")
+}

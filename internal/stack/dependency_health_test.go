@@ -148,3 +148,23 @@ func TestDependencyHealthProbeBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginalHealthRuntimeRefusesReplacement(t *testing.T) {
+	b := engine.InstanceBinding{ID: "original", Bundle: "/private", ProcessPID: 42}
+	f := &dependencyFixture{}
+	r := originalHealthRuntime{dependencyHealthRuntime: f, bindings: map[string]engine.InstanceBinding{"logical": b}}
+	got, err := r.CaptureBinding(context.Background(), b.ID, b.Bundle)
+	if err != nil || got != b {
+		t.Fatal(got, err)
+	}
+	if _, err = r.CaptureBinding(context.Background(), "replacement", b.Bundle); err == nil {
+		t.Fatal("replacement accepted")
+	}
+	if _, err = r.CaptureBinding(context.Background(), b.ID, "/other"); err == nil {
+		t.Fatal("replacement bundle accepted")
+	}
+	f.changed = true
+	if _, err = r.CaptureBinding(context.Background(), b.ID, b.Bundle); err == nil {
+		t.Fatal("changed generation accepted")
+	}
+}

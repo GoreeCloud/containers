@@ -61,7 +61,7 @@ func parsePartialWave(raw []byte, pin, pre, initial, previous string, w Instance
 }
 func partialBoundary(raw []byte, p InstancePlan, gated bool, count int) error {
 	phase, n, e := auditEventsWithHealth(raw, p, gated)
-	if e != nil || count < 1 || count > len(p.StartWaves) || phase != "running-observed" {
+	if e != nil || count < 1 || count > len(p.StartWaves) || (phase != "running-observed" && !(gated && phase == "dependency-health-observed")) {
 		return errors.New("exact completed startup wave boundary required")
 	}
 	events := expectedExerciseEventsWithHealth(p, gated)

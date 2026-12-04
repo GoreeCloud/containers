@@ -482,7 +482,9 @@ func runExerciseWithBoundary(ctx context.Context, s Spec, admissionPath, pin, st
 	report.ReadOnly = false
 	if a.DependencyHealthHelperSHA256 != "" {
 		if persistent {
-			return report, errors.New("health-gated persistent start requires partial-launch recovery; use finite exercise only")
+			if e = engine.VerifyManagedStaging(ctx); e != nil {
+				return report, errors.New("health-gated persistent start requires bounded staging")
+			}
 		}
 		if e = engine.VerifyHealthHelper(a.DependencyHealthHelperSHA256); e != nil {
 			return report, e
@@ -766,7 +768,35 @@ func runExerciseWithBoundary(ctx context.Context, s Spec, admissionPath, pin, st
 			}
 			return record(ev)
 		}
-		if e = startWaves(ctx, isolatedRuntime{rt: rt, ids: ids, dirs: dirs}, p, dirs, checkpointRecord, &report); e != nil {
+		var gate dependencyHealthGate
+		var healthWaves [][]string
+		if a.DependencyHealthHelperSHA256 != "" {
+			profiles, err := dependencyHealthProfiles(p)
+			if err != nil {
+				return report, err
+			}
+			for _, w := range p.StartWaves {
+				healthWaves = append(healthWaves, waveDependencyIDs(w))
+			}
+			gate = func(c context.Context, deps []string) (int, error) {
+				if err := check(); err != nil {
+					return 0, err
+				}
+				if err := checkpoints.verify(c); err != nil {
+					return 0, err
+				}
+				observer := originalHealthRuntime{dependencyHealthRuntime: rt, bindings: checkpoints.bindings}
+				n, err := probeDependencyHealth(c, observer, profiles, ids, dirs, deps, a.DependencyHealthHelperSHA256)
+				if err != nil {
+					return n, err
+				}
+				if err = checkpoints.verify(c); err != nil {
+					return n, err
+				}
+				return n, check()
+			}
+		}
+		if e = startWavesWithHealth(ctx, isolatedRuntime{rt: rt, ids: ids, dirs: dirs}, p, dirs, checkpointRecord, &report, gate); e != nil {
 			return report, e
 		}
 		if len(checkpoints.bindings) != p.InstanceCount || len(checkpoints.pins) != len(p.StartWaves) {
@@ -775,7 +805,7 @@ func runExerciseWithBoundary(ctx context.Context, s Spec, admissionPath, pin, st
 		if e = checkpoints.verify(ctx); e != nil {
 			return report, e
 		}
-		rec := localReceipt{Version: 1, Session: filepath.Base(dir), PlanSHA256: p.PlanSHA256, AdmissionSHA256: pin, StopWaves: p.StopWaves, Mapping: mappingRef, Bindings: checkpoints.bindings}
+		rec := localReceipt{Version: 1, Session: filepath.Base(dir), PlanSHA256: p.PlanSHA256, AdmissionSHA256: pin, StopWaves: p.StopWaves, Mapping: mappingRef, Bindings: checkpoints.bindings, HealthWaves: healthWaves}
 		if e = check(); e != nil {
 			return report, e
 		}

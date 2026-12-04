@@ -176,3 +176,36 @@ func TestPrivateRecordRejectsSameContentRewrite(t *testing.T) {
 		t.Fatal("replacement accepted", err)
 	}
 }
+
+func TestPersistentHealthReceiptPhaseEvidence(t *testing.T) {
+	_, p := exerciseSpec(t)
+	rec := localReceipt{StopWaves: p.StopWaves}
+	for _, w := range p.StartWaves {
+		rec.HealthWaves = append(rec.HealthWaves, waveDependencyIDs(w))
+	}
+	render := func(events []exerciseEvent) []byte {
+		var raw []byte
+		for _, ev := range events {
+			b, _ := json.Marshal(ev)
+			raw = append(raw, b...)
+			raw = append(raw, '\n')
+		}
+		return raw
+	}
+	events := expectedExerciseEventsWithHealth(p, true)
+	if err := validatePersistentPhase(render(events), rec, true); err != nil {
+		t.Fatal(err)
+	}
+	full := append(events, exerciseEvent{Phase: "persistent-running-verified"})
+	if err := validatePersistentEvents(render(full), rec); err != nil {
+		t.Fatal(err)
+	}
+	if validatePersistentEvents(render(append(expectedExerciseEvents(p), exerciseEvent{Phase: "persistent-running-verified"})), rec) == nil {
+		t.Fatal("missing readiness accepted")
+	}
+	bad := rec
+	bad.HealthWaves = [][]string{{p.StartWaves[1].Instances[0].ID}, nil}
+	if _, err := persistentEventPlan(bad); err == nil {
+		t.Fatal("future dependency accepted")
+	}
+}
