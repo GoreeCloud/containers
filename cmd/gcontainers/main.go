@@ -22,10 +22,8 @@ import (
 	"github.com/GoreeCloud/containers/internal/stack"
 )
 
-const version = "0.1.0-dev"
-
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	if err := runEntrypoint(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "gcontainers:", err)
 		os.Exit(1)
 	}
