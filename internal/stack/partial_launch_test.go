@@ -23,7 +23,7 @@ func TestPartialLaunchExactBoundaries(t *testing.T) {
 				count++
 			}
 			err := partialBoundary(raw, p, gated, count)
-			if (err == nil) != (ev.Phase == "running-observed") {
+			if (err == nil) != (ev.Phase == "running-observed" || (gated && ev.Phase == "dependency-health-observed")) {
 				t.Fatalf("phase %s: %v", ev.Phase, err)
 			}
 			if ev.Phase == "running-observed" && partialBoundary(raw, p, gated, count+1) == nil {

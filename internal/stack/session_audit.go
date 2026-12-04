@@ -151,7 +151,7 @@ func auditEventsWithHealth(raw []byte, p InstancePlan, gated bool) (string, int,
 		if e := strictAuditJSON(line, &v); e != nil {
 			return "", 0, e
 		}
-		if !gated && i == persistentAt && i == len(lines)-1 && reflect.DeepEqual(v, exerciseEvent{Phase: "persistent-running-verified"}) {
+		if i == persistentAt && i == len(lines)-1 && reflect.DeepEqual(v, exerciseEvent{Phase: "persistent-running-verified"}) {
 			return v.Phase, len(lines), nil
 		}
 		if !reflect.DeepEqual(v, expected[i]) {

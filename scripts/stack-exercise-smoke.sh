@@ -7,6 +7,12 @@ policy_restart=false
 catalog_lifecycle=false
 catalog_auth=false
 partial_rollback=false
+persistent_health=false
+if [[ "${2:-}" == --persistent-health ]];then
+ [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
+ persistent_health=true
+ set -- "$1" --health-order
+fi
 if [[ "${2:-}" == --partial-rollback ]];then
  [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
  partial_rollback=true
@@ -296,8 +302,37 @@ p=pathlib.Path(sys.argv[1]);a=json.loads((p/"admission.json").read_text());a["de
 raw=json.dumps(a).encode();(p/"bad-helper.json").write_bytes(raw);(p/"bad-helper.pin").write_text("sha256:"+hashlib.sha256(raw).hexdigest())
 PYBADHELPER
  if "$gc" stack exercise "$workspace/stack.json" "$workspace/bad-helper.json" "$(cat "$workspace/bad-helper.pin")" "$workspace/store" "$workspace/sessions" --experimental;then exit 1;fi
- if "$gc" stack start-local "$workspace/stack.json" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental;then exit 1;fi
+ if "$gc" stack start-local "$workspace/stack.json" "$workspace/bad-helper.json" "$(cat "$workspace/bad-helper.pin")" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental;then exit 1;fi
  test -z "$(find "$workspace/sessions" -mindepth 1 -maxdepth 1 -print -quit)"
+fi
+if [[ "$persistent_health" == true ]];then
+ python3 -I - "$gc" "$workspace" "$pin" <<'PYHEALTH'
+import hashlib,json,pathlib,subprocess,sys
+exe,w,pin=sys.argv[1:];w=pathlib.Path(w)
+def run(*a,success=True):
+ r=subprocess.run([exe,*map(str,a)],capture_output=True,text=True,timeout=45)
+ assert (r.returncode==0)==success,(a,r.returncode,r.stderr)
+ return json.loads(r.stdout) if r.stdout else None
+def sha(b):return "sha256:"+hashlib.sha256(b).hexdigest()
+def census():return {str(f.relative_to(w/'store')):sha(f.read_bytes()) for f in (w/'store').rglob('*') if f.is_file()}
+def vacant():
+ assert not (w/'sessions/active-session').exists() and not list((w/'leases').glob('lease-*.json'))
+start=['stack','start-local',w/'stack.json',w/'admission.json',pin,w/'store',w/'sessions',w/'leases','--experimental']
+before=census();r=run(*start);(w/'health-start.json').write_text(json.dumps(r));assert r['allRunningObserved'] and r['dependencyHealthVerified'] and r['dependencyHealthChecks']==2 and r['dependencyHealthNegativeResponses']==2 and r['completedWaves']==2 and not r['deploymentAuthorized']
+session=pathlib.Path(r['sessionDirectory']);receipt=r['receiptSHA256'];raw=(session/'local-receipt.json').read_bytes();rec=json.loads(raw);assert sha(raw)==receipt and len(rec['healthWaves'])==2 and len(rec['healthWaves'][1])==2
+log=[json.loads(x) for x in (session/'events.ndjson').read_text().splitlines()];assert next(i for i,x in enumerate(log) if x['phase']=='dependency-health-observed')<next(i for i,x in enumerate(log) if x['phase']=='create-intent' and x.get('wave',0)==1)
+r=run('stack','status-local',session,receipt);assert r['running']==3 and r['bindingsObserved']
+r=run('stack','stop-local',session,receipt,'--experimental');assert r['cleanupVerified'] and not r['recoveryReviewRequired'];vacant();assert census()==before
+print('PERSISTENT_BOUND_HEALTH_START_STOP_PASS',flush=True)
+# Wrong expected body must not create the dependent; use a new pinned plan.
+s=json.loads((w/'stack.json').read_bytes());s['services'][0]['httpHealth']['bodySHA256']=sha(b'never returned');bad=w/'bad-health-stack.json';bad.write_text(json.dumps(s));plan=run('stack','instance-plan',bad);a=json.loads((w/'admission.json').read_bytes());a['planSHA256']=plan['planSHA256'];ad=w/'bad-health-admission.json';ad.write_text(json.dumps(a));ap=sha(ad.read_bytes())
+r=run('stack','start-local',bad,ad,ap,w/'store',w/'sessions',w/'leases','--experimental',success=False);(w/'health-failed.json').write_text(json.dumps(r));assert r['completedWaves']==1 and r['dependencyHealthNegativeResponses']==3 and not r['dependencyHealthVerified'] and r['recoveryReviewRequired'] and not r.get('receiptSHA256')
+session=pathlib.Path(r['sessionDirectory']);pre=r['prelaunchSHA256'];pins=r['launchCheckpointSHA256'];assert len(pins)==1
+args=[bad,ad,ap,session,pre,*pins];r=run('stack','review-partial-launch',*args);assert r['boundRunning']==2 and r['completedWaves']==1 and r['evidenceVerified'] and r['readOnly']
+r=run('stack','rollback-partial-launch',*args,'--experimental');assert r['cleanupVerified'] and r['reservationReleased'] and not r['recoveryReviewRequired'];vacant();assert census()==before
+print('PERSISTENT_HEALTH_REFUSAL_ROLLBACK_PASS',flush=True)
+PYHEALTH
+ exit 0
 fi
 if [[ "${2:-}" == --prelaunch-failure ]];then
  # Induce a genuine pinned configuration preparation failure, before launch.

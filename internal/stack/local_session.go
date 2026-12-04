@@ -232,6 +232,7 @@ type localReceipt struct {
 	AdmissionSHA256 string                            `json:"admissionSHA256"`
 	Mapping         mappingReference                  `json:"mapping"`
 	StopWaves       [][]string                        `json:"stopWaves"`
+	HealthWaves     [][]string                        `json:"healthWaves,omitempty"`
 	Bindings        map[string]engine.InstanceBinding `json:"bindings"`
 }
 
@@ -292,6 +293,9 @@ func parseLocalReceipt(raw []byte, pin, session, dir string) (localReceipt, erro
 	}
 	if len(seen) != len(r.Bindings) {
 		return r, errors.New("incomplete local receipt")
+	}
+	if _, e := persistentEventPlan(r); e != nil {
+		return r, e
 	}
 	return r, nil
 }
@@ -357,17 +361,49 @@ func validatePersistentEvents(raw []byte, rec localReceipt) error {
 	return validatePersistentPhase(raw, rec, false)
 }
 
-func validatePersistentPhase(raw []byte, rec localReceipt, finalization bool) error {
+func persistentEventPlan(rec localReceipt) (InstancePlan, error) {
 	p := InstancePlan{}
+	if len(rec.HealthWaves) != 0 && len(rec.HealthWaves) != len(rec.StopWaves) {
+		return p, errors.New("invalid health wave count")
+	}
+	prior := map[string]bool{}
+	checks := 0
 	for n := len(rec.StopWaves) - 1; n >= 0; n-- {
 		w := InstanceWave{Number: len(p.StartWaves)}
 		for _, id := range rec.StopWaves[n] {
 			w.Instances = append(w.Instances, Instance{ID: id})
 		}
+		if len(rec.HealthWaves) != 0 {
+			deps := rec.HealthWaves[w.Number]
+			if len(deps) > 4 || len(w.Instances) == 0 {
+				return p, errors.New("invalid health wave")
+			}
+			for i, id := range deps {
+				if !prior[id] || (i > 0 && deps[i-1] >= id) {
+					return p, errors.New("invalid health dependency order")
+				}
+			}
+			w.Instances[0].Requires = append([]string(nil), deps...)
+			checks += len(deps)
+		}
+		for _, i := range w.Instances {
+			prior[i.ID] = true
+		}
 		p.StartWaves = append(p.StartWaves, w)
 	}
-	phase, count, err := auditEvents(raw, p)
-	expectedPhase, expectedCount := "persistent-running-verified", len(expectedExerciseEvents(p))+1
+	if len(rec.HealthWaves) != 0 && checks == 0 {
+		return p, errors.New("empty health evidence")
+	}
+	return p, nil
+}
+func validatePersistentPhase(raw []byte, rec localReceipt, finalization bool) error {
+	p, err := persistentEventPlan(rec)
+	if err != nil {
+		return err
+	}
+	gated := len(rec.HealthWaves) != 0
+	phase, count, err := auditEventsWithHealth(raw, p, gated)
+	expectedPhase, expectedCount := "persistent-running-verified", len(expectedExerciseEventsWithHealth(p, gated))+1
 	if finalization {
 		expectedPhase, expectedCount = "all-running-observed", expectedCount-1
 	}
