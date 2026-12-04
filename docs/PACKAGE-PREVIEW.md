@@ -60,3 +60,28 @@ python3 -I scripts/install-preview.py exchange PARENT ACTIVE_COMMIT ACTIVE_PIN T
 Retained directories are never overwritten, automatically pruned or treated as a reserve. Keep the original independently verified archives; a retained directory is not an independent backup. To recover an older archived version, explicitly stage its independently pinned archive through the normal procedure. If retention is interrupted, inspect the exact retained generation and active pins before further action; never automatically retry. A process exit after rename is tested, not storage power loss. Wrong pins, occupied retention names, corrupted packages and stale replay refuse. Retention consumes disk space; no automatic garbage collection or production installation is authorized.
 
 Eight inert tests passed locally. Actual isolated three-package rehearsal used 9517a48, bb1632e and 4611418; the last two share identical CLI binary bytes but distinct source commit metadata and installation pins. The original generation was retained intact, third generation exchanged and rolled back to the second, and all archive bytes and unrelated sibling data were preserved. No live upgrade, runtime invocation, signing or release authorization.
+
+## Restricted first-release qualification profile (not Stable)
+
+A separate compile-time profile, `gc_release_candidate`, creates an explicitly
+versioned **0.1.0-rc.1** inspection and offline planning candidate. It defaults
+to a closed allowlist before public CLI dispatch, including private journal
+inspection, host and image verification, volume verification, and offline
+stack planning. The help text lists only admitted commands. All container
+execution, live network services, data mutations, remote management, and
+internal runtime child entrypoints are refused even with preview flags or
+environment variables. The existing default development build and private
+preview installer are unchanged. This is a restricted qualification artifact,
+not a decision to remove native runtime from the eventual supported release.
+
+```sh
+bash scripts/release-scope-smoke.sh
+bash scripts/package-preview.sh COMMIT_SHA PRIVATE_PARENT --restricted-candidate
+```
+
+The explicit package mode adds a restricted profile marker to BUILD-INFO and
+uses separate versioned archive names, preserving the companion Go notices.
+Both provenanceVerified and releaseAuthorized remain false; the preview
+installer must reject this distinct metadata. Do not sign for public release,
+install as default, or publish until scope, rights, signatures, supported
+native functionality and target acceptance are separately satisfied.

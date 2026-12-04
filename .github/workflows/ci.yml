@@ -103,6 +103,8 @@ jobs:
         run: python3 -I -B scripts/test-preview-exchange.py
       - name: Reproducible local development package
         run: bash scripts/package-preview-smoke.sh
+      - name: Reproducible restricted qualification package
+        run: bash scripts/release-candidate-package-smoke.sh
   linux-cli:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -116,6 +118,8 @@ jobs:
           cache: false
       - name: Build
         run: go build ./cmd/gcontainers
+      - name: Restricted release candidate entrypoint qualification
+        run: bash scripts/release-scope-smoke.sh
       - name: Nonproduction native CLI smoke
         run: |
           set -euo pipefail
