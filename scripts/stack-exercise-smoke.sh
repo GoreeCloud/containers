@@ -241,6 +241,20 @@ PYAUTH
  "$gc" application install-local "$workspace/catalog.json" "$catpin" "$app" "$installpin" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental > "$workspace/catalog-installed.json"
  mapfile -t result < <(python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["allRunningObserved"] and r["allDelegatedEvidenceObserved"] and not r["deploymentAuthorized"];print(r["sessionDirectory"]);print(r["receiptSHA256"])' < "$workspace/catalog-installed.json")
  session="${result[0]}";receipt="${result[1]}"
+ python3 -I - "$workspace/catalog-installed.json" "$session" <<'PYCHECKPOINT'
+import hashlib,json,pathlib,sys,stat
+report=json.loads(pathlib.Path(sys.argv[1]).read_text());session=pathlib.Path(sys.argv[2]);pins=report["launchCheckpointSHA256"]
+def pin(data):return "sha256:"+hashlib.sha256(data).hexdigest()
+assert len(pins)==report["completedWaves"]==2
+initial=pin((session/"receipt.json").read_bytes());prelaunch=pin((session/"prelaunch.json").read_bytes());assert prelaunch==report["prelaunchSHA256"]
+bindings={};previous=None
+for i,expected in enumerate(pins,1):
+ f=session/f"launch-wave-{i}.json";assert stat.S_IMODE(f.stat().st_mode)==0o600 and not f.is_symlink();raw=f.read_bytes();r=json.loads(raw)
+ assert pin(raw)==expected and r["version"]==1 and r["wave"]==i and r["prelaunchSHA256"]==prelaunch and r["initialReceiptSHA256"]==initial and r.get("previousSHA256")==previous
+ assert not set(bindings)&set(r["bindings"]);bindings.update(r["bindings"]);previous=expected
+final=(session/"local-receipt.json").read_bytes();assert pin(final)==report["receiptSHA256"] and json.loads(final)["bindings"]==bindings and len(bindings)==3
+print("DURABLE_LAUNCH_WAVE_BINDINGS_PASS")
+PYCHECKPOINT
  if "$gc" application install-local "$workspace/catalog.json" "$catpin" "$app" "$installpin" "$workspace/admission.json" "$pin" "$workspace/store" "$workspace/sessions" "$workspace/leases" --experimental;then exit 1;fi
  if "$gc" application uninstall-local "$workspace/catalog.json" "$catpin" "$app" "$installpin" "$workspace/admission.json" "$pin" "$session" "$receipt" "$workspace/leases" --experimental;then exit 1;fi
  if "$gc" application uninstall-local "$workspace/catalog.json" "$catpin" "$app" "$removepin" "$workspace/admission.json" "$pin" "$session" "$receipt" "$workspace/other-sessions" --experimental;then exit 1;fi
