@@ -149,6 +149,27 @@ func TestLiveInterruptedRecoveryFixture(t *testing.T) {
 	if _, e = rt.ReviewBoundStop(ctx, stopID, "sha256:"+strings.Repeat("0", 64)); e == nil {
 		t.Fatal("wrong stop pin accepted")
 	}
+	receipt, e := rt.RecordBoundStopReview(ctx, stopID, stopPin)
+	if e != nil || !receipt.ReceiptPersisted || !receipt.RecoveryRequired || receipt.JournalCleared || receipt.RecoveryAuthorized {
+		t.Fatal(receipt, e)
+	}
+	rootDir, e := journalRoot(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rootDir.Close()
+	name := "locks/stop-review-" + strings.TrimPrefix(receipt.ReceiptSHA256, "sha256:") + ".json"
+	var persisted BoundStopReceipt
+	if e = pinnedVolumeEvidence(rootDir, name, receipt.ReceiptSHA256, &persisted); e != nil || persisted.ID != stopID || persisted.JournalSHA256 != stopPin || !completeStopReview(persisted.Review) {
+		t.Fatal("receipt readback failed", e)
+	}
+	if _, e = rt.RecordBoundStopReview(ctx, stopID, stopPin); e == nil {
+		t.Fatal("duplicate receipt admitted")
+	}
+	if _, e = rt.RecordBoundStopReview(ctx, stopID, "sha256:"+strings.Repeat("0", 64)); e == nil {
+		t.Fatal("wrong receipt source pin admitted")
+	}
+	t.Log("LIVE_BOUND_STOP_RECEIPT_PASS")
 	for _, item := range []struct {
 		id  string
 		raw []byte

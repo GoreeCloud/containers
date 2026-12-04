@@ -110,6 +110,8 @@ func run(args []string, out io.Writer) error {
 		return recoveryCancelUndispatchedCreate(args[1:], out)
 	case "recovery-create-intent":
 		return recoveryCreateIntent(args[1:], out)
+	case "recovery-record-bound-stop":
+		return recoveryRecordBoundStop(args[1:], out)
 	case "recovery-bound-stop":
 		return recoveryBoundStop(args[1:], out)
 	case "recovery-assess":
@@ -425,6 +427,7 @@ Usage:
   gcontainers recovery-summary runc|crun
   gcontainers recovery-assess runc|crun ID [--expected-observation-sha256 DIGEST]
   gcontainers recovery-observe runc|crun ID
+  gcontainers recovery-record-bound-stop runc ID JOURNAL_SHA --experimental
   gcontainers recovery-bound-stop runc ID JOURNAL_SHA
   gcontainers recovery-create-intent runc ID JOURNAL_SHA
   gcontainers recovery-cancel-undispatched-create runc ID JOURNAL_SHA --experimental
