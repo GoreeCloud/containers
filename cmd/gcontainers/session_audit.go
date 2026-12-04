@@ -42,7 +42,14 @@ func sessionAudit(args []string, out io.Writer) error {
 	return nil
 }
 
-func partialLaunchReview(args []string, out io.Writer) error {
+func partialLaunchReview(action string, args []string, out io.Writer) error {
+	apply := action == "rollback-partial-launch"
+	if apply {
+		if len(args) < 7 || args[len(args)-1] != "--experimental" {
+			return errors.New("explicit experimental rollback required")
+		}
+		args = args[:len(args)-1]
+	}
 	if len(args) < 6 || len(args) > 9 {
 		return errors.New("usage: stack review-partial-launch SPEC ADMISSION ADMISSION_SHA SESSION PRELAUNCH_SHA WAVE_SHA [WAVE_SHA...]")
 	}
@@ -60,7 +67,11 @@ func partialLaunchReview(args []string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	r, e := stack.ReviewPartialLaunch(ctx, s, args[1], args[2], args[3], b, args[4], args[5:])
+	operation := stack.ReviewPartialLaunch
+	if apply {
+		operation = stack.RollbackPartialLaunch
+	}
+	r, e := operation(ctx, s, args[1], args[2], args[3], b, args[4], args[5:])
 	if e != nil {
 		return e
 	}
