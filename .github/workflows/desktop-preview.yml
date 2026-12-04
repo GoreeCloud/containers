@@ -1,0 +1,90 @@
+name: Cross-platform management preview
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "scripts/desktop-dashboard-smoke.sh"
+      - "scripts/ci-prepare-flutter.py"
+      - "scripts/ci-android-build.py"
+      - "scripts/test-ci-android-build.py"
+      - "scripts/check-dashboard-attribution.py"
+      - "scripts/test-dashboard-attribution.py"
+      - ".github/workflows/desktop-preview.yml"
+  push:
+    branches: ["feat/**"]
+    paths:
+      - "desktop/**"
+      - "scripts/ci-prepare-flutter.py"
+      - "scripts/ci-android-build.py"
+      - "scripts/test-ci-android-build.py"
+      - "scripts/check-dashboard-attribution.py"
+      - "scripts/test-dashboard-attribution.py"
+      - ".github/workflows/desktop-preview.yml"
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
+      - name: Install Linux Flutter build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - working-directory: desktop/dashboard
+        run: flutter pub get --enforce-lockfile
+      - working-directory: desktop/dashboard
+        run: flutter analyze
+      - working-directory: desktop/dashboard
+        run: flutter test --reporter expanded
+      - working-directory: desktop/dashboard
+        run: flutter build linux --debug --no-pub
+      - name: Test attribution verifier
+        run: python -I -B scripts/test-dashboard-attribution.py
+      - name: Verify packaged Linux attribution
+        run: python -I -B scripts/check-dashboard-attribution.py --directory desktop/dashboard desktop/dashboard/build/linux/x64/debug/bundle/data/flutter_assets
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
+      - working-directory: desktop/dashboard
+        run: flutter pub get --enforce-lockfile
+      - working-directory: desktop/dashboard
+        run: flutter build web --release --no-pub --no-web-resources-cdn --pwa-strategy=none
+      - name: Verify packaged web attribution
+        run: python -I -B scripts/check-dashboard-attribution.py --directory desktop/dashboard desktop/dashboard/build/web/assets
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare verified Flutter SDK
+        run: python scripts/ci-prepare-flutter.py
+      - run: flutter --version
+      - name: Select existing Java 17
+        run: |
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          flutter config --jdk-dir="$JAVA_HOME_17_X64"
+      - working-directory: desktop/dashboard
+        run: flutter pub get --enforce-lockfile
+      - name: Test bounded Android retry policy
+        run: python -I -B scripts/test-ci-android-build.py
+      - name: Build Android APK with bounded dependency retry
+        run: python -I -B scripts/ci-android-build.py
+      - name: Verify packaged Android attribution assets
+        run: python -I -B scripts/check-dashboard-attribution.py --apk-assets desktop/dashboard desktop/dashboard/build/app/outputs/flutter-apk/app-debug.apk

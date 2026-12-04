@@ -1,0 +1,191 @@
+name: Patched isolated OCI runtime qualification
+on:
+  pull_request:
+    branches: [review/source-admission-20261125]
+permissions:
+  contents: read
+jobs:
+  patched-oci:
+    if: github.repository == 'GoreeCloud/containers' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/patched-runtime-gate-20261203' || (github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/integrated-recovery-gate-20261203' || github.head_ref == 'fix/bound-stop-receipt-20261204' || github.head_ref == 'fix/scoped-stop-reconciliation-20261204') || github.head_ref == 'test/patched-volume-recovery-20261203' || github.head_ref == 'test/patched-stack-rollback-20261203')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+      - name: Verify and stage runc in this disposable GitHub VM only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+          # No policy relaxation if this runner does not support unprivileged user namespaces.
+          unshare --user --map-root-user true
+          test ! -e /usr/local/bin/runc && test ! -L /usr/local/bin/runc
+          d="$(mktemp -d "${RUNNER_TEMP}/gc-runc.XXXXXXXX")"
+          mkdir -m700 "$d/gnupg"
+          export GNUPGHOME="$d/gnupg"
+          curl=(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --max-redirs 3 --max-time 45 --max-filesize 10000000)
+          url=https://github.com/opencontainers/runc/releases/download/v1.6.0
+          "${curl[@]}" "$url/runc.amd64" -o "$d/runc"
+          "${curl[@]}" "$url/runc.amd64.asc" -o "$d/runc.asc"
+          "${curl[@]}" https://raw.githubusercontent.com/opencontainers/runc/v1.6.0/runc.keyring -o "$d/runc.keyring"
+          test "$(git hash-object "$d/runc.keyring")" = 5e6ab68acb4be80d8c6967add3dbad65c24d494f
+          (
+            cd "$d"
+            printf '%s\n' \
+              '84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4  runc' \
+              'a4ee904f26402b970bbb31eec3774137aa62ef4cf136044ae845a2cbeeb334ad  runc.asc' \
+              | sha256sum --strict --check
+          )
+          gpg --batch --no-auto-key-retrieve --import "$d/runc.keyring"
+          gpg --batch --no-auto-key-retrieve --status-fd 1 --verify "$d/runc.asc" "$d/runc" >"$d/status"
+          test "$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" {print $3}' "$d/status")" = C2428CD75720FACDCF76B6EA17DE5ECB75A1100E
+          # Standard images can make /usr/local paths group-writable. Within
+          # this disposable VM only, make the parents satisfy engine trust.
+          # Do not change the application trust policy or any real host.
+          for dir in /usr/local /usr/local/bin; do
+            [[ -d "$dir" && ! -L "$dir" && "$(realpath -e "$dir")" == "$dir" ]]
+            sudo -n chown root:root -- "$dir"
+            sudo -n chmod go-w -- "$dir"
+            mode="$(stat -c '%a' "$dir")"
+            [[ "$(stat -c '%u' "$dir")" == 0 ]] && (( (8#$mode & 0022) == 0 ))
+            stat -c 'trusted runtime parent: %n %u:%g %a' "$dir"
+          done
+          sudo -n install -o root -g root -m 0755 -- "$d/runc" /usr/local/bin/runc
+          test "$(stat -c '%u:%g:%a' /usr/local/bin/runc)" = 0:0:755
+          printf '%s  %s\n' 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 /usr/local/bin/runc | sha256sum --strict --check
+          /usr/local/bin/runc --version
+      - name: Run the synthetic rootless workload through the normal engine CLI
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        run: bash scripts/oci-smoke.sh --execute
+      - name: Observe CPU, memory and PID limits in a delegated test unit
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 ]]
+          d="$(mktemp -d /tmp/gc-vps-canary.XXXXXXXX)"
+          # Reuse the reviewed canary, adjusting only the VM-local trusted
+          # runtime receipt and systemd unit type. Leave VPS tooling alone.
+          python3 - "$d/canary.sh" <<'PY'
+          import pathlib,sys
+          src=pathlib.Path('scripts/vps-isolated-canary.sh').read_text()
+          assert src.count('/usr/bin/runc') == 2 and src.count("d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f") == 1
+          assert src.count(".scope") == 3
+          out=src.replace('/usr/bin/runc','/usr/local/bin/runc').replace('d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f','84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4').replace(".scope",".service")
+          out=out.replace('export PATH=/usr/bin:/bin','export PATH=/usr/local/bin:/usr/bin:/bin')
+          pathlib.Path(sys.argv[1]).write_text(out)
+          PY
+          CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
+          gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_TICKS=200 scripts/fixtures/oci-smoke-guest.c -o "$d/probe"
+          (cd "$d"; sha256sum gcontainers probe canary.sh > SHA256SUMS)
+          unit="gc-containers-canary-${d##*.}"
+          sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" \
+            -p Type=exec -p Delegate=yes -p CPUQuota=50% -p MemoryMax=128M -p TasksMax=32 \
+            -p RuntimeMaxSec=90 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute
+          state="$(systemctl show "$unit.service" --property=ActiveState --value)"
+          [[ "$state" == inactive ]]
+          echo 'DISPOSABLE_VM_DELEGATED_CGROUP_PASS'
+      - name: Verify interrupted create and stop with the patched runtime
+        if: (github.head_ref == 'test/interrupted-recovery-gate-20261203' || github.head_ref == 'test/integrated-recovery-gate-20261203' || github.head_ref == 'fix/bound-stop-receipt-20261204' || github.head_ref == 'fix/scoped-stop-reconciliation-20261204')
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+          GC_RECONCILE_MODE: ${{ github.head_ref == 'fix/scoped-stop-reconciliation-20261204' && '1' || '0' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 ]]
+          d="$(mktemp -d /tmp/gc-vps-canary.XXXXXXXX)"
+          cp scripts/vps-delegated-stack-canary.sh "$d/canary.sh"
+          CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
+          CGO_ENABLED=0 go test -c -o "$d/recovery-test" ./internal/engine
+          gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_TICKS=200 scripts/fixtures/oci-smoke-guest.c -o "$d/probe"
+          (cd "$d"; sha256sum gcontainers recovery-test probe canary.sh > SHA256SUMS)
+          unit="gc-containers-canary-managed-${d##*.}"
+          sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" \
+            --setenv=GC_LIVE_RECOVERY_TARGET=github-disposable --setenv=RUNNER_ENVIRONMENT=github-hosted --setenv=CI=true --setenv="GC_LIVE_STOP_RECONCILIATION=$GC_RECONCILE_MODE" \
+            -p Type=exec -p Delegate=yes -p CPUQuota=200% -p MemoryMax=512M -p TasksMax=128 \
+            -p RuntimeMaxSec=90 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --recovery-evidence
+          [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]
+          echo 'DISPOSABLE_VM_INTERRUPTED_RECOVERY_PASS'
+      - name: Verify volume attachment and recovery with patched runc
+        if: github.head_ref == 'test/patched-volume-recovery-20261203'
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 ]]
+          d="$(mktemp -d /tmp/gc-vps-canary.XXXXXXXX)"
+          cp scripts/vps-delegated-stack-canary.sh "$d/canary.sh"
+          CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
+          # This canary mounts /data/fixture, not the standalone guest default.
+          # Hold the successful guest briefly for the engine's live readback.
+          gcc -static -O2 -Wall -Wextra -Werror '-DGC_VOLUME_TARGET="/data/fixture"' -DGC_VOLUME_HOLD=2 scripts/fixtures/oci-volume-guest.c -o "$d/probe"
+          install -m 0600 scripts/volume-exercise-smoke.sh "$d/volume-exercise-smoke.sh"
+          (cd "$d"; sha256sum gcontainers probe canary.sh volume-exercise-smoke.sh > SHA256SUMS)
+          unit="gc-containers-canary-managed-${d##*.}"
+          sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" --setenv=RUNNER_ENVIRONMENT=github-hosted \
+            -p Type=exec -p Delegate=yes -p CPUQuota=200% -p MemoryMax=512M -p TasksMax=128 \
+            -p RuntimeMaxSec=120 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --volume-lifecycle
+          [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]
+          echo 'DISPOSABLE_VM_NATIVE_VOLUME_RECOVERY_PASS'
+      - name: Exercise running replacement rollback with patched runc
+        if: github.head_ref == 'test/patched-stack-rollback-20261203'
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: off
+          GOSUMDB: off
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(id -u)" != 0 ]]
+          for cmd in newuidmap newgidmap; do command -v "$cmd"; done
+          d="$(mktemp -d /tmp/gc-vps-canary.XXXXXXXX)"
+          python3 - "$d" <<'PY'
+          import pathlib,sys
+          d=pathlib.Path(sys.argv[1])
+          pairs={
+              'scripts/vps-delegated-stack-canary.sh':('canary.sh','"$2" == --recovery-evidence','"$2" == --recovery-evidence || "$2" == --running-replacement-rollback'),
+              'scripts/stack-exercise-smoke.sh':('stack-exercise-smoke.sh','"${2:-}" == --health-order ) && -n','"${2:-}" == --health-order || "${2:-}" == --running-replacement-rollback ) && -n'),
+          }
+          for file,(out,old,new) in pairs.items():
+              s=pathlib.Path(file).read_text(); assert s.count(old)==1
+              s=s.replace(old,new)
+              (d/out).write_text(s)
+          PY
+          bash -n "$d/canary.sh" "$d/stack-exercise-smoke.sh"
+          CGO_ENABLED=0 go build -trimpath -o "$d/gcontainers" ./cmd/gcontainers
+          gcc -static -O2 -Wall -Wextra -Werror -DGC_GUEST_ID=1000 -DGC_GUEST_TICKS=900 scripts/fixtures/oci-smoke-guest.c -o "$d/probe"
+          (cd "$d"; sha256sum gcontainers probe canary.sh stack-exercise-smoke.sh > SHA256SUMS)
+          # The fixtures reject missing/overlapping subordinate allocations;
+          # do not create or modify host allocations to make this pass.
+          unit="gc-containers-canary-managed-${d##*.}"
+          sudo -n systemd-run --unit="$unit" --wait --pipe --collect --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$d" --setenv="GC_CANARY_EXPECTED_HOST=$(hostname)" --setenv=RUNNER_ENVIRONMENT=github-hosted \
+            -p Type=exec -p Delegate=yes -p CPUQuota=200% -p MemoryMax=512M -p TasksMax=128 \
+            -p RuntimeMaxSec=160 -p TimeoutStopSec=10 /usr/bin/bash "$d/canary.sh" --execute --running-replacement-rollback
+          [[ "$(systemctl show "$unit.service" --property=ActiveState --value)" == inactive ]]
+          echo 'DISPOSABLE_VM_RUNNING_REPLACEMENT_ROLLBACK_PASS'

@@ -1,0 +1,19 @@
+Flutter template asset attribution — GoreeCloud Containers
+
+The five Android mipmap launcher PNGs and web favicon.png, Icon-192.png
+and Icon-512.png match Flutter SDK 3.27.4 template assets at revision
+ d8a9f9a52e5af486f80d932e838ee93861ffd863.
+Upstream: https://github.com/flutter/flutter/tree/d8a9f9a52e5af486f80d932e838ee93861ffd863/packages/flutter_tools/templates/app_shared
+License: FLUTTER-SDK-LICENSE.txt (unmodified upstream license).
+
+The two web Icon-maskable PNGs match flutter_template_images 4.2.0,
+verified against the official archive pinned by Flutter's tool lockfile:
+SHA-256 fd3e55af73c577b9e3f88d4080d3e366cb5c8ef3fbd50b94dfeca56bb0235df6.
+Upstream: https://pub.dev/packages/flutter_template_images/versions/4.2.0
+License: FLUTTER-TEMPLATE-IMAGES-LICENSE.txt (unmodified upstream license).
+
+The upstream assets are not claimed as original GoreeCloud artwork. This
+notice does not grant trademark rights or imply upstream endorsement.
+Flutter marks are subject to https://docs.flutter.dev/brand and
+https://docs.flutter.dev/tos. Separate branding clearance or replacement
+is required before official distribution of template-based app icons.
