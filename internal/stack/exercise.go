@@ -46,10 +46,11 @@ type ExerciseReview struct {
 	DeploymentAuthorized     bool   `json:"deploymentAuthorized"`
 }
 type ExerciseReport struct {
-	DependencyHealthChecks            int    `json:"dependencyHealthChecks"`
-	DependencyHealthNegativeResponses int    `json:"dependencyHealthNegativeResponses"`
-	DependencyHealthVerified          bool   `json:"dependencyHealthVerified"`
-	PrelaunchSHA256                   string `json:"prelaunchSHA256,omitempty"`
+	DependencyHealthChecks            int      `json:"dependencyHealthChecks"`
+	DependencyHealthNegativeResponses int      `json:"dependencyHealthNegativeResponses"`
+	DependencyHealthVerified          bool     `json:"dependencyHealthVerified"`
+	PrelaunchSHA256                   string   `json:"prelaunchSHA256,omitempty"`
+	LaunchCheckpointSHA256            []string `json:"launchCheckpointSHA256,omitempty"`
 	ExerciseReview
 	Persistent                   bool   `json:"persistent,omitempty"`
 	ReceiptSHA256                string `json:"receiptSHA256,omitempty"`
@@ -731,19 +732,40 @@ func runExercise(ctx context.Context, s Spec, admissionPath, pin, storePath, par
 			return report, e
 		}
 
-		if e = startWaves(ctx, isolatedRuntime{rt: rt, ids: ids, dirs: dirs}, p, dirs, record, &report); e != nil {
+		initial, _, err := readPrivateRecord(root, "receipt.json", 64<<10)
+		if err != nil {
+			return report, err
+		}
+		initialRecord, err := validateInitialReceipt(initial, p, review, dir)
+		if err != nil || !reflect.DeepEqual(initialRecord.RuntimeIDs, ids) || !reflect.DeepEqual(initialRecord.Bundles, dirs) {
+			return report, errors.New("initial launch receipt does not match prepared instances")
+		}
+		checkpoints := launchCheckpoints{root: root, observer: rt, prelaunch: report.PrelaunchSHA256, initial: digestBytes(initial), ids: ids, dirs: dirs, bindings: map[string]engine.InstanceBinding{}}
+		checkpointRecord := func(ev exerciseEvent) error {
+			if err := check(); err != nil {
+				return err
+			}
+			if ev.Phase == "running-observed" {
+				err := checkpoints.capture(ctx, ev)
+				report.LaunchCheckpointSHA256 = append([]string(nil), checkpoints.pins...)
+				if err != nil {
+					return err
+				}
+			} else if err := checkpoints.verify(ctx); err != nil {
+				return err
+			}
+			return record(ev)
+		}
+		if e = startWaves(ctx, isolatedRuntime{rt: rt, ids: ids, dirs: dirs}, p, dirs, checkpointRecord, &report); e != nil {
 			return report, e
 		}
-		rec := localReceipt{Version: 1, Session: filepath.Base(dir), PlanSHA256: p.PlanSHA256, AdmissionSHA256: pin, StopWaves: p.StopWaves, Mapping: mappingRef, Bindings: map[string]engine.InstanceBinding{}}
-		for _, w := range p.StartWaves {
-			for _, i := range w.Instances {
-				b, err := rt.CaptureBinding(ctx, ids[i.ID], dirs[i.ID])
-				if err != nil {
-					return report, err
-				}
-				rec.Bindings[i.ID] = b
-			}
+		if len(checkpoints.bindings) != p.InstanceCount || len(checkpoints.pins) != len(p.StartWaves) {
+			return report, errors.New("incomplete launch checkpoints")
 		}
+		if e = checkpoints.verify(ctx); e != nil {
+			return report, e
+		}
+		rec := localReceipt{Version: 1, Session: filepath.Base(dir), PlanSHA256: p.PlanSHA256, AdmissionSHA256: pin, StopWaves: p.StopWaves, Mapping: mappingRef, Bindings: checkpoints.bindings}
 		if e = check(); e != nil {
 			return report, e
 		}
@@ -752,7 +774,7 @@ func runExercise(ctx context.Context, s Spec, admissionPath, pin, storePath, par
 			return report, err
 		}
 		report.ReceiptSHA256 = receiptPin
-		if e = record(exerciseEvent{Phase: "persistent-running-verified"}); e != nil {
+		if e = checkpointRecord(exerciseEvent{Phase: "persistent-running-verified"}); e != nil {
 			return report, e
 		}
 		if e = lease.checkActive(rec.Session); e != nil {
