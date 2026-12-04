@@ -3,7 +3,7 @@
 # No service cutover, package installation, port, host mount or privilege escalation.
 set -euo pipefail
 umask 077
-[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --active-health || "$2" == --health-order || "$2" == --persistent-health || "$2" == --oom-restart || "$2" == --policy-restart || "$2" == --catalog-lifecycle || "$2" == --partial-rollback || "$2" == --partial-crash || "$2" == --catalog-auth-lifecycle || "$2" == --volume-lifecycle || "$2" == --recovery-evidence || "$2" == --native-profile ) ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+[[ ( "$#" == 1 || ( "$#" == 2 && ( "$2" == --active-health || "$2" == --health-order || "$2" == --persistent-health || "$2" == --oom-restart || "$2" == --policy-restart || "$2" == --catalog-lifecycle || "$2" == --partial-rollback || "$2" == --partial-crash || "$2" == --catalog-auth-lifecycle || "$2" == --volume-lifecycle || "$2" == --recovery-evidence || "$2" == --native-profile || "$2" == --native-workloads ) ) ) && "$1" == --execute && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" && "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
 cd "$(dirname -- "${BASH_SOURCE[0]}")"
 w="$PWD"
 [[ "$w" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && ! -L "$w" && "$(stat -c %u "$w")" == "$(id -u)" && "$(stat -c %a "$w")" == 700 ]]
@@ -80,6 +80,7 @@ allow="execve read write close exit exit_group brk mmap mprotect munmap arch_prc
 if sys.argv[2] in ("--active-health","--health-order","--persistent-health"):allow.extend(["socket","bind","listen","accept4"])
 s=dict(ociVersion='1.2.0',process=dict(args=['/bin/probe'],cwd='/',env=['PATH=/bin'],user=dict(uid=0,gid=0),capabilities=caps,noNewPrivileges=True,terminal=False),root=dict(path='rootfs',readonly=True),mounts=[dict(destination='/proc',type='proc',source='proc',options=['ro','nosuid','noexec','nodev']),dict(destination='/dev',type='tmpfs',source='tmpfs',options=['nosuid','noexec','nodev','mode=755','size=65536k']),dict(destination='/dev/pts',type='devpts',source='devpts',options=['nosuid','noexec','newinstance','ptmxmode=0666','mode=0620'])],linux=dict(namespaces=[dict(type=n) for n in ['user','pid','mount','network','ipc','uts']],uidMappings=[dict(containerID=0,hostID=os.getuid(),size=1)],gidMappings=[dict(containerID=0,hostID=os.getgid(),size=1)],seccomp=dict(defaultAction='SCMP_ACT_ERRNO',architectures=['SCMP_ARCH_X86_64'],syscalls=[dict(names=allow,action='SCMP_ACT_ALLOW')])))
 s["linux"]["resources"]={"cpu":{"quota":50000,"period":100000},"memory":{"limit":67108864},"pids":{"limit":32}}
+if sys.argv[2]=="--native-workloads":s["mounts"].append(dict(destination="/tmp",type="tmpfs",source="tmpfs",options=["nosuid","noexec","nodev","size=67108864","mode=1777"]))
 with open(sys.argv[1],'w') as f:json.dump(s,f)
 PY
 export GC_REQUIRE_STAGING_SCOPE=1 GC_VPS_STACK_WORKSPACE="$w"

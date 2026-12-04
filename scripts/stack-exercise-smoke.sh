@@ -8,6 +8,11 @@ catalog_lifecycle=false
 catalog_auth=false
 partial_rollback=false
 native_profile=false
+native_workloads=false
+if [[ "${2:-}" == --native-workloads ]];then
+ native_workloads=true
+ set -- "$1" --native-profile
+fi
 if [[ "${2:-}" == --native-profile ]];then
  [[ "$#" == 2 && "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && -n "${GC_VPS_STACK_WORKSPACE:-}" ]]
  native_profile=true
@@ -98,7 +103,7 @@ gcc -static -O2 -Wall -Wextra -Werror "${flags[@]}" -DGC_GUEST_ID=1000 -DGC_GUES
  runtime=/usr/local/bin/runc
 fi
 mkdir -m 700 "$workspace/sessions" "$workspace/leases" "$workspace/other-sessions"
-python3 - "$workspace" "${2:-}" <<'PY'
+python3 - "$workspace" "${2:-}" "$native_workloads" <<'PY'
 import io,tarfile,json,hashlib,pathlib,sys
 p=pathlib.Path(sys.argv[1]);exe=(p/"bundle/rootfs/bin/probe").read_bytes()
 def pin(b):return "sha256:"+hashlib.sha256(b).hexdigest()
@@ -106,6 +111,11 @@ def desc(m,b):return {"mediaType":m,"digest":pin(b),"size":len(b)}
 out=io.BytesIO()
 with tarfile.open(fileobj=out,mode="w",format=tarfile.USTAR_FORMAT) as t:
  i=tarfile.TarInfo("bin/probe");i.size=len(exe);i.mode=0o755;t.addfile(i,io.BytesIO(exe))
+ if sys.argv[3]=="true":
+  records=bytes(range(256))*256
+  i=tarfile.TarInfo("records.bin");i.size=len(records);i.mode=0o644;t.addfile(i,io.BytesIO(records))
+  i=tarfile.TarInfo("tmp");i.type=tarfile.DIRTYPE;i.mode=0o755;t.addfile(i)
+
 layer=out.getvalue()
 c=json.dumps({"os":"linux","architecture":"amd64","rootfs":{"type":"layers","diff_ids":[pin(layer)]}}).encode()
 m=json.dumps({"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":desc("application/vnd.oci.image.config.v1+json",c),"layers":[desc("application/vnd.oci.image.layer.v1.tar",layer)]}).encode()
@@ -163,6 +173,10 @@ if sys.argv[2]=="--health-order":
 raw=json.dumps(admission).encode();(p/"admission.json").write_bytes(raw);(p/"admission.pin").write_text(pin(raw))
 PY
 pin="$(cat "$workspace/admission.pin")"
+if "$native_workloads"; then
+ python3 -I -B "$workspace/native-batch-workloads.py" "$gc" "$workspace"
+ exit 0
+fi
 if "$native_profile"; then
  python3 -I - "$gc" "$workspace" "$pin" <<'PYNATIVE'
 import hashlib,json,os,pathlib,select,subprocess,sys
