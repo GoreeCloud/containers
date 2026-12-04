@@ -146,7 +146,7 @@ func nativeRuntime(ctx context.Context) (string, error) {
 	return path, nil
 }
 
-func nativeAdmissionPaths(w string, a stack.ExerciseAdmission) error {
+func nativeAdmissionPaths(ctx context.Context, w string, a stack.ExerciseAdmission) error {
 	for _, in := range a.Instances {
 		if in.Whiteouts || filepath.Dir(in.ConfigFile) != w || !regexp.MustCompile(`^config-[0-2][.]json$`).MatchString(filepath.Base(in.ConfigFile)) {
 			return errors.New("native qualification excludes whiteouts and external config paths")
@@ -154,6 +154,9 @@ func nativeAdmissionPaths(w string, a stack.ExerciseAdmission) error {
 		real, err := filepath.EvalSymlinks(in.ConfigFile)
 		if err != nil || real != in.ConfigFile {
 			return errors.New("native config path is unsafe")
+		}
+		if err := ociimage.ReviewPinnedNativeConfig(ctx, in.ConfigFile, in.ConfigSHA256); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -255,7 +258,7 @@ func runNativeQualification(args []string, out io.Writer) error {
 			if e = nativePlanAllowed(a, p); e != nil {
 				return e
 			}
-			if e = nativeAdmissionPaths(w, a); e != nil {
+			if e = nativeAdmissionPaths(ctx, w, a); e != nil {
 				return e
 			}
 			if action == "start" {

@@ -21,7 +21,9 @@ unrestricted OCI runtime, general deployment or a Docker replacement yet.
 - Local CAS imports only fixed workspace layer/imageconfig/manifest files
   and exact caller-held SHA-256/size pins, maximum 32 MiB each; underlying
   existing opaque store limits apply. Config paths restricted to workspace
-  config-0.json through config-2.json. Existing pinned bundle and plan
+  config-0.json through config-2.json. Before reservation the exact pinned
+  config must use the positive offline syscall allowlist, default-deny amd64
+  seccomp and no bind mounts. Existing pinned bundle and plan
   validation remains mandatory.
 
 ## Command protocol
@@ -98,8 +100,18 @@ on both authorized targets using the exact packaged binary. Prior preview
 tests are not substitutes. Inert CI checks never run a guest.
 
 This is intentionally narrow qualification, not final release acceptance.
-Remaining gates include broader supported workload acceptance, independent
+The separate --native-workloads mode qualifies a first-party fixed 64 KiB
+offline record transformation: read immutable input, verify expected records,
+transform and read back private bounded tmpfs scratch, then remain live only
+after self-check. Single instance, two parallel instances, and three across
+two dependency waves are exercised, with repeated original-binding status
+observations, verified stop, vacant reservations and unchanged CAS. A
+socket-enabled config must be refused before reservation. This is synthetic
+representative processing, not a general batch result/exit-code interface,
+production workload, persistent data workflow or service replacement.
+
+Remaining gates include independent
 owner signing custody, source/redistribution rights, installation/update/
 rollback of authenticated final artifacts, protected main admission,
-representative supported workload acceptance and explicit Stable scope.
+explicit Stable scope.
 Unfinished capabilities remain excluded. No production migration approval.

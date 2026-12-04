@@ -80,6 +80,48 @@ static int local_io(void) {
 }
 #endif
 
+#ifdef GC_BATCH_WORKLOAD
+/* Fixed nonsecret offline records: check input, transform into a private
+ * scratch file, read it back and compare every transformed byte.
+ * The guest remains alive only after the complete self-check. */
+static int batch_work(void) {
+    unsigned char input[4096], output[4096];
+    unsigned long sum=0;
+    int src=open("/records.bin",O_RDONLY|O_CLOEXEC);
+    int dst=open("/tmp/gc-batch-result",O_CREAT|O_EXCL|O_RDWR|O_CLOEXEC,0600);
+    if(src<0 || dst<0)return 71;
+    for(unsigned block=0;block<16;block++){
+        size_t pos=0;
+        while(pos<sizeof(input)){
+            ssize_t n=read(src,input+pos,sizeof(input)-pos);
+            if(n<=0)return 72;
+            pos+=(size_t)n;
+        }
+        for(size_t i=0;i<sizeof(input);i++){
+            if(input[i]!=(unsigned char)i)return 73;
+            sum+=input[i];output[i]=(unsigned char)(input[i]^0x5a);
+        }
+        pos=0;
+        while(pos<sizeof(output)){
+            ssize_t n=write(dst,output+pos,sizeof(output)-pos);
+            if(n<=0)return 74;
+            pos+=(size_t)n;
+        }
+    }
+    if(sum!=8355840UL || read(src,input,1)!=0 || lseek(dst,0,SEEK_SET)!=0)return 75;
+    for(unsigned block=0;block<16;block++){
+        size_t pos=0;
+        while(pos<sizeof(output)){
+            ssize_t n=read(dst,output+pos,sizeof(output)-pos);
+            if(n<=0)return 76;
+            pos+=(size_t)n;
+        }
+        for(size_t i=0;i<sizeof(output);i++)if(output[i]!=(unsigned char)(((unsigned char)i)^0x5a))return 77;
+    }
+    if(read(dst,output,1)!=0 || close(src) || close(dst))return 78;
+    return 0;
+}
+#endif
 static volatile sig_atomic_t stop;
 #ifdef GC_OOM_PROBE
 static volatile sig_atomic_t pressure;
@@ -135,6 +177,10 @@ int main(void) {
     fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd >= 0) { close(fd); return 18; }
     if (errno != EPERM) return 19;
+#endif
+#ifdef GC_BATCH_WORKLOAD
+    int batch_result=batch_work();
+    if(batch_result)return batch_result;
 #endif
     struct sigaction action = {0};
     action.sa_handler = on_term;

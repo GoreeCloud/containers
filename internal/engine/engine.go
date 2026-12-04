@@ -496,7 +496,7 @@ func TrustedRuntimeBinary(path string) error {
 		return errors.New("symlinked OCI runtime binary is unsupported")
 	}
 	if resolved == dedicatedRuntimePath {
-		return trustedDedicatedRuntime(resolved)
+		return trustedDedicatedRuntime(path)
 	}
 	dir := filepath.Dir(resolved)
 	if dir != "/usr/bin" && dir != "/usr/local/bin" {

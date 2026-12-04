@@ -1,10 +1,12 @@
 package ociimage
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"debug/elf"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -78,6 +80,71 @@ func ReviewPinnedConfig(ctx context.Context, name, pin string) error {
 	}
 	_, e := pinnedLocalConfig(ctx, name, pin)
 	return e
+}
+
+// ReviewPinnedNativeConfig restricts the native qualification profile to
+// the tested offline syscall subset. The same exact config pin is consumed
+// again by preparation. The general bundle validator remains mandatory.
+func ReviewPinnedNativeConfig(ctx context.Context, name, pin string) error {
+	raw, e := pinnedLocalConfig(ctx, name, pin)
+	if e != nil {
+		return e
+	}
+	return reviewNativeConfig(raw)
+}
+
+func reviewNativeConfig(raw []byte) error {
+	if e := uniqueJSON(raw); e != nil {
+		return e
+	}
+	var s bundle.Spec
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if e := d.Decode(&s); e != nil {
+		return e
+	}
+	if e := d.Decode(new(any)); e != io.EOF {
+		return errors.New("trailing native config data")
+	}
+	if s.Linux == nil || s.Linux.Seccomp == nil || s.Process == nil || s.Root == nil || !s.Root.Readonly {
+		return errors.New("restricted native config required")
+	}
+	sec := s.Linux.Seccomp
+	if sec.DefaultAction != "SCMP_ACT_ERRNO" || len(sec.Flags) != 0 || len(sec.Architectures) != 1 || sec.Architectures[0] != "SCMP_ARCH_X86_64" {
+		return errors.New("native qualification requires default-deny amd64 syscall policy")
+	}
+	allowed := map[string]bool{}
+	for _, n := range strings.Fields("execve read write close exit exit_group brk mmap mprotect munmap arch_prctl set_tid_address set_robust_list rseq prlimit64 getrandom readlink readlinkat openat newfstatat fstat fstatfs getdents64 lseek getpid getuid getgid geteuid getegid prctl capget rt_sigaction rt_sigprocmask rt_sigreturn clock_nanosleep nanosleep clock_gettime gettid futex fcntl getcwd statx access faccessat2") {
+		allowed[n] = true
+	}
+	for _, raw := range sec.Syscalls {
+		var rule struct {
+			Names  []string `json:"names"`
+			Action string   `json:"action"`
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		if e := d.Decode(&rule); e != nil {
+			return e
+		}
+		if e := d.Decode(new(any)); e != io.EOF {
+			return errors.New("trailing syscall rule")
+		}
+		if rule.Action != "SCMP_ACT_ALLOW" || len(rule.Names) == 0 {
+			return errors.New("native qualification requires exact allow rules")
+		}
+		for _, n := range rule.Names {
+			if !allowed[n] {
+				return errors.New("syscall outside native offline qualification scope")
+			}
+		}
+	}
+	for _, mount := range s.Mounts {
+		if mount.Type == "bind" {
+			return errors.New("native qualification excludes host binds")
+		}
+	}
+	return nil
 }
 
 // PrepareBundle materializes a restricted executable OCI bundle from inert
