@@ -172,7 +172,7 @@ def run(*args,success=True):
     r=subprocess.run([gc,*map(str,args)],capture_output=True,timeout=95)
     assert (r.returncode==0)==success,(args,r.stderr.decode(errors="replace"))
     return json.loads(r.stdout) if r.stdout else None
-def start(label,success=True,crash=False,wrong_ack=False):
+def start(label,success=True,crash=False,wrong_ack=False,crash_receipt=False):
     obs=[]
     with open(w/("observer-"+label+".ndjson"),"xb") as evidence:
         with subprocess.Popen([gc,"native","start",str(w),pin,"--confirm-local"],
@@ -191,6 +191,10 @@ def start(label,success=True,crash=False,wrong_ack=False):
                     evidence.write(line);evidence.flush();os.fsync(evidence.fileno())
                     if crash and event["phase"]=="completed-wave":
                         assert event["wave"]==1 and len(obs)==2
+                        child.kill();assert child.wait(timeout=10)==-9
+                        return obs
+                    if crash_receipt and event["phase"]=="receipt":
+                        assert len(obs)==4
                         child.kill();assert child.wait(timeout=10)==-9
                         return obs
                     child.stdin.write(((bad if wrong_ack else event["pin"])+"\n").encode())
@@ -249,6 +253,62 @@ assert r["cleanupVerified"] and not r["recoveryReviewRequired"]
 vacant();assert census()==before
 run("native","stop",w,s.name,receipt,"--confirm-local",success=False)
 print("NATIVE_PROFILE_LIFECYCLE_AND_REFUSALS_PASS")
+# Kill the real public start controller after the original final receipt is
+# durable, before it records the final running event. Do not edit evidence.
+obs=start("receipt-crash",crash_receipt=True)
+s=pathlib.Path(obs[-1]["session"]).name;receipt=obs[-1]["pin"]
+run("native","status",w,s,receipt,success=False)
+run("native","review-start",w,s,bad,success=False)
+r=run("native","review-start",w,s,receipt)
+assert r["startFinalizationChecksPassed"] and r["running"]==3 and r["recoveryReviewRequired"] and r["readOnly"]
+r=run("native","finalize-start",w,s,receipt,"--confirm-local")
+assert r["startFinalized"] and r["running"]==3 and not r["recoveryReviewRequired"]
+run("native","finalize-start",w,s,receipt,"--confirm-local",success=False)
+print("NATIVE_PROFILE_ORIGINAL_RECEIPT_FINALIZATION_PASS")
+
+def stop_crash(label,phase,s,receipt):
+    events=[]
+    with open(w/("observer-"+label+".ndjson"),"xb") as evidence:
+        with subprocess.Popen([gc,"native","stop",str(w),s,receipt,"--confirm-local","--observe"],
+                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
+            try:
+                while True:
+                    assert select.select([child.stdout],[],[],95)[0],"stop observer deadline"
+                    line=child.stdout.readline(4096);assert line,child.stderr.read().decode(errors="replace")
+                    event=json.loads(line)
+                    assert event["type"]=="evidence" and event["pin"]==receipt
+                    assert pathlib.Path(event["session"])==w/"sessions"/s
+                    events.append(event["phase"])
+                    evidence.write(line);evidence.flush();os.fsync(evidence.fileno())
+                    if event["phase"]==phase:
+                        child.kill();assert child.wait(timeout=10)==-9
+                        return events
+                    child.stdin.write((receipt+"\n").encode());child.stdin.flush()
+            finally:
+                if child.poll() is None:child.kill();child.wait(timeout=10)
+run("native","review-stop",w,s,receipt,success=False)
+assert stop_crash("stop-wave-crash","completed-stop-wave",s,receipt)==["stop-intent","completed-stop-wave"]
+run("native","stop",w,s,receipt,"--confirm-local",success=False)
+run("native","review-stop",w,s,bad,success=False)
+r=run("native","review-stop",w,s,receipt)
+assert r["readOnly"] and r["stopResumeChecksPassed"] and r["running"]==2 and r["missingProcessAbsent"]==1 and r["recoveryReviewRequired"]
+r=run("native","resume-stop",w,s,receipt,"--confirm-local")
+assert r["cleanupVerified"] and not r["recoveryReviewRequired"] and r["missingProcessAbsent"]==1
+vacant();assert census()==before
+run("native","resume-stop",w,s,receipt,"--confirm-local",success=False)
+print("NATIVE_PROFILE_INTERRUPTED_STOP_RESUME_PASS")
+r,obs=start("terminal-start");s=pathlib.Path(r["sessionDirectory"]).name;receipt=obs[-1]["pin"]
+run("native","review-cleanup",w,s,receipt,success=False)
+assert stop_crash("terminal-crash","terminal-cleanup",s,receipt)==["stop-intent","completed-stop-wave","completed-stop-wave","terminal-cleanup"]
+run("native","review-cleanup",w,s,bad,success=False)
+r=run("native","review-cleanup",w,s,receipt)
+assert r["readOnly"] and r["terminalCleanupChecksPassed"] and r["missingProcessAbsent"]==3 and r["recoveryReviewRequired"]
+assert (w/"sessions/active-session").exists() and list((w/"leases").glob("lease-*.json"))
+r=run("native","release-cleanup",w,s,receipt,"--confirm-local")
+assert r["cleanupVerified"] and not r["recoveryReviewRequired"]
+vacant();assert census()==before
+run("native","release-cleanup",w,s,receipt,"--confirm-local",success=False)
+print("NATIVE_PROFILE_TERMINAL_CLEANUP_RECOVERY_PASS")
 PYNATIVE
  exit 0
 fi
