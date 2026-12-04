@@ -170,7 +170,7 @@ On a disposable Linux x86-64 test environment, run `scripts/oci-smoke.sh --prepa
 
 ## Licensing and provenance (source-admission review)
 
-The documentation baseline is MIT-licensed, with the notice Copyright (c) 2026 GoreeCloud. The development branch carries an MIT proposal with the notice Copyright (c) 2026 GoreeCloud contributors. The candidate preserves both existing notices without asserting a new grant, changing existing rights, or declaring the engine provenance gate complete. The review must confirm copyright authority, origin of source and any third-party obligations before promotion. No third-party runtime source is vendored in the reviewed candidate; external OCI specifications, `crun` and `runc` remain independently licensed. See [source admission review](docs/SOURCE-ADMISSION.md).
+The root [LICENSE](LICENSE) preserves both existing MIT copyright notices. MIT covers only material for which the relevant holder has granted those rights; third-party and generated scaffold portions retain their upstream terms. The founder's December 3 approval covers GoreeCloud-owned engine code at the recorded review revision, not all later or client contributions. See [NOTICE.md](NOTICE.md) and the [source license inventory](docs/SOURCE-LICENSES.json) for path-specific provenance and notice files. This technical inventory is not a new license grant or official release approval. Full source-admission rights acceptance is tracked in [issue #13](https://github.com/GoreeCloud/containers/issues/13).
 
 ### Explicit non-root guest preview
 
