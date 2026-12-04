@@ -105,6 +105,8 @@ jobs:
         run: bash scripts/package-preview-smoke.sh
       - name: Reproducible restricted qualification package
         run: bash scripts/release-candidate-package-smoke.sh
+      - name: Detached signature and release notice regression tests
+        run: python3 -I -B scripts/test-release-manifest.py
   linux-cli:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

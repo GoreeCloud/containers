@@ -85,3 +85,51 @@ Both provenanceVerified and releaseAuthorized remain false; the preview
 installer must reject this distinct metadata. Do not sign for public release,
 install as default, or publish until scope, rights, signatures, supported
 native functionality and target acceptance are separately satisfied.
+
+## Signature-ready restricted qualification distribution
+
+The existing companion archive includes Go's LICENSE and PATENTS. The
+separate qualification manifest inventories the four linked Go-toolchain
+vendor modules (crypto, net, sys, text) and includes their exact pinned
+LICENSE/PATENTS bytes. The inventory is deliberately not a complete host
+or product SBOM. The scripts reuse the first-party CLI-ADM detached
+signature pattern under MIT.
+
+From a reviewed checkout and an empty owner-only mode-0700 output directory:
+
+```sh
+python3 -I -B scripts/release-manifest.py prepare --directory PRIVATE_DIST \
+  --archive EXACT_COMPANION_ARCHIVE --source-commit EXACT_COMMIT \
+  --archive-sha256 INDEPENDENT_ARCHIVE_PIN --goroot REVIEWED_GO_ROOT
+```
+
+The resulting manifest is unsigned. The owner must use a separately
+provisioned, approved signer and independently recoverable credentials.
+Do not reuse a test signer as release trust. Never store signing keys
+in the distribution, source tree, or OpenCloud artifact directory.
+The owner may sign the reviewed manifest using OpenSSH SSH signatures,
+namespace `goreecloud-containers-release-v1`. The verifier does not
+generate a key, sign a file, install, or publish.
+
+```sh
+python3 -I -B scripts/release-manifest.py verify --directory PRIVATE_DIST \
+  --source-commit EXACT_COMMIT --archive-sha256 INDEPENDENT_ARCHIVE_PIN \
+  --allowed-signers OWNER_TRUST_FILE --trust-sha256 INDEPENDENT_TRUST_PIN \
+  --principal APPROVED_PRINCIPAL
+```
+
+The trust file is outside the distribution in a private owner directory.
+Verification checks the exact signed canonical manifest, independent source,
+trust and archive pins, embedded package profile/commit, both archive
+checksums and all vendor notice bytes. It refuses extra members and files,
+unsafe filesystem entries, wrong namespace/principal, tampering and false
+Stable claims. Inputs are bounded and archive members are inspected in memory,
+never extracted or executed. This is a qualification-only verifier; no
+Stable channel or official signer acceptance. Trusted owner filesystem and
+reviewed verifier/toolchain remain prerequisites. A valid signature does
+not authorize execution or substitute for independent source/build evidence.
+Do not install from paths after verification without rechecking the exact
+bytes; the verification function returns the authenticated payload snapshots.
+
+Regression: `python3 -I -B scripts/test-release-manifest.py` uses only
+temporary fixture keys; seven tests cover refusal and successful verification.
