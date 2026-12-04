@@ -99,6 +99,8 @@ jobs:
         run: bash scripts/volume-backup-smoke.sh
       - name: Verify quiesced SQLite database backup and restore
         run: bash scripts/sqlite-volume-smoke.sh
+      - name: Offline atomic package generation regression tests
+        run: python3 -I -B scripts/test-preview-exchange.py
       - name: Reproducible local development package
         run: bash scripts/package-preview-smoke.sh
   linux-cli:
