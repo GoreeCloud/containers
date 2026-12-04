@@ -46,17 +46,23 @@ func TestLivePartialLaunchRollback(t *testing.T) {
 	pin := string(raw)
 	parent := filepath.Join(w, "sessions")
 	leases := filepath.Join(w, "leases")
-	stop := errors.New("controlled test interruption before second create intent")
-	report, e := runExerciseWithBoundary(ctx, s, admission, pin, filepath.Join(w, "store"), parent, bin, true, leases, func(ev exerciseEvent) error {
-		if ev.Phase == "create-intent" && ev.Wave == 1 {
-			return stop
+	var dir, pre string
+	var pins []string
+	if os.Getenv("GC_TEST_CONTROLLER_CRASH") == "1" {
+		dir, pre, pins = crashPartialLaunch(t, ctx, w)
+	} else {
+		stop := errors.New("controlled test interruption before second create intent")
+		report, e := runExerciseWithBoundary(ctx, s, admission, pin, filepath.Join(w, "store"), parent, bin, true, leases, func(ev exerciseEvent) error {
+			if ev.Phase == "create-intent" && ev.Wave == 1 {
+				return stop
+			}
+			return nil
+		})
+		if !errors.Is(e, stop) || report.CompletedWaves != 1 || len(report.LaunchCheckpointSHA256) != 1 || !report.RecoveryReviewRequired || report.ReceiptSHA256 != "" {
+			t.Fatal(report, e)
 		}
-		return nil
-	})
-	if !errors.Is(e, stop) || report.CompletedWaves != 1 || len(report.LaunchCheckpointSHA256) != 1 || !report.RecoveryReviewRequired || report.ReceiptSHA256 != "" {
-		t.Fatal(report, e)
+		dir, pre, pins = report.SessionDirectory, report.PrelaunchSHA256, report.LaunchCheckpointSHA256
 	}
-	dir, pre, pins := report.SessionDirectory, report.PrelaunchSHA256, report.LaunchCheckpointSHA256
 	if _, e = os.Stat(filepath.Join(parent, "active-session")); e != nil {
 		t.Fatal(e)
 	}
