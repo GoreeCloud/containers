@@ -55,6 +55,9 @@ func nativeGrammar(args []string) error {
 		return nil
 	}
 	n, ok := nativeCommands[action]
+	if action == "stop" && len(args) == 6 && args[5] == "--observe" {
+		n = 6
+	}
 	if !ok || len(args) != n {
 		return errCandidateScope
 	}
@@ -74,7 +77,7 @@ func nativeGrammar(args []string) error {
 		}
 		return nil
 	}
-	if !nativeSession.MatchString(args[2]) || !nativePin.MatchString(args[3]) || (n == 5 && args[4] != "--confirm-local") {
+	if !nativeSession.MatchString(args[2]) || !nativePin.MatchString(args[3]) || (n >= 5 && args[4] != "--confirm-local") {
 		return errCandidateScope
 	}
 	return nil
@@ -291,8 +294,33 @@ func runNativeQualification(args []string, out io.Writer) error {
 		} else {
 			dir, pin := filepath.Join(parent, args[2]), args[3]
 			switch action {
-			case "status", "stop":
-				report, err = stack.ManageLocal(ctx, dir, pin, binary, action == "stop")
+			case "status":
+				report, err = stack.ManageLocal(ctx, dir, pin, binary, false)
+			case "stop":
+				// Explicit observation does not change the stop authority.
+				if len(args) == 6 {
+					stdin, inErr := os.Stdin.Stat()
+					stdout, outErr := os.Stdout.Stat()
+					if inErr != nil || outErr != nil || stdin.Mode()&os.ModeNamedPipe == 0 || stdout.Mode()&os.ModeNamedPipe == 0 {
+						return errors.New("native stop observation requires separate pipes")
+					}
+					reader := bufio.NewReaderSize(os.Stdin, 128)
+					encoder := json.NewEncoder(out)
+					report, err = stack.StopLocalWithEvidence(ctx, dir, pin, binary, func(ev stack.LaunchEvidence) error {
+						if e := encoder.Encode(struct {
+							Type string `json:"type"`
+							stack.LaunchEvidence
+						}{"evidence", ev}); e != nil {
+							return e
+						}
+						return nativeAck(ctx, reader, ev.Pin)
+					})
+					return errors.Join(err, encoder.Encode(struct {
+						Type   string `json:"type"`
+						Report any    `json:"report"`
+					}{"result", report}))
+				}
+				report, err = stack.ManageLocal(ctx, dir, pin, binary, true)
 			case "review-stop":
 				report, err = stack.ReviewLocalStop(ctx, dir, pin, binary)
 			case "resume-stop":

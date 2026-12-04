@@ -43,6 +43,7 @@ gcontainers native import W manifest PIN SIZE --confirm-local
 gcontainers native start W ADMISSION_PIN --confirm-local
 gcontainers native status W SESSION RECEIPT_PIN
 gcontainers native stop W SESSION RECEIPT_PIN --confirm-local
+gcontainers native stop W SESSION RECEIPT_PIN --confirm-local --observe
 gcontainers native review-partial W SESSION ADMISSION_PIN PRELAUNCH_PIN WAVE_PIN [WAVE_PIN]
 gcontainers native rollback-partial W SESSION ADMISSION_PIN PRELAUNCH_PIN WAVE_PIN [WAVE_PIN] --confirm-local
 ```
@@ -60,11 +61,21 @@ may be inferred from later mutable filesystem state. Never acknowledge
 before actually retaining evidence. The reviewed synthetic canary includes
 a separate process observer and real controller-death test.
 
+Optional explicit stop observation uses the same separate pipe protocol:
+`--observe` emits durable stop-intent, completed-stop-wave and terminal-cleanup
+events, all bound to the original receipt pin. Retain each line before
+acknowledging that exact receipt pin. A completed wave is emitted only
+after bound stop/delete and absence checks, and terminal-cleanup only
+after durable terminal evidence and absence of all original guests.
+Acknowledgement failure leaves evidence and reservations for review; it
+does not permit forced repair. The ordinary non-observed stop remains
+available with the independently retained original receipt.
+
 Other exact receipt-bound review/recovery entrypoints: review-stop,
 resume-stop, review-prelaunch, cancel-prelaunch, review-start,
 finalize-start, review-cleanup, release-cleanup (all W SESSION PIN;
 mutations require --confirm-local). They reuse the existing original-bound
-recovery controllers; not all are requalified through this public profile.
+recovery controllers. Qualification covers the exact completed-boundary cases below.
 Only use on exact original evidence. There is no forced cleanup,
 automatic replay, or recovery from arbitrary interrupted runtime mutations,
 power loss, foreign same-UID tampering or scope destruction.
@@ -75,14 +86,19 @@ The reviewed canary mode --native-profile performs pinned import, invalid
 acknowledgement refusal and prelaunch cancellation, actual SIGKILL of the
 public controller at the first completed wave, independently retained
 pin review/rollback with wrong-pin and replay refusal, then normal
-three-guest lifecycle and duplicate/wrong receipt refusal. It verifies
+three-guest lifecycle and duplicate/wrong receipt refusal. It also kills
+the actual public start controller at the persisted original receipt
+boundary and the actual stop controller after the first reverse wave and
+after the terminal-cleanup marker, then exercises original-pin review,
+finalization, resume, release and replay refusal without editing recovery
+records. It verifies
 unchanged CAS bytes, vacant reservations and exact cleanup; externally
 verify inactive scope and incumbent Docker census. The same test must pass
 on both authorized targets using the exact packaged binary. Prior preview
 tests are not substitutes. Inert CI checks never run a guest.
 
 This is intentionally narrow qualification, not final release acceptance.
-Remaining gates include applicable public recovery entrypoints, independent
+Remaining gates include broader supported workload acceptance, independent
 owner signing custody, source/redistribution rights, installation/update/
 rollback of authenticated final artifacts, protected main admission,
 representative supported workload acceptance and explicit Stable scope.

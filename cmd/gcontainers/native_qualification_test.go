@@ -18,6 +18,7 @@ func TestNativeQualificationGrammar(t *testing.T) {
 		{"start", w, pin, "--confirm-local"},
 		{"status", w, s, pin},
 		{"stop", w, s, pin, "--confirm-local"},
+		{"stop", w, s, pin, "--confirm-local", "--observe"},
 		{"review-partial", w, s, pin, pin, pin},
 		{"rollback-partial", w, s, pin, pin, pin, pin, "--confirm-local"},
 	}
@@ -30,7 +31,7 @@ func TestNativeQualificationGrammar(t *testing.T) {
 		{"start", w, pin}, {"start", w, pin, "--experimental"},
 		{"start", w + "/../other", pin, "--confirm-local"}, {"start", "/tmp", pin, "--confirm-local"},
 		{"start", w, "bad", "--confirm-local"}, {"stop", w, "../outside", pin, "--confirm-local"},
-		{"stop", w, s, pin}, {"import", w, "../layer", pin, "1", "--confirm-local"},
+		{"stop", w, s, pin}, {"stop", w, s, pin, "--observe", "--confirm-local"}, {"stop", w, s, pin, "--confirm-local", "--unknown"}, {"resume-stop", w, s, pin, "--confirm-local", "--observe"}, {"import", w, "../layer", pin, "1", "--confirm-local"},
 		{"import", w, "layer", pin, "0", "--confirm-local"}, {"import", w, "layer", pin, "33554433", "--confirm-local"},
 		{"import", w, "layer", pin, "1", "--experimental"}, {"serve", w}, {"apply", w},
 		{"review-partial", w, s, pin, pin}, {"rollback-partial", w, s, pin, pin, pin},

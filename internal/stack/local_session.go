@@ -440,6 +440,16 @@ func ManageLocal(ctx context.Context, dir, pin, binary string, stop bool) (Local
 	}
 	return manageLocal(ctx, dir, pin, binary, localStatus)
 }
+
+// StopLocalWithEvidence reports only completed durable shutdown boundaries.
+// It cannot skip stop, deletion, inventory or original-process absence checks.
+func StopLocalWithEvidence(ctx context.Context, dir, pin, binary string, observe func(LaunchEvidence) error) (LocalSessionReport, error) {
+	if observe == nil {
+		return LocalSessionReport{}, errors.New("independent stop observer required")
+	}
+	return manageLocalWithPolicy(ctx, dir, pin, binary, localStop, nil, nil, nil, nil, observe)
+}
+
 func ResumeLocalStop(ctx context.Context, dir, pin, binary string) (LocalSessionReport, error) {
 	return manageLocal(ctx, dir, pin, binary, localResumeStop)
 }
@@ -564,7 +574,16 @@ func ReviewLocalHealth(ctx context.Context, s Spec, dir, pin, binary, id, helper
 	}
 	return r, errors.New("exact instance has no admitted HTTP health profile")
 }
-func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan, confinement *InstancePlan, listener *listenerReview, restart *restartReview) (LocalSessionReport, error) {
+func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action localSessionAction, policy *InstanceNetworkPlan, confinement *InstancePlan, listener *listenerReview, restart *restartReview, observations ...func(LaunchEvidence) error) (LocalSessionReport, error) {
+	if len(observations) > 1 || (len(observations) == 1 && (action != localStop || observations[0] == nil)) {
+		return LocalSessionReport{}, errors.New("invalid stop observer")
+	}
+	observe := func(phase string, wave int) error {
+		if len(observations) == 1 {
+			return observations[0](LaunchEvidence{Phase: phase, Session: dir, Pin: pin, Wave: wave})
+		}
+		return nil
+	}
 	stop := action == localStop || action == localResumeStop || action == localRestartStop
 	terminal := action == localReviewCleanup || action == localReleaseCleanup
 	applyTerminal := action == localReleaseCleanup
@@ -1323,7 +1342,10 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 		return checkLog()
 	}
-	for _, wave := range rec.StopWaves {
+	if e = observe("stop-intent", 0); e != nil {
+		return r, e
+	}
+	for waveIndex, wave := range rec.StopWaves {
 		if e = checkStopEvidence(); e != nil {
 			return r, e
 		}
@@ -1344,6 +1366,19 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 		}
 		if e = parallelInstances(ctx, remaining, func(c context.Context, id string) error { return rt.DeleteBound(c, rec.Bindings[id]) }); e != nil {
 			return r, errors.New("bound deletion wave incomplete; preserve session")
+		}
+		if len(observations) == 1 {
+			if e = checkStopEvidence(); e != nil {
+				return r, e
+			}
+			for _, id := range remaining {
+				if e = rt.CheckAbsentBinding(ctx, rec.Bindings[id]); e != nil {
+					return r, e
+				}
+			}
+			if e = observe("completed-stop-wave", waveIndex+1); e != nil {
+				return r, e
+			}
 		}
 	}
 	inv, e := rt.Inventory(ctx)
@@ -1374,6 +1409,27 @@ func manageLocalWithPolicy(ctx context.Context, dir, pin, binary string, action 
 	}
 	if e = syncDirectory(root); e != nil {
 		return r, e
+	}
+	if e = observe("terminal-cleanup", 0); e != nil {
+		return r, e
+	}
+	if len(observations) == 1 {
+		if e = checkStopEvidence(); e != nil {
+			return r, e
+		}
+		terminal, _, err := readPrivateRecord(root, "cleanup-verified", 128)
+		if err != nil || string(terminal) != pin+"\n" {
+			return r, errors.New("terminal evidence changed")
+		}
+		for _, b := range rec.Bindings {
+			if e = rt.CheckAbsentBinding(ctx, b); e != nil {
+				return r, e
+			}
+		}
+		again, err := rt.Inventory(ctx)
+		if err != nil || again.RecoveryRequired || len(again.Entries) != 0 {
+			return r, errors.New("terminal inventory changed")
+		}
 	}
 	if e = releaseMappings(mapping, rec.Mapping, dir); e != nil {
 		return r, e
