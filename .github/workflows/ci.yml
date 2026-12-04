@@ -113,6 +113,8 @@ jobs:
         run: python3 -I -B scripts/test-native-distribution-sbom.py
       - name: Owner custody pure format regressions
         run: python3 -I -B scripts/test-owner-release-custody.py
+      - name: Public owner custody evidence verification
+        run: python3 -I -B scripts/test-verify-owner-custody.py
   linux-cli:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
