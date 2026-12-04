@@ -31,6 +31,7 @@ def sums(files):
 
 
 class ManifestTests(unittest.TestCase):
+    profile = m.DEFAULT_PROFILE
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="gc-manifest-test-")
         self.addCleanup(self.tmp.cleanup)
@@ -40,19 +41,21 @@ class ManifestTests(unittest.TestCase):
         self.dist.mkdir(mode=0o700)
         self.trust_dir.mkdir(mode=0o700)
         self.goroot = Path(subprocess.check_output(["go", "env", "GOROOT"], text=True).strip())
-        inner = {"BUILD-INFO": ("sourceCommit=" + COMMIT + "\nversion=0.1.0-rc.1\ntarget=linux/amd64\n"
+        version = m.PROFILES[self.profile]
+        self.archive_name = m.archive_name(self.profile)
+        inner = {"BUILD-INFO": ("sourceCommit=" + COMMIT + "\nversion=" + version + "\ntarget=linux/amd64\n"
                  "toolchain=go1.27.4\nreleaseAuthorized=false\nprovenanceVerified=false\n"
-                 "profile=restricted-qualification\n").encode(), "LICENSE": b"synthetic fixture\n",
+                 "profile=" + self.profile + "\n").encode(), "LICENSE": b"synthetic fixture\n",
                  "gcontainers": b"\x7fELFsynthetic not executable"}
         inner["SHA256SUMS"] = sums(inner)
         outer = {"GO-LICENSE": (self.goroot / "LICENSE").read_bytes(),
                  "GO-PATENTS": (self.goroot / "PATENTS").read_bytes(),
-                 "gcontainers-0.1.0-rc.1-linux-amd64.tar.gz": tar_bytes(inner)}
+                 self.archive_name.replace("-with-notices.tar.gz", ".tar.gz"): tar_bytes(inner)}
         outer["DISTRIBUTION-SHA256SUMS"] = sums(outer)
-        self.archive = self.root / m.ARCHIVE
+        self.archive = self.root / self.archive_name
         self.archive.write_bytes(tar_bytes(outer))
         self.pin = m.digest(self.archive.read_bytes())
-        m.prepare(self.dist, self.archive, COMMIT, self.pin, self.goroot)
+        m.prepare(self.dist, self.archive, COMMIT, self.pin, self.goroot, self.profile)
         # Test-only temporary key, never an owner or deployment credential.
         self.key = self.trust_dir / "fixture-key"
         subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.key)], check=True,
@@ -71,12 +74,12 @@ class ManifestTests(unittest.TestCase):
 
     def verify(self, **kw):
         args = dict(directory=self.dist, trust=self.trust, trust_pin=self.trust_pin,
-                    principal=PRINCIPAL, commit=COMMIT, pin=self.pin)
+                    principal=PRINCIPAL, commit=COMMIT, pin=self.pin, profile=self.profile)
         args.update(kw)
         return m.verify(**args)
 
     def test_valid(self):
-        self.assertEqual(set(self.verify()), set(m.FILES))
+        self.assertEqual(set(self.verify()), set(m.profile_files(self.profile)))
 
     def test_wrong_principal_and_pins(self):
         for kw in ({"principal": "wrong"}, {"commit": "b"*40}, {"pin": "b"*64}, {"trust_pin": "b"*64}):
@@ -84,7 +87,7 @@ class ManifestTests(unittest.TestCase):
                 self.verify(**kw)
 
     def test_modified_archive_and_notice(self):
-        for name in (m.ARCHIVE, "Go-vendor-crypto-LICENSE"):
+        for name in (self.archive_name, "Go-vendor-crypto-LICENSE"):
             f = self.dist / name
             original = f.read_bytes()
             f.write_bytes(original + b"modified")
@@ -126,8 +129,23 @@ class ManifestTests(unittest.TestCase):
         dest = self.root / "new"
         dest.mkdir(mode=0o700)
         with self.assertRaises(ValueError):
-            m.prepare(dest, self.archive, "b"*40, self.pin, self.goroot)
+            m.prepare(dest, self.archive, "b"*40, self.pin, self.goroot, self.profile)
         self.assertEqual(list(dest.iterdir()), [])
+
+
+    def test_other_profile_refused(self):
+        other = next(p for p in m.PROFILES if p != self.profile)
+        with self.assertRaises(ValueError):
+            self.verify(profile=other)
+        dest = self.root / "other"
+        dest.mkdir(mode=0o700)
+        with self.assertRaises(ValueError):
+            m.prepare(dest, self.archive, COMMIT, self.pin, self.goroot, other)
+        self.assertEqual(list(dest.iterdir()), [])
+
+
+class NativeManifestTests(ManifestTests):
+    profile = "bounded-native-qualification"
 
 
 if __name__ == "__main__":

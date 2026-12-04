@@ -46,7 +46,7 @@ func TestQualificationHelpMatchesAllowlist(t *testing.T) {
 	}
 	if restrictedCandidate {
 		out.Reset()
-		if err := runEntrypoint([]string{"version"}, &out); err != nil || strings.TrimSpace(out.String()) != "0.1.0-rc.1" {
+		if err := runEntrypoint([]string{"version"}, &out); err != nil || strings.TrimSpace(out.String()) != version {
 			t.Fatal(err, out.String())
 		}
 		if err := runEntrypoint([]string{"help", "oci"}, &out); !errors.Is(err, errCandidateScope) {

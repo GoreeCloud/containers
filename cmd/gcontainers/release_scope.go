@@ -47,10 +47,17 @@ var candidateCommands = []string{
 var errCandidateScope = errors.New("command is outside the restricted qualification profile")
 
 func candidateHelp(out io.Writer) error {
-	_, err := fmt.Fprintf(out, "GoreeCloud Containers %s — restricted qualification profile\n"+
-		"Owner-local Linux amd64 inspection and offline planning only.\n"+
-		"NOT Stable. No container execution, data mutation, network service or deployment authorization.\n"+
-		"Commands: help, version\n  %s\n", version, strings.Join(candidateCommands, "\n  "))
+	if nativeQualification {
+		_, err := fmt.Fprintln(out, "GoreeCloud Containers 0.1.0-rc.2 — bounded native qualification; NOT Stable.\nOwner-local pinned staging only; no production or remote management.\nNative commands: import, start, status, stop, review-stop, resume-stop, review-prelaunch, cancel-prelaunch, review-start, finalize-start, review-cleanup, release-cleanup, review-partial, rollback-partial.\nAll native commands require a private workspace bound to an actual bounded launcher scope.")
+		if err != nil {
+			return err
+		}
+	}
+	scope := "Owner-local Linux amd64 inspection and offline planning only.\nNOT Stable. No container execution, data mutation, network service or deployment authorization.\n"
+	if nativeQualification {
+		scope = "Owner-local Linux amd64 inspection and offline planning commands below.\nNOT Stable. No general container execution, network service or deployment authorization.\n"
+	}
+	_, err := fmt.Fprintf(out, "GoreeCloud Containers %s — restricted qualification profile\n%sCommands: help, version\n  %s\n", version, scope, strings.Join(candidateCommands, "\n  "))
 	return err
 }
 
@@ -94,6 +101,9 @@ func runEntrypoint(args []string, out io.Writer) error {
 	}
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() == 0 {
 		return errors.New("restricted qualification requires unprivileged Linux amd64")
+	}
+	if nativeQualification && args[0] == "native" {
+		return runNativeQualification(args[1:], out)
 	}
 	if !candidateAllowed(args) {
 		return errCandidateScope
