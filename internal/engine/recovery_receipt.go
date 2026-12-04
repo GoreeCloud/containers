@@ -105,7 +105,7 @@ func (e *Engine) RecordBoundStopReview(ctx context.Context, id, pin string) (Bou
 		}
 		receiptPin = digest
 		return nil
-	})
+	}, nil)
 	if err != nil {
 		return result, err
 	}
