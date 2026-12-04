@@ -41,3 +41,28 @@ func sessionAudit(args []string, out io.Writer) error {
 	}
 	return nil
 }
+
+func partialLaunchReview(args []string, out io.Writer) error {
+	if len(args) < 6 || len(args) > 9 {
+		return errors.New("usage: stack review-partial-launch SPEC ADMISSION ADMISSION_SHA SESSION PRELAUNCH_SHA WAVE_SHA [WAVE_SHA...]")
+	}
+	s, e := stack.Load(args[0])
+	if e != nil {
+		return e
+	}
+	b, e := exec.LookPath("runc")
+	if e != nil {
+		return e
+	}
+	b, e = filepath.Abs(b)
+	if e != nil {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	r, e := stack.ReviewPartialLaunch(ctx, s, args[1], args[2], args[3], b, args[4], args[5:])
+	if e != nil {
+		return e
+	}
+	return json.NewEncoder(out).Encode(r)
+}
