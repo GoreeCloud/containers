@@ -5,12 +5,16 @@ on:
       - "desktop/**"
       - "scripts/desktop-dashboard-smoke.sh"
       - "scripts/ci-prepare-flutter.py"
+      - "scripts/ci-android-build.py"
+      - "scripts/test-ci-android-build.py"
       - ".github/workflows/desktop-preview.yml"
   push:
     branches: ["feat/**"]
     paths:
       - "desktop/**"
       - "scripts/ci-prepare-flutter.py"
+      - "scripts/ci-android-build.py"
+      - "scripts/test-ci-android-build.py"
       - ".github/workflows/desktop-preview.yml"
 permissions:
   contents: read
@@ -68,5 +72,7 @@ jobs:
           flutter config --jdk-dir="$JAVA_HOME_17_X64"
       - working-directory: desktop/dashboard
         run: flutter pub get --enforce-lockfile
-      - working-directory: desktop/dashboard
-        run: flutter build apk --debug --no-pub
+      - name: Test bounded Android retry policy
+        run: python -I -B scripts/test-ci-android-build.py
+      - name: Build Android APK with bounded dependency retry
+        run: python -I -B scripts/ci-android-build.py
