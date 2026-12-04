@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/remote_observation.dart';
+import 'package:goreecloud_containers/remote_observation.dart';
 
 void main() {
   test('late laptop response cannot overwrite VPS observation', () async {

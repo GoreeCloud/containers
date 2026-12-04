@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:goreecloud_ui_expressive/goreecloud_ui_expressive.dart';
 import 'runtime_summary.dart';
 import 'resources_page.dart';
+import 'remote_hosts.dart';
 
 void main(List<String> args) {
   // No discovery, automatic startup polling, configuration persistence or remote
@@ -273,6 +274,8 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
                   Text(supportsLocalSummary
                       ? 'Start with a reviewed local CLI path, SHA-256 digest and private Unix socket. No runtime connected.'
                       : 'No runtime connected. Authenticated remote management is not available in this preview.'),
+                if (!supportsLocalSummary && widget.source == null)
+                  const RemoteHosts(),
                 if (monitorStatus != null)
                   Semantics(liveRegion: true, child: Text(monitorStatus!)),
                 if (monitoring) Text('Observations: $monitorSamples / 10'),

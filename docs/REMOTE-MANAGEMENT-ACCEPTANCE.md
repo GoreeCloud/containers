@@ -119,3 +119,25 @@ scope against the formatted client module. Full Flutter test/build and
 hosted CI remain to be verified. All 48 incumbent VPS Docker IDs unchanged.
 Both installed Stable engines remain untouched. Next integrate real
 owner contracts, not a mock-based production authentication path.
+
+## Shared client planned-target selection
+
+The Android and web overview now includes an explicit planned-target
+selector, using the existing shared UI theme. Laptop and VPS Mesh are
+separate planned choices, not discovered or enrolled host identities.
+Selection does not connect, authenticate, fetch or display invented
+engine metrics. Both are labeled Not connected, with version, capacity
+and workloads unobserved. Selection is cleared on foreground loss,
+navigation away from the component, explicit clear and disposal.
+
+The new component uses RemoteObservationState for selection and
+invalidation. Authenticated transport and refresh wiring remain
+blocked by the independently verified MIPS dependencies; no listener,
+permission, credential store, endpoint or runtime change is added.
+The source-license inventory explicitly classifies the four new
+first-party Dart source/test files as candidates, preserving upstream
+pins and the owner-authority gate. Fixed relative-library import lint
+without changing analyzer settings. Local full Flutter analyze and
+test suite passed, including selection, foreground invalidation,
+cross-host rejection and existing local dashboard regressions.
+Hosted exact-head acceptance remains required.
