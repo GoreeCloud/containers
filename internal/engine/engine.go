@@ -495,6 +495,9 @@ func TrustedRuntimeBinary(path string) error {
 	if resolved != path && !strings.HasPrefix(path, "/bin/") {
 		return errors.New("symlinked OCI runtime binary is unsupported")
 	}
+	if resolved == dedicatedRuntimePath {
+		return trustedDedicatedRuntime(resolved)
+	}
 	dir := filepath.Dir(resolved)
 	if dir != "/usr/bin" && dir != "/usr/local/bin" {
 		return errors.New("OCI runtime must be installed in a trusted system directory")

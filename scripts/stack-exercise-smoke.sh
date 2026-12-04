@@ -47,12 +47,18 @@ if [[ -n "${GC_VPS_STACK_WORKSPACE:-}" ]];then
  [[ "${GC_REQUIRE_STAGING_SCOPE:-}" == 1 && ( "$catalog_lifecycle" == true || "${2:-}" == --supervised-restart || "${2:-}" == --active-health || "${2:-}" == --health-order ) && -n "${GC_CANARY_EXPECTED_HOST:-}" && "$(hostname)" == "$GC_CANARY_EXPECTED_HOST" ]]
  workspace="$GC_VPS_STACK_WORKSPACE"
  [[ "$workspace" =~ ^/tmp/gc-vps-canary\.[A-Za-z0-9]+$ && -d "$workspace" && ! -L "$workspace" && "$(stat -c %u "$workspace")" == "$(id -u)" && "$(stat -c %a "$workspace")" == 700 ]]
- [[ "$(stat -Lc '%u:%g:%a' /usr/bin/runc)" == 0:0:755 ]]
- printf '%s  %s\n' d29ccb476a822c673c65a20aef79cd41c57fb58bf859dfb0675bee79c13a683f /usr/bin/runc | sha256sum -c -
+ if [[ "$GC_CANARY_EXPECTED_HOST" == goreecloud-vps-mesh ]]; then
+  runtime=/usr/local/libexec/goreecloud-containers/runc
+ elif [[ "$GC_CANARY_EXPECTED_HOST" == personal-laptop-ideapad3-01 || "${RUNNER_ENVIRONMENT:-}" == github-hosted || "${GC_LIVE_RECOVERY_TARGET:-}" == github-disposable ]]; then
+  runtime=/usr/local/bin/runc
+ else
+  echo "No reviewed runtime for this fixture target" >&2; exit 1
+ fi
+ [[ "${GC_CANARY_RUNC:-}" == "$runtime" && "$(stat -c '%u:%g:%a' "$runtime")" == 0:0:755 && ! -L "$runtime" ]]
+ printf '%s  %s\n' 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 "$runtime" | sha256sum -c -
  cd "$workspace"
  sha256sum -c SHA256SUMS
- runtime=/usr/bin/runc
- export PATH=/usr/bin:/bin
+ export PATH="${runtime%/*}:/usr/bin:/bin"
  export XDG_RUNTIME_DIR="$workspace/runtime"
  gc="$workspace/gcontainers"
  trap 'echo "Incomplete isolated stack: preserve private evidence; no forced cleanup" >&2' ERR
@@ -520,7 +526,7 @@ raw=(s/"local-receipt.json").read_bytes()
 assert "sha256:"+hashlib.sha256(raw).hexdigest()==pin
 r=json.loads(raw)
 b=r["bindings"][r["stopWaves"][0][0]]
-assert b["id"]==id and runtime=="/usr/bin/runc"
+assert b["id"]==id and runtime in ("/usr/local/libexec/goreecloud-containers/runc","/usr/local/bin/runc")
 root=s/"runtime/goreecloud-containers"
 def state():
  return json.loads(subprocess.check_output([runtime,"--root",str(root),"state",id],timeout=5))
