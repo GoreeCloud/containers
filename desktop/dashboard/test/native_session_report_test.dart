@@ -42,7 +42,7 @@ void main() {
           '"bindingsObserved":true', '"bindingsObserved":false'),
       sample.replaceFirst(NativeSessionReport.scope, 'host-wide'),
       sample.replaceFirst('"expected":3', '"expected":3,"receipt":"private"'),
-      '${sample}{}',
+      '$sample{}',
       sample.replaceFirst('}', ',}'),
       List.filled(2049, ' ').join(),
     ]) {
