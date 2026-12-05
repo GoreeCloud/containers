@@ -107,6 +107,7 @@ func checkVolumeProfileCommon(s *bundle.Spec) error {
 	}
 	return nil
 }
+
 // mountInfoPath decodes only the escapes emitted by the Linux mountinfo ABI.
 // It never treats the decoded filesystem root or mountpoint as source identity.
 func mountInfoPath(raw string) (string, error) {
