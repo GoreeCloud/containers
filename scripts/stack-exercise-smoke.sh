@@ -128,7 +128,7 @@ json.dump(dict(apiVersion="goreecloud.containers/v1alpha1",kind="Stack",metadata
 PY
 if "$native_profile"; then
  expected_native_version="${GC_NATIVE_EXPECTED_VERSION:-0.1.0-rc.2}"
- [[ "$expected_native_version" == 0.1.0-rc.2 || "$expected_native_version" == 0.1.0 ]]
+ [[ "$expected_native_version" == 0.1.0-rc.2 || "$expected_native_version" == 0.1.0 || "$expected_native_version" == 0.2.0-dev ]]
  test "$("$gc" version)" = "$expected_native_version"
  for n in layer imageconfig manifest; do
   blobpin="sha256:$(sha256sum "$workspace/$n" | cut -d' ' -f1)"
@@ -263,6 +263,14 @@ _,dup=start("duplicate",success=False);assert not dup
 run("native","stop",w,s.name,bad,"--confirm-local",success=False)
 r=run("native","status",w,s.name,receipt)
 assert r["running"]==3 and r["bindingsObserved"] and not r["recoveryReviewRequired"]
+if os.environ.get("GC_NATIVE_EXPECTED_VERSION")=="0.2.0-dev":
+    expected={"scope":"native-receipt-bound-development-preview","readOnly":True,
+              "expected":3,"running":3,"stopped":0,"bindingsObserved":True,
+              "atomicSnapshot":False,"identityIntegrationVerified":False,"deploymentAuthorized":False}
+    assert run("native","observe",w,s.name,receipt)==expected
+    assert run("native","observe",w,s.name,bad,success=False) is None
+    (w/"native-observation.json").write_text(json.dumps(expected))
+    print("NATIVE_RECEIPT_BOUND_OBSERVATION_PASS")
 r=run("native","stop",w,s.name,receipt,"--confirm-local")
 (w/"native-stop.json").write_text(json.dumps(r))
 assert r["cleanupVerified"] and not r["recoveryReviewRequired"]
@@ -274,6 +282,9 @@ print("NATIVE_PROFILE_LIFECYCLE_AND_REFUSALS_PASS")
 obs=start("receipt-crash",crash_receipt=True)
 s=pathlib.Path(obs[-1]["session"]).name;receipt=obs[-1]["pin"]
 run("native","status",w,s,receipt,success=False)
+if os.environ.get("GC_NATIVE_EXPECTED_VERSION")=="0.2.0-dev":
+    assert run("native","observe",w,s,receipt,success=False) is None
+    print("NATIVE_UNFINISHED_RECEIPT_OBSERVATION_REFUSED")
 run("native","review-start",w,s,bad,success=False)
 r=run("native","review-start",w,s,receipt)
 assert r["startFinalizationChecksPassed"] and r["running"]==3 and r["recoveryReviewRequired"] and r["readOnly"]

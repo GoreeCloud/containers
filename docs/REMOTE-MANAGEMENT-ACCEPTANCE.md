@@ -172,3 +172,26 @@ specific Containers consumer requirement and links #6/#226. Owner main
 revisions unchanged from previous review; no provider substitution or
 authorization inferred. Work on the actual pinned native session adapter
 and verified owner integration remains outstanding.
+
+## December 5 — native receipt-bound observation profile
+
+A separate exclusive build tag gc_native_observation_preview identifies
+0.2.0-dev and enables native observe WORKSPACE SESSION ORIGINAL_PIN.
+The ordinary final/RC/development profiles refuse observe. This command
+uses the exact existing owner-local scope, runtime, lease, mapping,
+original receipt, journal and live binding checks of native status. It
+returns only the expected/running/stopped counts and explicit read-only,
+non-atomic, non-authorizing policy flags for one admitted session. No
+receipt digest, path, identifier, process information or raw error is
+projected. Uncertain, partial, failed or mismatched status yields no
+observation; absence of a session is not an empty host census. This is
+not a remote adapter or a host enrollment authority. Original CLI
+commands, published binaries and release tag remain unchanged.
+
+Six focused tests passed under each of the observation and final
+qualification profiles on the laptop; the new tag has an explicit CI
+regression step. The native canary adds exact projection and wrong
+receipt refusals after a successful original launch, plus refusal of an
+unfinished receipt before finalization. Run only with the reviewed
+isolated delegated scope and pinned runtime, no production services.
+Full live canary and new-head hosted CI evidence are recorded separately.
