@@ -141,3 +141,34 @@ without changing analyzer settings. Local full Flutter analyze and
 test suite passed, including selection, foreground invalidation,
 cross-host rejection and existing local dashboard regressions.
 Hosted exact-head acceptance remains required.
+
+## December 5 — local observation adapter and upstream dependencies
+
+All nine hosted checks passed for dff7c1b (Go, source admission, desktop,
+Android and web). The first Stable executable still has no general
+management-summary API. Native status requires its independently pinned
+session receipt, workspace and launcher scope; do not present a separate
+preview runtime census as installed Stable status.
+
+internal/localapi.ObservePreview is a typed private-local-development-
+preview adapter. Reuses same-UID Unix peer and exact schema checks,
+bounded response size and redacted errors. Explicitly distinguishes an
+empty available fixture from unavailable or recovery-required observations.
+It does not implement managementcontract.Reader and carries neither an
+enrolled host identifier nor verified engine version. There is no
+remote transport or new engine authority. New tests cover malformed,
+duplicate, null and extra fields, policy flag refusal, status mismatch,
+socket alias and cancellation refusal, plus the actual existing local
+server using a disposable synthetic runtime runner and recovery journal.
+All ten localapi tests and five managementcontract tests passed on the
+laptop with the reviewed pinned toolchain. The independent VPS run is
+tracked separately; these are not live Stable engine observations.
+
+Reused existing owner issues rather than creating duplicate work:
+Identity #2 (revocable host-scoped session), Mesh #62 (private exact
+target route), GoreeShield #3 (purpose/retention/withdrawal controls),
+Wardveil #1 (live scoped admission). Each owner issue now records the
+specific Containers consumer requirement and links #6/#226. Owner main
+revisions unchanged from previous review; no provider substitution or
+authorization inferred. Work on the actual pinned native session adapter
+and verified owner integration remains outstanding.
