@@ -15,7 +15,7 @@ type reader func(context.Context, Binding) (Observation, error)
 
 func (r reader) Read(c context.Context, b Binding) (Observation, error) { return r(c, b) }
 func binding(host string) Binding {
-	return Binding{"session-a", host, "request-a", time.Now().Add(time.Minute)}
+	return Binding{Session: "session-a", Host: host, Request: "request-a", Kind: HostInventory, Expires: time.Now().Add(time.Minute)}
 }
 func allow(context.Context, Binding) (bool, error) { return true, nil }
 func fixture(b Binding) Observation {

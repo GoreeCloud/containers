@@ -195,3 +195,33 @@ receipt refusals after a successful original launch, plus refusal of an
 unfinished receipt before finalization. Run only with the reviewed
 isolated delegated scope and pinned runtime, no production services.
 Full live canary and new-head hosted CI evidence are recorded separately.
+
+## December 5 — scoped native-session response boundary
+
+A shared internal/nativeobservation.Report schema now backs the CLI
+projection and a strict bounded decoder. Refuse missing, duplicated,
+unknown or case-aliased keys, null, invalid types, inconsistent counts,
+oversized data, trailing values, unqualified scope and incorrect policy
+flags. No host identity, version or original receipt is inferred from
+decoded bytes. The new NativeSessionContract is separate from the host
+inventory contract: trusted binding carries an explicit observation kind
+and opaque session resource, and every gate receives the same binding.
+Host inventory cannot authorize native-session reads or vice versa.
+The response must match exact host, resource and request, have a fresh
+in-process observation time and satisfy the minimized schema. Shared
+pre/post policy checks refuse missing or revoked gates. No real gateway,
+enrollment or reader implementation is supplied. A trusted future
+adapter must establish authenticated source and resource identity,
+not attach caller-selected labels to a decoded report. Existing
+cooperative deadline and authorization/disclosure race caveats remain.
+
+Exact staged source tree b439a92758038a8dcbfa3e47b191cf9df19bb29d
+tested on VPS with the previously reviewed patched toolchain: 32
+passing tests (two schema tests, eight management-contract tests, ten
+local API tests, six each for development and final native profiles).
+An independent historical readback also passed decoding the previous
+successful VPS canary observation (3 expected, 3 running, 0 stopped).
+That readback is not fresh runtime state or remote authentication
+evidence. Laptop live canary remains deferred due insufficient RAM.
+Previous head 34b56dc all nine hosted checks passed; new head CI
+remains to be verified. Existing 0.1.0 installations are unchanged.

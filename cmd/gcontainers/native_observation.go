@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"github.com/GoreeCloud/containers/internal/nativeobservation"
 	"github.com/GoreeCloud/containers/internal/stack"
 )
 
@@ -9,17 +10,7 @@ import (
 // It is not a host-wide census, enrollment, authenticated remote response,
 // health proof or deployment authorization. No original receipt leaves the
 // projection boundary. Any uncertain or failed status yields no data.
-type NativeObservation struct {
-	Scope                       string `json:"scope"`
-	ReadOnly                    bool   `json:"readOnly"`
-	Expected                    int    `json:"expected"`
-	Running                     int    `json:"running"`
-	Stopped                     int    `json:"stopped"`
-	BindingsObserved            bool   `json:"bindingsObserved"`
-	AtomicSnapshot              bool   `json:"atomicSnapshot"`
-	IdentityIntegrationVerified bool   `json:"identityIntegrationVerified"`
-	DeploymentAuthorized        bool   `json:"deploymentAuthorized"`
-}
+type NativeObservation = nativeobservation.Report
 
 func projectNativeObservation(r stack.LocalSessionReport, pin string, statusErr error) (NativeObservation, error) {
 	if statusErr != nil || !nativePin.MatchString(pin) || r.ReceiptSHA256 != pin ||
@@ -31,6 +22,6 @@ func projectNativeObservation(r stack.LocalSessionReport, pin string, statusErr 
 		r.Stopped < 0 || r.Stopped > r.Expected || r.Running+r.Stopped != r.Expected {
 		return NativeObservation{}, errors.New("receipt-bound native observation unavailable")
 	}
-	return NativeObservation{Scope: "native-receipt-bound-development-preview", ReadOnly: true,
+	return NativeObservation{Scope: nativeobservation.Scope, ReadOnly: true,
 		Expected: r.Expected, Running: r.Running, Stopped: r.Stopped, BindingsObserved: true}, nil
 }

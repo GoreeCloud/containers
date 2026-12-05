@@ -18,6 +18,7 @@ var version = regexp.MustCompile("^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$")
 // claims. Session is an opaque reference, not a credential or log field.
 type Binding struct {
 	Session, Host, Request string
+	Kind, Resource         string
 	Expires                time.Time
 }
 type Gate interface {
@@ -38,7 +39,13 @@ type Contract struct {
 	Reader                            Reader
 }
 
+const HostInventory = "host-inventory"
+const NativeSession = "native-session"
+
 func validBinding(b Binding, now time.Time) bool {
+	if !((b.Kind == HostInventory && b.Resource == "") || (b.Kind == NativeSession && identifier.MatchString(b.Resource))) {
+		return false
+	}
 	return identifier.MatchString(b.Session) && identifier.MatchString(b.Host) &&
 		identifier.MatchString(b.Request) && b.Expires.After(now)
 }
@@ -56,18 +63,17 @@ func validObservation(o Observation, b Binding, start, end time.Time) bool {
 		o.RecoveryRequired == (o.Uncertain > 0)
 }
 
-// Read performs pre- and post-observation checks. No authorization is inferred
-// from a successful fixture or a client-provided flag. Callers must supply
-// real, reviewed gates before this can become a live integration.
-func (c Contract) Read(ctx context.Context, b Binding) (Observation, error) {
-	fail := func() (Observation, error) { return Observation{}, ErrUnavailable }
-	if ctx == nil || c.Reader == nil || !validBinding(b, time.Now()) {
+// guardedRead centralizes independent pre/post gates for distinct observation
+// types. It never converts a one-session observation into a host-wide census.
+func guardedRead[T any](ctx context.Context, b Binding, gates []Gate, read func(context.Context, Binding) (T, error), valid func(T, Binding, time.Time, time.Time) bool) (T, error) {
+	fail := func() (T, error) { var zero T; return zero, ErrUnavailable }
+	if ctx == nil || read == nil || !validBinding(b, time.Now()) {
 		return fail()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	allowed := func() bool {
-		for _, g := range []Gate{c.Identity, c.Mesh, c.Privacy, c.Security} {
+		for _, g := range gates {
 			if g == nil || ctx.Err() != nil || !validBinding(b, time.Now()) {
 				return false
 			}
@@ -82,9 +88,19 @@ func (c Contract) Read(ctx context.Context, b Binding) (Observation, error) {
 		return fail()
 	}
 	start := time.Now()
-	o, err := c.Reader.Read(ctx, b)
-	if err != nil || ctx.Err() != nil || !validObservation(o, b, start, time.Now()) || !allowed() {
+	o, err := read(ctx, b)
+	if err != nil || ctx.Err() != nil || !valid(o, b, start, time.Now()) || !allowed() {
 		return fail()
 	}
 	return o, nil
+}
+
+// Read performs pre- and post-observation checks. No authorization is inferred
+// from a successful fixture or a client-provided flag. Callers must supply
+// real, reviewed gates before this can become a live integration.
+func (c Contract) Read(ctx context.Context, b Binding) (Observation, error) {
+	if c.Reader == nil || b.Kind != HostInventory {
+		return Observation{}, ErrUnavailable
+	}
+	return guardedRead(ctx, b, []Gate{c.Identity, c.Mesh, c.Privacy, c.Security}, c.Reader.Read, validObservation)
 }
