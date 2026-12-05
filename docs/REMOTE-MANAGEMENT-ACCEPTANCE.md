@@ -225,3 +225,33 @@ That readback is not fresh runtime state or remote authentication
 evidence. Laptop live canary remains deferred due insufficient RAM.
 Previous head 34b56dc all nine hosted checks passed; new head CI
 remains to be verified. Existing 0.1.0 installations are unchanged.
+
+## December 5 — both-host native canary and shared client session guard
+
+Laptop live canary now passed with the exact previously qualified
+34b56dc development binary (SHA256
+ddd103734432364229dc94df31196a907fd7f70f46a683fc3b408dc6a3f656ae).
+Reused the pinned fixture in a new private bounded launcher scope.
+Verified observation of three running synthetic instances, wrong and
+unfinished receipt refusal, all lifecycle/recovery checks and cleanup
+with no active session/lease or canary scope. Both hosts have passed
+this exact earlier binary; this is not a new binary qualification
+for cf993ec or subsequent source. Stable v0.1.0 remains untouched.
+
+The shared Dart NativeSessionReport decoder accepts the native encoder's
+bounded unescaped ASCII JSON subset and rejects duplicate, unknown,
+missing, null, malformed and inconsistent data and unsupported flags.
+NativeSessionState separately binds host, opaque resource and request
+generation; invalidation clears state, wrong or stale response refuses,
+and response bytes are bounded before immutable copy. No authentication
+or authority follows from these correlation values. Neither component
+is wired to a live transport or displayed in the production UI.
+Standalone Dart test against actual saved laptop canary report passed
+with malformed-data, wrong-host/resource/request and stale-result
+refusals. This is historical decoding, not a live remote observation.
+Five Flutter regression cases are included. Initial analyzer reported
+two style lints, corrected; full analyzer/test rerun deferred on local
+memory threshold. Hosted verification remains required. Source inventory
+passed after classifying the two new Dart files as first-party
+candidates; no upstream notice or dependency change. Previous cf993ec
+all nine hosted checks passed; supporting platform revisions unchanged.
