@@ -48,6 +48,11 @@ var errCandidateScope = errors.New("command is outside the restricted qualificat
 
 func candidateHelp(out io.Writer) error {
 	if nativeQualification {
+		if nativeObservationPreview {
+			if _, err := fmt.Fprintln(out, "Development-only receipt-bound observe command; no host enrollment or remote authorization."); err != nil {
+				return err
+			}
+		}
 		_, err := fmt.Fprintln(out, "GoreeCloud Containers "+version+" — bounded native qualification; NOT Stable by version alone.\nOwner-local pinned staging only; no production or remote management.\nNative commands: import, start, status, stop, review-stop, resume-stop, review-prelaunch, cancel-prelaunch, review-start, finalize-start, review-cleanup, release-cleanup, review-partial, rollback-partial.\nAll native commands require a private workspace bound to an actual bounded launcher scope.")
 		if err != nil {
 			return err
