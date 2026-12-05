@@ -24,6 +24,8 @@ jobs:
         run: test -z "$(gofmt -l cmd internal)"
       - name: Test privacy-minimized incumbent census (synthetic only)
         run: python3 -B scripts/test-docker-migration-census.py -v
+      - name: Test native-only host census without incumbent engines
+        run: python3 -I -B scripts/native-only-host-census.py --self-test
       - name: Test race and coverage
         run: go test -race -cover ./...
       - name: Critical fail-closed admission regressions
