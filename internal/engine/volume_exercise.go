@@ -107,16 +107,64 @@ func checkVolumeProfileCommon(s *bundle.Spec) error {
 	}
 	return nil
 }
+// mountInfoPath decodes only the escapes emitted by the Linux mountinfo ABI.
+// It never treats the decoded filesystem root or mountpoint as source identity.
+func mountInfoPath(raw string) (string, error) {
+	var b strings.Builder
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			b.WriteByte(raw[i])
+			continue
+		}
+		if i+3 >= len(raw) {
+			return "", errors.New("truncated mount path escape")
+		}
+		switch raw[i+1 : i+4] {
+		case "040":
+			b.WriteByte(' ')
+		case "011":
+			b.WriteByte('\t')
+		case "012":
+			b.WriteByte('\n')
+		case "134":
+			b.WriteByte('\\')
+		default:
+			return "", errors.New("invalid mount path escape")
+		}
+		i += 3
+	}
+	p := b.String()
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.ContainsRune(p, 0) {
+		return "", errors.New("invalid mount path")
+	}
+	return p, nil
+}
+
+func mountInfoNumber(raw string, nonzero bool) bool {
+	n, e := strconv.ParseUint(raw, 10, 64)
+	return e == nil && strconv.FormatUint(n, 10) == raw && (!nonzero || n != 0)
+}
+
 func checkVolumeMountInfo(raw, target, mode string) error {
 	if mode != "ro" && mode != "rw" {
 		return errors.New("invalid access mode")
 	}
+	if !filepath.IsAbs(target) || filepath.Clean(target) != target || target == "/" {
+		return errors.New("invalid volume mount target")
+	}
 	found, root := 0, 0
+	ids := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 10 {
 			return errors.New("invalid mount observation")
 		}
+		dev := strings.Split(f[2], ":")
+		if !mountInfoNumber(f[0], true) || !mountInfoNumber(f[1], true) ||
+			len(dev) != 2 || !mountInfoNumber(dev[0], false) || !mountInfoNumber(dev[1], false) || ids[f[0]] {
+			return errors.New("invalid or duplicate mount identity")
+		}
+		ids[f[0]] = true
 		sep := -1
 		for i, v := range f {
 			if v == "-" {
@@ -124,23 +172,33 @@ func checkVolumeMountInfo(raw, target, mode string) error {
 				break
 			}
 		}
-		if sep < 6 || sep+3 >= len(f) {
+		if sep < 6 || sep+4 != len(f) {
 			return errors.New("invalid mount record")
+		}
+		if _, err := mountInfoPath(f[3]); err != nil {
+			return err
+		}
+		point, err := mountInfoPath(f[4])
+		if err != nil {
+			return err
 		}
 		flags := map[string]bool{}
 		for _, x := range strings.Split(f[5], ",") {
+			if x == "" || flags[x] {
+				return errors.New("ambiguous mount flags")
+			}
 			flags[x] = true
 		}
-		if f[4] == "/" {
+		if point == "/" {
 			root++
 			if !flags["ro"] || flags["rw"] {
 				return errors.New("root filesystem not read-only")
 			}
 		}
-		if strings.HasPrefix(f[4], target+"/") {
+		if strings.HasPrefix(point, target+"/") {
 			return errors.New("nested volume mount")
 		}
-		if f[4] != target {
+		if point != target {
 			continue
 		}
 		found++
@@ -148,8 +206,8 @@ func checkVolumeMountInfo(raw, target, mode string) error {
 			return errors.New("volume mount flags mismatch")
 		}
 		for _, x := range f[6:sep] {
-			if strings.HasPrefix(x, "shared:") || strings.HasPrefix(x, "master:") {
-				return errors.New("nonprivate volume mount")
+			if x != "unbindable" {
+				return errors.New("nonprivate or unrecognized volume mount propagation")
 			}
 		}
 	}
