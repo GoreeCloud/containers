@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import re
 import subprocess
 import sys
 
@@ -30,7 +31,8 @@ def parse_packages(raw):
         raise ValueError("empty package census")
     for line in raw.splitlines():
         parts = line.split("\t")
-        if len(parts) != 2 or len(parts[0]) != 3 or not parts[1]:
+        if (len(parts) != 2 or not re.fullmatch(r"[uihrp][ncHUFWti][ R]", parts[0])
+                or not re.fullmatch(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?", parts[1])):
             raise ValueError("invalid package census")
         status, name = parts
         if name.split(":", 1)[0] in ENGINE_PACKAGES and status[1] != "n":
@@ -88,6 +90,9 @@ def parse_units(output):
         values = dict(lines)
         if set(values) != {"Id", "ActiveState"} or values["Id"] in records:
             raise ValueError("invalid unit census")
+        if values["ActiveState"] not in {"active", "reloading", "refreshing", "inactive",
+                                             "failed", "activating", "deactivating", "maintenance"}:
+            raise ValueError("unknown unit state")
         records[values["Id"]] = values["ActiveState"]
     if set(records) != set(UNITS):
         raise ValueError("incomplete unit census")
@@ -124,12 +129,13 @@ def self_test():
                 pass
             else:
                 raise AssertionError("malformed census accepted")
-    rejects(parse_packages, ("", "bad", "ii \t"))
+    rejects(parse_packages, ("", "bad", "ii \t", "xn \tdocker.io", "ii \t../docker.io"))
     assert mem_available("MemTotal: 8000000 kB\nMemAvailable: 1572864 kB\n") == MIN_AVAILABLE_KIB
     rejects(mem_available, ("", "MemAvailable: -1 kB", "MemAvailable: 1 MB"))
     units = "\n\n".join("Id="+u+"\nActiveState="+("active" if u=="docker.socket" else "inactive") for u in UNITS)
     assert parse_units(units) == {"docker.socket": "active"}
-    rejects(parse_units, ("", units.split("\n\n",1)[0], units+"\n\n"+units))
+    rejects(parse_units, ("", units.split("\n\n",1)[0], units+"\n\n"+units,
+                          units.replace("ActiveState=active", "ActiveState=unknown")))
     r = report([], [], {"/run/docker.sock": "present"}, {}, MIN_AVAILABLE_KIB-1)
     assert r["knownEnginePackageRecordsAbsent"] and not r["knownResidueClear"] and not r["canaryMemoryGatePassed"]
     r = report([], [], {}, {}, MIN_AVAILABLE_KIB)
