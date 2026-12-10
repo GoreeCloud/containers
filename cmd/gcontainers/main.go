@@ -443,6 +443,7 @@ Usage:
   gcontainers image verify-layer-links ABS_FILE tar|tar+gzip SHA SIZE DIFFID
   gcontainers image verify-layer-graph ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional five-argument layer groups]
   gcontainers image stage-layer-graph ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional layer groups] PRIVATE_PARENT --experimental
+  gcontainers image stage-layer-graph-disk ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional layer groups] PRIVATE_PARENT --experimental
   gcontainers image stage-layer-links ABS_FILE tar|tar+gzip SHA SIZE DIFFID PRIVATE_PARENT --experimental
   gcontainers image stage-layer ABS_FILE tar|tar+gzip sha256:HEX DESCRIPTOR_BYTES PRIVATE_PARENT --experimental
   gcontainers image verify-layer ABS_TAR_FILE tar|tar+gzip sha256:EXPECTED_64_HEX [DESCRIPTOR_BYTES]
@@ -733,6 +734,9 @@ func oci(args []string, w io.Writer) error {
 }
 
 func imageCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "stage-layer-graph-disk" {
+		return imageStageLayerGraphDisk(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "stage-layer-graph" {
 		return imageStageLayerGraph(args[1:], out)
 	}
