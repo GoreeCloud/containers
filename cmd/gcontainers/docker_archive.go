@@ -15,7 +15,18 @@ import (
 )
 
 func imageVerifyDockerArchive(args []string, out io.Writer) error {
-	if len(args) != 4 {
+	return imageDockerArchive(args, out, false)
+}
+
+func imageMaterializeDockerArchive(args []string, out io.Writer) error {
+	if len(args) != 6 || args[5] != "--experimental" {
+		return errors.New("usage: image materialize-docker-archive ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA PRIVATE_PARENT --experimental")
+	}
+	return imageDockerArchive(args, out, true)
+}
+
+func imageDockerArchive(args []string, out io.Writer, materialize bool) error {
+	if !materialize && len(args) != 4 {
 		return errors.New("usage: image verify-docker-archive ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA")
 	}
 	size, err := strconv.ParseInt(args[2], 10, 64)
@@ -55,7 +66,12 @@ func imageVerifyDockerArchive(args []string, out io.Writer) error {
 	defer f.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	_, report, err := ociimage.VerifyDockerSaveArchive(ctx, f, args[1], size, args[3])
+	var report any
+	if materialize {
+		report, err = ociimage.MaterializeDockerLayout(ctx, f, args[1], size, args[3], args[4])
+	} else {
+		_, report, err = ociimage.VerifyDockerSaveArchive(ctx, f, args[1], size, args[3])
+	}
 	if err != nil {
 		return err
 	}
