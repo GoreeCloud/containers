@@ -68,6 +68,18 @@ func TestOCIArchiveCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r["diffIdsVerified"] != true || r["sourceIndexDigest"] != pin(index) || r["executionAuthorized"] != false {
 		t.Fatalf("unexpected verification: %s %v", out.String(), err)
 	}
+	out.Reset()
+	if err := run(append(append([]string(nil), args...), "--whiteouts"), &out); err != nil {
+		t.Fatal(err)
+	}
+	r = nil
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r["whiteoutPolicyEnabled"] != true || r["whiteoutMarkersVerified"] != float64(0) {
+		t.Fatalf("unexpected opt-in verification: %s %v", out.String(), err)
+	}
+	out.Reset()
+	if err := run(append(append([]string(nil), args...), "--unknown"), &out); err == nil || out.Len() != 0 {
+		t.Fatal("unknown option accepted")
+	}
 	bad := append([]string(nil), args...)
 	bad[7] = "arm64"
 	out.Reset()
@@ -87,11 +99,11 @@ func TestOCIArchiveCLI(t *testing.T) {
 		t.Fatal("missing experimental opt-in accepted")
 	}
 	out.Reset()
-	if err := run(append(args, "--experimental"), &out); err != nil {
+	if err := run(append(args, "--whiteouts", "--experimental"), &out); err != nil {
 		t.Fatal(err)
 	}
 	r = nil
-	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r["verifiedBlobs"] != float64(3) || r["executionAuthorized"] != false {
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r["verifiedBlobs"] != float64(3) || r["executionAuthorized"] != false || r["whiteoutPolicyEnabled"] != true {
 		t.Fatalf("unexpected materialization: %s %v", out.String(), err)
 	}
 }
