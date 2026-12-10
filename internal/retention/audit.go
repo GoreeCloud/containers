@@ -36,11 +36,11 @@ type Finding struct {
 }
 
 type Report struct {
-	ReadOnly             bool
-	DeletionAuthorized   bool
-	InventoryComplete    bool
-	Unclassified         int
-	Findings             []Finding
+	ReadOnly           bool
+	DeletionAuthorized bool
+	InventoryComplete  bool
+	Unclassified       int
+	Findings           []Finding
 }
 
 // Audit reports observed excess across all engines and stores on one host.
