@@ -11,17 +11,24 @@ import (
 )
 
 func imageVerifyLayerGraph(args []string, out io.Writer) error {
-	return imageLayerGraph(args, out, "", false)
+	return imageLayerGraph(args, out, "", false, false)
 }
 
 func imageStageLayerGraph(args []string, out io.Writer) error {
 	if len(args) < 7 || args[len(args)-1] != "--experimental" {
 		return errors.New("usage: image stage-layer-graph ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional layer groups] PRIVATE_PARENT --experimental")
 	}
-	return imageLayerGraph(args[:len(args)-2], out, args[len(args)-2], true)
+	return imageLayerGraph(args[:len(args)-2], out, args[len(args)-2], true, false)
 }
 
-func imageLayerGraph(args []string, out io.Writer, parent string, stage bool) error {
+func imageStageLayerGraphDisk(args []string, out io.Writer) error {
+	if len(args) < 7 || args[len(args)-1] != "--experimental" {
+		return errors.New("usage: image stage-layer-graph-disk ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional layer groups] PRIVATE_PARENT --experimental")
+	}
+	return imageLayerGraph(args[:len(args)-2], out, args[len(args)-2], true, true)
+}
+
+func imageLayerGraph(args []string, out io.Writer, parent string, stage, disk bool) error {
 	if len(args) == 0 || len(args)%5 != 0 || len(args)/5 > 8 {
 		return errors.New("usage: image verify-layer-graph ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional five-argument layer groups]")
 	}
@@ -46,7 +53,9 @@ func imageLayerGraph(args []string, out io.Writer, parent string, stage bool) er
 	open = func(ctx context.Context, i int) error {
 		if i == len(layers) {
 			var err error
-			if stage {
+			if disk {
+				report, err = ociimage.StageLayerGraphDisk(ctx, layers, parent)
+			} else if stage {
 				report, err = ociimage.StageLayerGraph(ctx, layers, parent)
 			} else {
 				report, err = ociimage.VerifyLayerGraph(ctx, layers)
