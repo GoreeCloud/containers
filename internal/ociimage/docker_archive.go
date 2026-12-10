@@ -21,13 +21,13 @@ type DockerArchiveReport struct {
 	ArchiveDigest            string `json:"archiveDigest"`
 	ConfigDigest             string `json:"configDigest"`
 	ManifestDigest           string `json:"manifestDigest"`
-	ManifestSize             int64 `json:"manifestSize"`
-	LayerCount               int `json:"layerCount"`
-	UniqueLayerCount         int `json:"uniqueLayerCount"`
+	ManifestSize             int64  `json:"manifestSize"`
+	LayerCount               int    `json:"layerCount"`
+	UniqueLayerCount         int    `json:"uniqueLayerCount"`
 	Architecture             string `json:"architecture"`
-	DiffIDsVerified          bool `json:"diffIdsVerified"`
-	SourceProvenanceVerified bool `json:"sourceProvenanceVerified"`
-	ExecutionAuthorized      bool `json:"executionAuthorized"`
+	DiffIDsVerified          bool   `json:"diffIdsVerified"`
+	SourceProvenanceVerified bool   `json:"sourceProvenanceVerified"`
+	ExecutionAuthorized      bool   `json:"executionAuthorized"`
 }
 
 // VerifyDockerSaveArchive accepts an independently pinned uncompressed,
