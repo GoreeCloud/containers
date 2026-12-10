@@ -24,6 +24,8 @@ type LayerReport struct {
 	FileCount      int   `json:"fileCount"`
 	DirectoryCount int   `json:"directoryCount"`
 	UnpackedBytes  int64 `json:"unpackedBytes"`
+	SymlinkCount   int   `json:"symlinkCount,omitempty"`
+	HardlinkCount  int   `json:"hardlinkCount,omitempty"`
 }
 
 // InspectLayer parses an intentionally strict OCI tar/tar+gzip preview subset.
@@ -42,6 +44,16 @@ func inspectLayerDecoded(ctx context.Context, input io.Reader, mediaType string,
 	return inspectLayerPolicy(ctx, input, mediaType, consume, decodedHash, nil)
 }
 func inspectLayerPolicy(ctx context.Context, input io.Reader, mediaType string, consume func(string, bool, int64, io.Reader) error, decodedHash hash.Hash, whiteout func(string) error) (LayerReport, error) {
+	return inspectLayerLinkPolicy(ctx, input, mediaType, consume, decodedHash, whiteout, nil)
+}
+
+func inspectLayerLinkPolicy(ctx context.Context, input io.Reader, mediaType string, consume func(string, bool, int64, io.Reader) error, decodedHash hash.Hash, whiteout func(string) error, acceptLinks func([]layerLink) error) (LayerReport, error) {
+	return inspectLayerGraphPolicy(ctx, input, mediaType, consume, decodedHash, whiteout, acceptLinks, false)
+}
+
+// Deferred target validation is restricted to the read-only graph planner.
+// The existing staging and archive paths retain their strict profiles.
+func inspectLayerGraphPolicy(ctx context.Context, input io.Reader, mediaType string, consume func(string, bool, int64, io.Reader) error, decodedHash hash.Hash, whiteout func(string) error, acceptLinks func([]layerLink) error, deferTargets bool) (LayerReport, error) {
 
 	var empty LayerReport
 	if ctx == nil || input == nil {
@@ -76,6 +88,8 @@ func inspectLayerPolicy(ctx context.Context, input io.Reader, mediaType string, 
 	reader := tar.NewReader(framing)
 	seen := map[string]byte{}
 	implied := map[string]bool{}
+	links := []layerLink{}
+	regular := map[string]bool{}
 	var report LayerReport
 	for {
 		if err := ctx.Err(); err != nil {
@@ -105,7 +119,8 @@ func inspectLayerPolicy(ctx context.Context, input io.Reader, mediaType string, 
 		if header == nil || header.Size < 0 || header.Size > MaxLayerUnpackedBytes {
 			return empty, errors.New("invalid OCI layer entry size")
 		}
-		if header.Linkname != "" || header.Mode&^int64(0o777) != 0 ||
+		isLink := header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink
+		if (header.Linkname != "" && (!isLink || acceptLinks == nil)) || header.Mode&^int64(0o777) != 0 ||
 			header.Uid < 0 || header.Gid < 0 || len(header.PAXRecords) > 0 || len(header.Xattrs) > 0 {
 			return empty, errors.New("unsupported OCI entry links, privilege metadata or extended headers")
 		}
@@ -151,7 +166,23 @@ func inspectLayerPolicy(ctx context.Context, input io.Reader, mediaType string, 
 		if seen[name] != 0 {
 			return empty, errors.New("duplicate OCI layer entry path")
 		}
-		if directory {
+		if isLink {
+			if acceptLinks == nil || (whiteout != nil && !deferTargets) || header.Size != 0 || implied[name] {
+				return empty, errors.New("unsupported OCI link entry")
+			}
+			link, err := parseLayerLink(name, header.Linkname, header.Typeflag)
+			if err != nil {
+				return empty, err
+			}
+			links = append(links, link)
+			seen[name] = 'f'
+			report.FileCount++
+			if link.symbolic {
+				report.SymlinkCount++
+			} else {
+				report.HardlinkCount++
+			}
+		} else if directory {
 			if header.Size != 0 {
 				return empty, errors.New("OCI directory contains payload")
 			}
@@ -173,6 +204,7 @@ func inspectLayerPolicy(ctx context.Context, input io.Reader, mediaType string, 
 				return empty, errors.New("regular file conflicts with nested paths")
 			}
 			seen[name] = 'f'
+			regular[name] = true
 			if header.Size > MaxLayerUnpackedBytes-report.UnpackedBytes {
 				return empty, errors.New("OCI layer exceeds total uncompressed size quota")
 			}
@@ -237,6 +269,16 @@ func inspectLayerPolicy(ctx context.Context, input io.Reader, mediaType string, 
 		n, err := compressedRemainder.Read(sentinel[:])
 		if n > 0 || err != io.EOF {
 			return empty, errors.New("trailing gzip members or compressed data unsupported")
+		}
+	}
+	for _, link := range links {
+		if !deferTargets && !regular[link.resolved] {
+			return empty, errors.New("OCI link target is not a same-layer regular file")
+		}
+	}
+	if acceptLinks != nil {
+		if err := acceptLinks(links); err != nil {
+			return empty, err
 		}
 	}
 	return report, nil

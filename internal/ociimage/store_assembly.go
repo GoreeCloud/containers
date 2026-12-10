@@ -146,7 +146,7 @@ func (s *Store) assembleManifest(ctx context.Context, digest string, size int64,
 		defer f.Close()
 		inputs = append(inputs, LayerInput{Reader: f, Media: d.MediaType, Digest: d.Digest, Size: d.Size, DiffID: ids[i]})
 	}
-	staged, e := stageLayers(ctx, inputs, parent, whiteouts)
+	staged, e := stageLayers(ctx, inputs, parent, whiteouts, false)
 	if e != nil {
 		return empty, e
 	}
