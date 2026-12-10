@@ -102,8 +102,8 @@ def trial(gc, work, mode, args, mib, payload_pin, pairs):
         require(p.returncode == 0 and len(p.stdout) <= 65536, "native benchmark stage failed")
         report = json.loads(p.stdout)
         stage = report["stage"] if mode == "stage-oci-archive-graph" else report
-        require(stage["finalTreeVerified"] is True and stage["executionAuthorized"] is False,
-                "benchmark result not verified")
+        require(stage["finalTreeVerified"] is True and stage["executionAuthorized"] is False and
+                stage["parentAdmissionVerified"] is True, "benchmark result not verified")
         require(stage["diskBacked"] == (mode != "stage-layer-graph"), "wrong staging mode")
         root = Path(stage["directory"])
         require(root.parent == output and set(output.iterdir()) == {root}, "unexpected stage or spool")
