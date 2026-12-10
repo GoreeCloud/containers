@@ -83,7 +83,7 @@ func TestLayerLinks(t *testing.T) {
 		{"middle traversal", []entry{file, {"bad", "lib/../lib/file", tar.TypeSymlink}}},
 		{"missing target", []entry{file, {"bad", "missing", tar.TypeSymlink}}},
 		{"self", []entry{{"bad", "bad", tar.TypeSymlink}}},
-		{"cycle", []entry{{"a", "b", tar.TypeSymlink}, {"b", "a", tar.TypeSymlink"}}},
+		{"cycle", []entry{{"a", "b", tar.TypeSymlink}, {"b", "a", tar.TypeSymlink}}},
 		{"chain", []entry{file, {"a", "lib/file", tar.TypeSymlink}, {"b", "a", tar.TypeLink}}},
 		{"directory", []entry{file, {"a", "lib", tar.TypeSymlink}}},
 		{"ancestor first", []entry{file, {"a", "lib/file", tar.TypeSymlink}, {"a/b", "", tar.TypeReg}}},
