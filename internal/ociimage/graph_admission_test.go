@@ -23,6 +23,9 @@ func TestGraphAdmissionAcrossProcesses(t *testing.T) {
 		t.Skip("nonroot staging required")
 	}
 	parent := t.TempDir()
+	if err := os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
 	info, err := os.Lstat(parent)
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +126,9 @@ func TestGraphAdmissionScopeAndCancellation(t *testing.T) {
 	one, two := t.TempDir(), t.TempDir()
 	open := func(name string) (*os.Root, os.FileInfo) {
 		t.Helper()
+		if err := os.Chmod(name, 0700); err != nil {
+			t.Fatal(err)
+		}
 		r, err := os.OpenRoot(name)
 		if err != nil {
 			t.Fatal(err)
