@@ -25,10 +25,10 @@ type ProtectionEvidence struct {
 }
 
 type ProtectionReport struct {
-	ReadOnly             bool
-	DeletionAuthorized   bool
-	ReviewEligible       bool
-	Blockers             []string
+	ReadOnly           bool
+	DeletionAuthorized bool
+	ReviewEligible     bool
+	Blockers           []string
 }
 
 // Protect evaluates explicit evidence only. ReviewEligible means that the
