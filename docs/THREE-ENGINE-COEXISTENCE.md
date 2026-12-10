@@ -1,10 +1,10 @@
 # Mandatory three-engine server coexistence
 
-Owner direction, December 9, 2026. This direction supersedes earlier plans to make Docker or Podman optional installations, to remove either engine after native acceptance, or to require incumbent-free general-purpose servers. Reconcile with authoritative OpenCloud documentation when accessible.
+Owner direction, December 9, 2026: three-engine coexistence is the mandatory transitional target, not the permanent architecture. The subsequent founder direction requires permanent native replacement of Docker and Podman after independent qualification. The OpenCloud Container Deployment Priority Policy section 7 was updated and verified by digest readback.
 
 ## Requirements
 
-Every authorized current and future GoreeCloud server shall have Docker, Podman and GoreeCloud Containers deployed in separately verified, supported configurations. Deployment does not require every engine to run a workload or expose a daemon or network listener. A missing, unverified or incompatible installation is an explicit provisioning blocker, not a silent exception. Dedicated isolated qualification environments may retain their exact native-only experimental test conditions; that test is not the general server admission policy.
+During transition, every authorized current and future GoreeCloud server shall have Docker, Podman and GoreeCloud Containers deployed in separately verified, supported configurations. Deployment does not require every engine to run a workload or expose a daemon or network listener. A missing, unverified or incompatible installation is an explicit provisioning blocker, not a silent exception. Dedicated isolated qualification environments may retain their exact native-only experimental test conditions; that test is not the general server admission policy.
 
 Proposed workload allocation (subject to workload compatibility and owner policy):
 - Docker: established Compose stacks and third-party workloads requiring Docker compatibility.
@@ -47,3 +47,7 @@ The prototype resource-registry preflight accepts a bounded UTF-8 JSON snapshot 
 The network claim audit accepts a bounded JSON envelope (schemaVersion 1, claims array of engine, protocol, address, port). Run `python3 -I -B scripts/engine-network-isolation-audit.py --audit` with private normalized single-host port claims on standard input. It compares TCP, UDP and SCTP independently, detects equal and wildcard bind overlap, normalizes IPv4-mapped IPv6, and conservatively flags IPv6 wildcard versus IPv4. It emits only counts and engine pairs, not addresses or ports. It does not bind, connect, scan, change firewall rules or inspect live engines. Claims must be independently collected and attributed; host network mode, socket reuse, namespaces, NAT, unmanaged listeners, IPv6-only settings and omitted engines remain separate checks. No detected conflict does not establish network isolation.
 
 Both scripts return 0 for passing synthetic tests (`--self-test`), 1 for a valid non-admitting report, and 2 for refused input. Neither grants deployment or deletion authority. The next integration must authenticate registry snapshots and verify complete local runtime observations before admission or retention enforcement.
+
+## Eventual native-only target
+
+Implement required Docker and Podman capabilities natively, including compatible OCI and Docker image formats, registries, builds, Compose-compatible orchestration, rootless/rootful operation, networking, persistent storage, health checks, restart/recovery and required CLI/API behavior. Use vetted dependencies without either incumbent as a runtime dependency. Benchmark equivalent workloads before claiming resource savings. Retire incumbent engines only after all workload dependencies are migrated or otherwise resolved, tested restore and rollback evidence is accepted, and owner-approved per-host decommissioning is complete. Qualified future servers may then be native-only. The transitional preflight is not a permanent requirement for such accepted hosts.
