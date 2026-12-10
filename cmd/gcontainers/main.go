@@ -441,6 +441,7 @@ Usage:
   gcontainers image materialize-docker-archive ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA PRIVATE_PARENT --experimental
   gcontainers image inspect-layer TAR_FILE tar|tar+gzip
   gcontainers image verify-layer-links ABS_FILE tar|tar+gzip SHA SIZE DIFFID
+  gcontainers image verify-layer-graph ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional five-argument layer groups]
   gcontainers image stage-layer-links ABS_FILE tar|tar+gzip SHA SIZE DIFFID PRIVATE_PARENT --experimental
   gcontainers image stage-layer ABS_FILE tar|tar+gzip sha256:HEX DESCRIPTOR_BYTES PRIVATE_PARENT --experimental
   gcontainers image verify-layer ABS_TAR_FILE tar|tar+gzip sha256:EXPECTED_64_HEX [DESCRIPTOR_BYTES]
@@ -731,6 +732,9 @@ func oci(args []string, w io.Writer) error {
 }
 
 func imageCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "verify-layer-graph" {
+		return imageVerifyLayerGraph(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "verify-layer-links" {
 		return imageLayerLinks(args[1:], out, false)
 	}
