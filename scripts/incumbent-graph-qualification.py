@@ -208,6 +208,14 @@ def main():
         root = Path(report["directory"])
         require(root.parent == parent, "native output outside fixture")
         native = snapshot_native(root)
+        disk = json.loads(run([str(gc), "image", "stage-layer-graph-disk", *args, str(parent), "--experimental"]))
+        require(disk["finalTreeVerified"] is True and disk["diskBacked"] is True and
+                disk["executionAuthorized"] is False, "disk graph failed")
+        disk_root = Path(disk["directory"])
+        require(disk_root.parent == parent and disk_root != root, "disk output outside fixture")
+        require(snapshot_native(disk_root) == native, "disk and memory graph mismatch")
+        require(set(parent.iterdir()) == {root, disk_root}, "unexpected named spool artifact")
+        print("native disk/memory differential PASS; no named spool", flush=True)
         failures = []
         for engine, base in (
             ("docker", ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock"]),
