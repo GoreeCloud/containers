@@ -33,7 +33,7 @@ func TestVerifyOCIArchive(t *testing.T) {
 	descriptor := func(media string, b []byte) ManifestDescriptor {
 		return ManifestDescriptor{media, dockerArchiveFixturePin(b), int64(len(b))}
 	}
-	fixture := func(badDiff, docker bool) ([]dockerArchiveFixtureEntry, string, string, string) {
+	fixture := func(badDiff, docker, implicit bool) ([]dockerArchiveFixtureEntry, string, string, string) {
 		t.Helper()
 		entries := []dockerArchiveFixtureEntry{{"oci-layout", []byte("{\"imageLayoutVersion\":\"1.0.0\"}")}}
 		put := func(media string, raw []byte) ManifestDescriptor {
@@ -60,7 +60,7 @@ func TestVerifyOCIArchive(t *testing.T) {
 				config.MediaType = dockerConfigMedia
 			}
 			manifest := map[string]any{"schemaVersion": 2, "mediaType": media, "config": config, "layers": []ManifestDescriptor{layerDescriptor}}
-			if arch == "arm64" {
+			if arch == "arm64" && implicit {
 				delete(manifest, "mediaType") // Podman OCI export omits this optional field.
 			}
 			m := put(media, encode(manifest))
@@ -71,7 +71,7 @@ func TestVerifyOCIArchive(t *testing.T) {
 		entries = append(entries, dockerArchiveFixtureEntry{"index.json", index}, dockerArchiveFixtureEntry{"manifest.json", []byte("[]")})
 		return entries, dockerArchiveFixturePin(index), pins[0], pins[1]
 	}
-	entries, index, amd, arm := fixture(false, true)
+	entries, index, amd, arm := fixture(false, true, true)
 	raw := dockerArchiveFixtureTar(t, entries)
 	run := func(data []byte, ip, mp, arch string) ([]byte, DockerArchiveReport, error) {
 		return VerifyOCIArchive(ctx, bytes.NewReader(data), dockerArchiveFixturePin(data), int64(len(data)), ip, mp, arch)
@@ -98,6 +98,11 @@ func TestVerifyOCIArchive(t *testing.T) {
 			t.Fatalf("gzip descriptor changed: %+v %v", m, err)
 		}
 	}
+	explicitEntries, explicitIndex, _, explicitARM := fixture(false, false, false)
+	explicitRaw := dockerArchiveFixtureTar(t, explicitEntries)
+	if _, r, err := run(explicitRaw, explicitIndex, explicitARM, "arm64"); err != nil || r.ManifestDigest != explicitARM {
+		t.Fatalf("explicit OCI manifest identity changed: %+v %v", r, err)
+	}
 	if _, _, err := run(raw, index, amd, "arm64"); err == nil {
 		t.Fatal("wrong platform accepted")
 	}
@@ -112,7 +117,7 @@ func TestVerifyOCIArchive(t *testing.T) {
 			t.Fatal("incorrect pin accepted")
 		}
 	}
-	badEntries, badIndex, badAMD, _ := fixture(true, false)
+	badEntries, badIndex, badAMD, _ := fixture(true, false, false)
 	if _, _, err := run(dockerArchiveFixtureTar(t, badEntries), badIndex, badAMD, "amd64"); err == nil {
 		t.Fatal("incorrect decoded DiffID accepted")
 	}
