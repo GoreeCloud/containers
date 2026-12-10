@@ -40,7 +40,7 @@ type graphNode struct {
 	size      int64
 	target    string
 	rawTarget string
-	payload   []byte
+	payload   graphPayload
 }
 
 type graphEntry struct {
@@ -64,7 +64,34 @@ func VerifyLayerGraph(ctx context.Context, layers []LayerInput) (LayerGraphRepor
 // bound includes obsolete file payloads and is checked before allocating.
 const maxGraphCaptureBytes int64 = 32 << 20
 
+type graphPayload struct {
+	data   []byte
+	offset int64
+	digest [32]byte
+}
+
+type graphCapture func(int64, io.Reader) (graphPayload, error)
+
 func buildLayerGraph(ctx context.Context, layers []LayerInput, capture bool, complete func(map[string]graphNode) error) (LayerGraphReport, error) {
+	var save graphCapture
+	var captured int64
+	if capture {
+		save = func(length int64, r io.Reader) (graphPayload, error) {
+			if length < 0 || length > maxGraphCaptureBytes-captured {
+				return graphPayload{}, errors.New("graph staging memory bound exceeded")
+			}
+			captured += length
+			data := make([]byte, int(length))
+			if _, err := io.ReadFull(r, data); err != nil {
+				return graphPayload{}, err
+			}
+			return graphPayload{data: data, digest: sha256.Sum256(data)}, nil
+		}
+	}
+	return buildLayerGraphCaptured(ctx, layers, save, complete)
+}
+
+func buildLayerGraphCaptured(ctx context.Context, layers []LayerInput, save graphCapture, complete func(map[string]graphNode) error) (LayerGraphReport, error) {
 	var empty LayerGraphReport
 	if ctx == nil || len(layers) == 0 || len(layers) > 8 {
 		return empty, errors.New("one to eight pinned graph layers required")
@@ -72,7 +99,7 @@ func buildLayerGraph(ctx context.Context, layers []LayerInput, capture bool, com
 	graph := map[string]graphNode{".": {kind: 'd'}}
 	result := LayerGraphReport{ReadOnly: true}
 	nextInode, totalEntries := 0, 0
-	var totalPayload, captured int64
+	var totalPayload int64
 	safeName := func(n string) bool {
 		return validLayerName(n) && len(n) <= 255 && utf8.ValidString(n) && strings.IndexFunc(n, unicode.IsControl) < 0
 	}
@@ -126,15 +153,12 @@ func buildLayerGraph(ctx context.Context, layers []LayerInput, capture bool, com
 			node := graphNode{kind: 'd'}
 			if !dir {
 				node = graphNode{kind: 'f', size: length}
-				if capture {
-					if length > maxGraphCaptureBytes-captured {
-						return errors.New("graph staging memory bound exceeded")
-					}
-					captured += length
-					node.payload = make([]byte, int(length))
-					if _, err := io.ReadFull(r, node.payload); err != nil {
+				if save != nil {
+					payload, err := save(length, r)
+					if err != nil {
 						return err
 					}
+					node.payload = payload
 				} else if _, err := io.CopyN(io.Discard, r, length); err != nil {
 					return err
 				}
