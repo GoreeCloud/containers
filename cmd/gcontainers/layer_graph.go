@@ -11,6 +11,17 @@ import (
 )
 
 func imageVerifyLayerGraph(args []string, out io.Writer) error {
+	return imageLayerGraph(args, out, "", false)
+}
+
+func imageStageLayerGraph(args []string, out io.Writer) error {
+	if len(args) < 7 || args[len(args)-1] != "--experimental" {
+		return errors.New("usage: image stage-layer-graph ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional layer groups] PRIVATE_PARENT --experimental")
+	}
+	return imageLayerGraph(args[:len(args)-2], out, args[len(args)-2], true)
+}
+
+func imageLayerGraph(args []string, out io.Writer, parent string, stage bool) error {
 	if len(args) == 0 || len(args)%5 != 0 || len(args)/5 > 8 {
 		return errors.New("usage: image verify-layer-graph ABS_FILE tar|tar+gzip SHA SIZE DIFFID [additional five-argument layer groups]")
 	}
@@ -27,15 +38,19 @@ func imageVerifyLayerGraph(args []string, out io.Writer) error {
 		layers[i].Digest = args[5*i+2]
 		layers[i].DiffID = args[5*i+4]
 	}
-	var report ociimage.LayerGraphReport
+	var report any
 	// Nest bounded source scopes, keeping every descriptor open until the
-	// graph has completed. Suppress inner output and publish only after
+	// graph operation has completed. Suppress inner output and publish only after
 	// every source's existing revision and path checks succeed.
 	var open func(context.Context, int) error
 	open = func(ctx context.Context, i int) error {
 		if i == len(layers) {
 			var err error
-			report, err = ociimage.VerifyLayerGraph(ctx, layers)
+			if stage {
+				report, err = ociimage.StageLayerGraph(ctx, layers, parent)
+			} else {
+				report, err = ociimage.VerifyLayerGraph(ctx, layers)
+			}
 			return err
 		}
 		return withArchiveSource(args[5*i], args[5*i+3], io.Discard, func(local context.Context, f *os.File, size int64) (any, error) {
