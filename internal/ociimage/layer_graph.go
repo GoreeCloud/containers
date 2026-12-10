@@ -35,10 +35,12 @@ type LayerGraphReport struct {
 }
 
 type graphNode struct {
-	kind   byte
-	inode  int
-	size   int64
-	target string
+	kind      byte
+	inode     int
+	size      int64
+	target    string
+	rawTarget string
+	payload   []byte
 }
 
 type graphEntry struct {
@@ -55,6 +57,14 @@ type graphEntry struct {
 // refused. Directory type changes need a whiteout. Symlinks must resolve
 // directly to a regular file at every layer boundary, without chains.
 func VerifyLayerGraph(ctx context.Context, layers []LayerInput) (LayerGraphReport, error) {
+	return buildLayerGraph(ctx, layers, false, nil)
+}
+
+// Capture is private to final-tree staging. The smaller cumulative memory
+// bound includes obsolete file payloads and is checked before allocating.
+const maxGraphCaptureBytes int64 = 32 << 20
+
+func buildLayerGraph(ctx context.Context, layers []LayerInput, capture bool, complete func(map[string]graphNode) error) (LayerGraphReport, error) {
 	var empty LayerGraphReport
 	if ctx == nil || len(layers) == 0 || len(layers) > 8 {
 		return empty, errors.New("one to eight pinned graph layers required")
@@ -62,7 +72,7 @@ func VerifyLayerGraph(ctx context.Context, layers []LayerInput) (LayerGraphRepor
 	graph := map[string]graphNode{".": {kind: 'd'}}
 	result := LayerGraphReport{ReadOnly: true}
 	nextInode, totalEntries := 0, 0
-	var totalPayload int64
+	var totalPayload, captured int64
 	safeName := func(n string) bool {
 		return validLayerName(n) && len(n) <= 255 && utf8.ValidString(n) && strings.IndexFunc(n, unicode.IsControl) < 0
 	}
@@ -116,7 +126,16 @@ func VerifyLayerGraph(ctx context.Context, layers []LayerInput) (LayerGraphRepor
 			node := graphNode{kind: 'd'}
 			if !dir {
 				node = graphNode{kind: 'f', size: length}
-				if _, err := io.CopyN(io.Discard, r, length); err != nil {
+				if capture {
+					if length > maxGraphCaptureBytes-captured {
+						return errors.New("graph staging memory bound exceeded")
+					}
+					captured += length
+					node.payload = make([]byte, int(length))
+					if _, err := io.ReadFull(r, node.payload); err != nil {
+						return err
+					}
+				} else if _, err := io.CopyN(io.Discard, r, length); err != nil {
 					return err
 				}
 			}
@@ -203,7 +222,7 @@ func VerifyLayerGraph(ctx context.Context, layers []LayerInput) (LayerGraphRepor
 				return empty, errors.New("graph link destination collision or quota")
 			}
 			if link.symbolic {
-				graph[link.name] = graphNode{kind: 's', target: link.resolved}
+				graph[link.name] = graphNode{kind: 's', target: link.resolved, rawTarget: link.target}
 				continue
 			}
 			if err := checkAncestors(link.resolved); err != nil {
@@ -213,7 +232,7 @@ func VerifyLayerGraph(ctx context.Context, layers []LayerInput) (LayerGraphRepor
 			if !ok || target.kind != 'f' || replaced[link.resolved] {
 				return empty, errors.New("ambiguous or unsupported hardlink graph target")
 			}
-			graph[link.name] = graphNode{kind: 'h', inode: target.inode, size: target.size}
+			graph[link.name] = graphNode{kind: 'h', inode: target.inode, size: target.size, payload: target.payload}
 		}
 		for _, n := range graph {
 			if n.kind != 's' {
@@ -251,6 +270,11 @@ func VerifyLayerGraph(ctx context.Context, layers []LayerInput) (LayerGraphRepor
 	}
 	if err := ctx.Err(); err != nil {
 		return empty, err
+	}
+	if complete != nil {
+		if err := complete(graph); err != nil {
+			return empty, err
+		}
 	}
 	result.DescriptorPinsVerified = true
 	result.DiffIDsVerified = true
