@@ -58,8 +58,8 @@ func TestImageVerifyDockerArchiveCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report map[string]any
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report["DiffIDsVerified"] != true ||
-		report["ExecutionAuthorized"] != false || report["SourceProvenanceVerified"] != false ||
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report["diffIdsVerified"] != true ||
+		report["executionAuthorized"] != false || report["sourceProvenanceVerified"] != false ||
 		strings.Contains(out.String(), "private-fixture") {
 		t.Fatalf("unexpected archive report: %s %v", out.String(), err)
 	}
