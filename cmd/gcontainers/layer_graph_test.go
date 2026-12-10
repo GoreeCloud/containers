@@ -1,0 +1,75 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestImageVerifyLayerGraph(t *testing.T) {
+	dir := t.TempDir()
+	makeLayer := func(name, member, body, target string, kind byte) []string {
+		t.Helper()
+		var b bytes.Buffer
+		w := tar.NewWriter(&b)
+		h := &tar.Header{Name: member, Typeflag: kind, Linkname: target, Size: int64(len(body)), Mode: 0600, Format: tar.FormatUSTAR}
+		if err := w.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		source := filepath.Join(dir, name)
+		if err := os.WriteFile(source, b.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		pin := fmt.Sprintf("sha256:%x", sha256.Sum256(b.Bytes()))
+		return []string{source, "tar", pin, fmt.Sprint(b.Len()), pin}
+	}
+	lower := makeLayer("one.tar", "private-fixture", "abc", "", tar.TypeReg)
+	upper := makeLayer("two.tar", "alias", "", "private-fixture", tar.TypeLink)
+	args := append([]string{"image", "verify-layer-graph"}, lower...)
+	args = append(args, upper...)
+	var out bytes.Buffer
+	if err := run(args, &out); err != nil {
+		t.Fatal(err)
+	}
+	var report map[string]any
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report["readOnly"] != true ||
+		report["diffIdsVerified"] != true || report["executionAuthorized"] != false ||
+		report["uniqueFileIdentities"] != float64(1) || report["sharedFilePaths"] != float64(1) ||
+		report["logicalFileBytes"] != float64(6) || report["uniqueFileBytes"] != float64(3) ||
+		strings.Contains(out.String(), "private-fixture") {
+		t.Fatalf("unexpected graph report: %s %v", out.String(), err)
+	}
+	alias := filepath.Join(dir, "source-alias.tar")
+	if err := os.Symlink(upper[0], alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		index int
+		value string
+	}{
+		{7, alias}, {7, "relative.tar"}, {11, lower[2]}, {10, "01"},
+	} {
+		bad := append([]string(nil), args...)
+		bad[tc.index] = tc.value
+		out.Reset()
+		if err := run(bad, &out); err == nil || out.Len() != 0 {
+			t.Fatal("unsafe source or incorrect pin accepted")
+		}
+	}
+	out.Reset()
+	if err := run(args[:len(args)-1], &out); err == nil || out.Len() != 0 {
+		t.Fatal("incomplete layer group accepted")
+	}
+}
