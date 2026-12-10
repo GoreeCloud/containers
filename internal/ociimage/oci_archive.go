@@ -201,6 +201,25 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 			return nil, empty, err
 		}
 		normalizedPin = translation.NormalizedDigest
+	} else {
+		// OCI permits an omitted manifest mediaType. Accept only the exact
+		// three-field form under an already pinned OCI index descriptor;
+		// normalize to our existing explicit-media parser and retain both pins.
+		obj, err := decodeObject(raw)
+		if err != nil {
+			return nil, empty, err
+		}
+		if _, present := obj["mediaType"]; !present {
+			if len(obj) != 3 || obj["schemaVersion"] == nil || obj["config"] == nil || obj["layers"] == nil {
+				return nil, empty, errors.New("unsupported implicit OCI manifest fields")
+			}
+			obj["mediaType"] = json.RawMessage(`"` + MediaManifest + `"`)
+			raw, err = json.Marshal(obj)
+			if err != nil {
+				return nil, empty, err
+			}
+			normalizedPin = fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+		}
 	}
 	m, err := parsePinnedManifest(raw, normalizedPin, int64(len(raw)))
 	if err != nil || len(m.Layers) == 0 {
