@@ -59,6 +59,24 @@ func imageMaterializeOCIArchive(args []string, out io.Writer) error {
 	})
 }
 
+func imageStageDockerArchiveGraph(args []string, out io.Writer) error {
+	if len(args) != 6 || args[5] != "--experimental" {
+		return errors.New("usage: image stage-docker-archive-graph ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA PRIVATE_PARENT --experimental")
+	}
+	return withArchiveSource(args[0], args[2], out, func(ctx context.Context, f *os.File, size int64) (any, error) {
+		return ociimage.StageDockerArchiveGraphDisk(ctx, f, args[1], size, args[3], args[4])
+	})
+}
+
+func imageStageOCIArchiveGraph(args []string, out io.Writer) error {
+	if len(args) != 8 || args[7] != "--experimental" {
+		return errors.New("usage: image stage-oci-archive-graph ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH PRIVATE_PARENT --experimental")
+	}
+	return withArchiveSource(args[0], args[2], out, func(ctx context.Context, f *os.File, size int64) (any, error) {
+		return ociimage.StageOCIArchiveGraphDisk(ctx, f, args[1], size, args[3], args[4], args[5], args[6])
+	})
+}
+
 func withArchiveSource(source, sizeArg string, out io.Writer, operation func(context.Context, *os.File, int64) (any, error)) error {
 	size, err := strconv.ParseInt(sizeArg, 10, 64)
 	if err != nil || size <= 0 || size > 1<<30 || strconv.FormatInt(size, 10) != sizeArg {
