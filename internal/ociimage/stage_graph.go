@@ -20,6 +20,7 @@ type StagedGraph struct {
 	Graph               LayerGraphReport `json:"graph"`
 	FinalTreeVerified   bool             `json:"finalTreeVerified"`
 	ExecutionAuthorized bool             `json:"executionAuthorized"`
+	DiskBacked          bool             `json:"diskBacked"`
 }
 
 // StageLayerGraph builds only the final verified graph in a fresh private
@@ -28,6 +29,16 @@ type StagedGraph struct {
 // The parent and sources must remain owner-controlled; this is not a hostile
 // same-UID sandbox, runtime rootfs admission, or hard storage quota.
 func StageLayerGraph(ctx context.Context, layers []LayerInput, parent string) (StagedGraph, error) {
+	return stageLayerGraph(ctx, layers, parent, false)
+}
+
+// StageLayerGraphDisk uses an unlinked private spool on the destination
+// filesystem. All payload bytes remain provisional until layer pins verify.
+func StageLayerGraphDisk(ctx context.Context, layers []LayerInput, parent string) (StagedGraph, error) {
+	return stageLayerGraph(ctx, layers, parent, true)
+}
+
+func stageLayerGraph(ctx context.Context, layers []LayerInput, parent string, disk bool) (StagedGraph, error) {
 	var empty StagedGraph
 	if ctx == nil || os.Geteuid() == 0 || !filepath.IsAbs(parent) || filepath.Clean(parent) != parent {
 		return empty, errors.New("nonroot private absolute graph parent required")
@@ -59,8 +70,16 @@ func StageLayerGraph(ctx context.Context, layers []LayerInput, parent string) (S
 	if err := checkParent(); err != nil {
 		return empty, err
 	}
+	var spool *graphSpool
+	if disk {
+		spool, err = openGraphSpool(base)
+		if err != nil {
+			return empty, err
+		}
+		defer spool.file.Close()
+	}
 	var directory string
-	report, err := buildLayerGraph(ctx, layers, true, func(graph map[string]graphNode) error {
+	complete := func(graph map[string]graphNode) error {
 		if err := checkParent(); err != nil {
 			return err
 		}
@@ -82,7 +101,7 @@ func StageLayerGraph(ctx context.Context, layers []LayerInput, parent string) (S
 			return err
 		}
 		defer root.Close()
-		if err := assembleFinalGraph(ctx, root, info, graph); err != nil {
+		if err := assembleFinalGraph(ctx, root, info, graph, spool); err != nil {
 			return err
 		}
 		if err := checkParent(); err != nil {
@@ -93,17 +112,24 @@ func StageLayerGraph(ctx context.Context, layers []LayerInput, parent string) (S
 			return errors.New("graph output identity changed")
 		}
 		return exportSyncDir(base, ".")
-	})
+	}
+	var report LayerGraphReport
+	if disk {
+		report, err = buildLayerGraphCaptured(ctx, layers, spool.capture, complete)
+		err = errors.Join(err, spool.file.Close())
+	} else {
+		report, err = buildLayerGraph(ctx, layers, true, complete)
+	}
 	if err != nil {
 		if directory != "" {
 			return empty, errors.Join(err, errors.New("incomplete private graph requires review; no success report"))
 		}
 		return empty, err
 	}
-	return StagedGraph{Directory: directory, Graph: report, FinalTreeVerified: true}, nil
+	return StagedGraph{Directory: directory, Graph: report, FinalTreeVerified: true, DiskBacked: disk}, nil
 }
 
-func assembleFinalGraph(ctx context.Context, root *os.Root, stageInfo os.FileInfo, graph map[string]graphNode) error {
+func assembleFinalGraph(ctx context.Context, root *os.Root, stageInfo os.FileInfo, graph map[string]graphNode, spool *graphSpool) error {
 	rf, err := root.Open(".")
 	if err != nil {
 		return err
@@ -184,10 +210,19 @@ func assembleFinalGraph(ctx context.Context, root *os.Root, stageInfo os.FileInf
 			links = append(links, layerLink{name: n, resolved: canonical})
 			continue
 		}
-		if int64(len(node.payload)) != node.size {
-			return errors.New("missing verified graph payload")
+		var source io.Reader
+		if spool != nil {
+			if node.payload.offset < 0 || node.size < 0 || node.payload.offset > spool.used || node.size > spool.used-node.payload.offset {
+				return errors.New("missing verified spool payload")
+			}
+			source = io.NewSectionReader(spool.file, node.payload.offset, node.size)
+		} else {
+			if int64(len(node.payload.data)) != node.size {
+				return errors.New("missing verified graph payload")
+			}
+			source = bytes.NewReader(node.payload.data)
 		}
-		if err := writeStagedFile(root, files, n, node.size, bytes.NewReader(node.payload)); err != nil {
+		if err := writeStagedFile(root, files, n, node.size, &layerContextReader{ctx: ctx, reader: source}); err != nil {
 			return err
 		}
 		representatives[node.inode] = n
@@ -242,7 +277,7 @@ func assembleFinalGraph(ctx context.Context, root *os.Root, stageInfo os.FileInf
 				hash := sha256.New()
 				length, readErr := io.Copy(hash, io.LimitReader(&layerContextReader{ctx: ctx, reader: f}, node.size+1))
 				closeErr := f.Close()
-				expected := sha256.Sum256(node.payload)
+				expected := node.payload.digest
 				if statErr != nil || mountErr != nil || readErr != nil || closeErr != nil ||
 					id != mount || !os.SameFile(info, fd) || length != node.size || !bytes.Equal(expected[:], hash.Sum(nil)) {
 					return errors.New("final graph content or mount mismatch")
