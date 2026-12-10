@@ -30,6 +30,8 @@ type DockerArchiveReport struct {
 	DiffIDsVerified          bool   `json:"diffIdsVerified"`
 	SourceProvenanceVerified bool   `json:"sourceProvenanceVerified"`
 	ExecutionAuthorized      bool   `json:"executionAuthorized"`
+	WhiteoutPolicyEnabled    bool   `json:"whiteoutPolicyEnabled"`
+	WhiteoutMarkersVerified  int    `json:"whiteoutMarkersVerified"`
 }
 
 // VerifyDockerSaveArchive accepts an independently pinned uncompressed,
