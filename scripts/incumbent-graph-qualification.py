@@ -230,6 +230,28 @@ def main():
                 require(expected not in before_i, "fixture image already exists")
                 source = work / (engine + ".tar")
                 source.write_bytes(image)
+                kind, pins = helpers["inspect_archive"](source)
+                direct_parent = work / (engine + "-direct")
+                direct_parent.mkdir(mode=0o700)
+                direct_args = [str(gc), "image", "stage-" + kind + "-archive-graph",
+                               str(source), digest(image), str(len(image)), *pins, str(direct_parent)]
+                try:
+                    run(direct_args)
+                except RuntimeError:
+                    pass
+                else:
+                    raise RuntimeError("direct stage accepted missing opt-in")
+                direct = json.loads(run(direct_args + ["--experimental"]))
+                require(direct["archive"]["diffIdsVerified"] is True and
+                        direct["archive"]["configDigest"] == expected and
+                        direct["stage"]["finalTreeVerified"] is True and
+                        direct["stage"]["diskBacked"] is True and
+                        direct["stage"]["executionAuthorized"] is False, "direct archive stage failed")
+                direct_root = Path(direct["stage"]["directory"])
+                require(direct_root.parent == direct_parent and
+                        set(direct_parent.iterdir()) == {direct_root}, "unexpected direct stage artifact")
+                require(snapshot_native(direct_root) == native, "direct archive graph mismatch")
+                print(engine + " direct archive graph PASS; no intermediate layout or named spool", flush=True)
                 cid, loaded = None, False
                 try:
                     run(base + ["load", "-i", str(source)])
