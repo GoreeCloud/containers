@@ -23,6 +23,7 @@ type StagedGraph struct {
 	DiskBacked            bool             `json:"diskBacked"`
 	DiskPayloadLimitBytes int64            `json:"diskPayloadLimitBytes,omitempty"`
 	SpoolPayloadBytes     int64            `json:"spoolPayloadBytes,omitempty"`
+	ParentLockHeld        bool             `json:"parentLockHeld"`
 }
 
 // StageLayerGraph builds only the final verified graph in a fresh private
@@ -72,6 +73,14 @@ func stageLayerGraph(ctx context.Context, layers []LayerInput, parent string, di
 	if err := checkParent(); err != nil {
 		return empty, err
 	}
+	admission, err := acquireGraphAdmission(ctx, base, before)
+	if err != nil {
+		return empty, err
+	}
+	defer admission.Close()
+	if err := checkParent(); err != nil {
+		return empty, err
+	}
 	var spool *graphSpool
 	if disk {
 		spool, err = openGraphSpool(base)
@@ -89,6 +98,12 @@ func stageLayerGraph(ctx context.Context, layers []LayerInput, parent string, di
 			// Conservatively reserve every captured byte again, even
 			// when some payloads will not survive in the final tree.
 			if err := graphAvailable(spool.file, spool.used); err != nil {
+				return err
+			}
+		} else {
+			// The memory mode also writes a final tree. Its captured
+			// cumulative payload is bounded by maxGraphCaptureBytes.
+			if err := graphAvailable(admission, maxGraphCaptureBytes); err != nil {
 				return err
 			}
 		}
@@ -135,7 +150,7 @@ func stageLayerGraph(ctx context.Context, layers []LayerInput, parent string, di
 		}
 		return empty, err
 	}
-	result := StagedGraph{Directory: directory, Graph: report, FinalTreeVerified: true, DiskBacked: disk}
+	result := StagedGraph{Directory: directory, Graph: report, FinalTreeVerified: true, DiskBacked: disk, ParentLockHeld: true}
 	if spool != nil {
 		result.DiskPayloadLimitBytes = spool.limit
 		result.SpoolPayloadBytes = spool.used
