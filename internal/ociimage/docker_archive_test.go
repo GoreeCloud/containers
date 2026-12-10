@@ -83,9 +83,9 @@ func TestVerifyDockerSaveArchive(t *testing.T) {
 		t.Fatal("archive normalization was not deterministic")
 	}
 	for _, tc := range []struct {
-		name string
-		ids  []string
-		refs []string
+		name  string
+		ids   []string
+		refs  []string
 		extra []dockerArchiveFixtureEntry
 	}{
 		{"wrong DiffID", []string{d, "sha256:" + strings.Repeat("0", 64)}, []string{first, second}, nil},
