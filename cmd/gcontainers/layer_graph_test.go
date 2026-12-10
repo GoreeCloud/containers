@@ -92,6 +92,25 @@ func TestImageVerifyLayerGraph(t *testing.T) {
 		if !ok || filepath.Dir(path) != parent {
 			t.Fatal("unexpected private graph stage")
 		}
+		disk := append([]string(nil), stage...)
+		disk[1] = "stage-layer-graph-disk"
+		out.Reset()
+		if err := run(disk, &out); err == nil || out.Len() != 0 {
+			t.Fatal("disk stage accepted missing opt-in")
+		}
+		out.Reset()
+		if err := run(append(disk, "--experimental"), &out); err != nil {
+			t.Fatal(err)
+		}
+		report = nil
+		if err := json.Unmarshal(out.Bytes(), &report); err != nil || report["diskBacked"] != true ||
+			report["finalTreeVerified"] != true || report["executionAuthorized"] != false {
+			t.Fatalf("unexpected disk stage report: %s %v", out.String(), err)
+		}
+		path, ok = report["directory"].(string)
+		if !ok || filepath.Dir(path) != parent {
+			t.Fatal("unexpected disk stage location")
+		}
 		first, err := os.Lstat(filepath.Join(path, "private-fixture"))
 		if err != nil {
 			t.Fatal(err)
