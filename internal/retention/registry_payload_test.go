@@ -59,3 +59,30 @@ func TestVerifiedAssignments(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanSignedReview(t *testing.T) {
+	pub, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1800000000, 0)
+	s := SignedRegistry{Host: "host-a", Revision: 1, IssuedUnix: now.Unix() - 1,
+		ExpiryUnix: now.Unix() + 60,
+		Payload: []byte(`{"schemaVersion":1,"host":"host-a","assignments":[{"engine":"docker","store":"local","kind":"image","id":"sha256:abc","component":"app/api","role":"testing"}]}`)}
+	m, err := registryMessage(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Signature = ed25519.Sign(private, m)
+	trust := RegistryTrust{Host: s.Host, ExpectedRevision: 1, PublicKey: pub,
+		PublicKeySHA256: sha256.Sum256(pub), Now: now}
+	o := Object{"docker", "local", "image", "sha256:abc"}
+	observed := []Observation{{o, ""}}
+	r, err := PlanSignedReview(s, trust, sha256.Sum256(s.Payload), true, observed, nil)
+	if err != nil || r.Protected != 1 || r.ReviewEligible != 0 || r.DeletionAuthorized {
+		t.Fatalf("signature alone bypassed protection: %+v %v", r, err)
+	}
+	if _, err = PlanSignedReview(s, trust, [32]byte{}, true, observed, nil); err == nil {
+		t.Fatal("wrong payload pin accepted")
+	}
+}
