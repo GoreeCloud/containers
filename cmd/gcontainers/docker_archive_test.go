@@ -67,6 +67,35 @@ func TestImageVerifyDockerArchiveCLI(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatal("read-only verification produced files")
 	}
+	if os.Geteuid() != 0 {
+		parent := t.TempDir()
+		if err := os.Chmod(parent, 0700); err != nil {
+			t.Fatal(err)
+		}
+		materialize := append([]string(nil), args...)
+		materialize[1] = "materialize-docker-archive"
+		materialize = append(materialize, parent, "--experimental")
+		out.Reset()
+		if err := run(materialize[:len(materialize)-1], &out); err == nil {
+			t.Fatal("missing experimental opt-in accepted")
+		}
+		out.Reset()
+		if err := run(materialize, &out); err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil || result["diffIdsVerified"] != true ||
+			result["executionAuthorized"] != false || result["verifiedBlobs"] != float64(3) {
+			t.Fatalf("unexpected materialization result: %s %v", out.String(), err)
+		}
+		path, ok := result["directory"].(string)
+		if !ok || filepath.Dir(path) != parent {
+			t.Fatal("unexpected private layout location")
+		}
+		if _, err := os.Stat(filepath.Join(path, "index.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	alias := filepath.Join(dir, "alias.tar")
 	if err := os.Symlink(source, alias); err != nil {
 		t.Fatal(err)
