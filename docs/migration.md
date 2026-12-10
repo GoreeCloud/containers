@@ -1,6 +1,6 @@
 # Workload migration between container engines (planning only)
 
-Owner direction (December 9, 2026): Docker, Podman and GoreeCloud Containers are mandatory coexisting installations on all authorized current and future GoreeCloud servers. See [the coexistence standard](THREE-ENGINE-COEXISTENCE.md). This supersedes earlier optional-engine installation and replacement plans. The native engine remains independent of Docker and Podman as transitive runtime dependencies. Prefer verified first-party capabilities where appropriate, and preserve healthy workloads until a specific migration is independently qualified and authorized. No engine removal is implied by migration.
+Owner direction (December 9, 2026): Docker, Podman and GoreeCloud Containers are mandatory coexisting installations on all authorized current and future GoreeCloud servers. See [the coexistence standard](THREE-ENGINE-COEXISTENCE.md). This is a transitional requirement. The subsequent owner direction requires eventual permanent replacement of Docker and Podman by native features and compatible image support, after independent qualification and owner acceptance. The native engine remains independent of Docker and Podman as transitive runtime dependencies. Prefer verified first-party capabilities where appropriate, and preserve healthy workloads until a specific migration is independently qualified and authorized. Individual migration does not imply engine removal; approved decommissioning after complete dependency elimination is the eventual target.
 
 1. Inventory *read-only* all workloads, OCI images, Compose files, bind mounts, named volumes, networks, secrets, ports, users, restart policies, and backup/restore ownership.
 2. Define a per-workload compatibility matrix, including Compose features and unsupported flags; refuse unknown directives rather than silently ignoring them.
@@ -9,7 +9,7 @@ Owner direction (December 9, 2026): Docker, Podman and GoreeCloud Containers are
 5. Rehearse real restore and rollback, then select individual low-risk canary workloads. Preserve the working incumbent and original data until accepted.
 6. Select the destination engine only for verified workloads. Record exact evidence, owner authorization for consequential cutovers, and remove obsolete configurations only after explicit decommissioning approval.
 
-**Infrastructure boundary:** Apply the authoritative host authorization and placement policy. Every authorized current and future server requires all three engines; unsupported or unqualified installation is a provisioning blocker. Do not deploy to decommissioned or unauthorized hosts. Dedicated isolated native-only qualification fixtures are not the general server standard.
+**Infrastructure boundary:** Apply the authoritative host authorization and placement policy. During transition every authorized current and future server requires all three engines; unsupported or unqualified installation is a provisioning blocker. Do not deploy to decommissioned or unauthorized hosts. Dedicated isolated native-only qualification fixtures are not the general server standard.
 
 **Current state:** no Docker/Podman workload migrated, no legacy engine removed, no production service changed.
 
