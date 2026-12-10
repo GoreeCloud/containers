@@ -10,13 +10,47 @@ import (
 	"syscall"
 )
 
-// Reserve enough available blocks for a full spool and a full final tree,
-// plus 1 GiB for other workloads. This is advisory, not a disk reservation.
-const graphDiskReserve int64 = (1 << 30) + 2*MaxLayerUnpackedBytes
+// Keep 1 GiB for other workloads and 64 MiB for filesystem metadata and
+// allocation rounding. Capacity checks are advisory, not reservations.
+const graphDiskReserve int64 = (1 << 30) + (64 << 20)
+
+// graphCapacity caps available bytes before multiplying blocks, avoiding
+// overflow even for very large filesystems. Each payload byte is budgeted
+// twice (spool and final tree), without raising the absolute graph ceiling.
+func graphCapacity(blocks uint64, blockSize int64) (int64, error) {
+	if blockSize <= 0 {
+		return 0, errors.New("graph spool filesystem capacity unavailable")
+	}
+	const full = graphDiskReserve + 2*MaxLayerUnpackedBytes
+	if blocks >= uint64((full-1)/blockSize+1) {
+		return MaxLayerUnpackedBytes, nil
+	}
+	available := int64(blocks) * blockSize
+	if available <= graphDiskReserve {
+		return 0, errors.New("insufficient graph spool filesystem reserve")
+	}
+	return (available - graphDiskReserve) / 2, nil
+}
+
+func graphAvailable(f *os.File, required int64) error {
+	var fs syscall.Statfs_t
+	if err := syscall.Fstatfs(int(f.Fd()), &fs); err != nil || fs.Bsize <= 0 {
+		return errors.New("graph spool filesystem capacity unavailable")
+	}
+	if required < 0 || required > 2*MaxLayerUnpackedBytes {
+		return errors.New("invalid graph capacity request")
+	}
+	need := graphDiskReserve + required
+	if fs.Bavail < uint64((need-1)/int64(fs.Bsize)+1) {
+		return errors.New("insufficient graph spool filesystem reserve")
+	}
+	return nil
+}
 
 type graphSpool struct {
-	file *os.File
-	used int64
+	file  *os.File
+	used  int64
+	limit int64
 }
 
 func openGraphSpool(root *os.Root) (*graphSpool, error) {
@@ -29,7 +63,11 @@ func openGraphSpool(root *os.Root) (*graphSpool, error) {
 	if err := syscall.Fstatfs(int(parent.Fd()), &fs); err != nil || fs.Bsize <= 0 {
 		return nil, errors.New("graph spool filesystem capacity unavailable")
 	}
-	if fs.Bavail < uint64((graphDiskReserve-1)/int64(fs.Bsize)+1) {
+	limit, err := graphCapacity(fs.Bavail, int64(fs.Bsize))
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
 		return nil, errors.New("insufficient graph spool filesystem reserve")
 	}
 	mount, err := stagedMount(parent)
@@ -69,12 +107,20 @@ func openGraphSpool(root *os.Root) (*graphSpool, error) {
 		f.Close()
 		return nil, errors.New("graph spool still has a filesystem name")
 	}
-	return &graphSpool{file: f}, nil
+	return &graphSpool{file: f, limit: limit}, nil
 }
 
 func (s *graphSpool) capture(length int64, r io.Reader) (graphPayload, error) {
 	if length < 0 || s.used < 0 || s.used > MaxLayerUnpackedBytes || length > MaxLayerUnpackedBytes-s.used {
 		return graphPayload{}, errors.New("graph spool payload bound exceeded")
+	}
+	if s.used > s.limit || length > s.limit-s.used {
+		return graphPayload{}, errors.New("adaptive graph spool capacity exceeded")
+	}
+	// Already captured bytes occupy disk now. Budget the new bytes twice
+	// and all prior bytes once for possible final-tree representatives.
+	if err := graphAvailable(s.file, s.used+2*length); err != nil {
+		return graphPayload{}, err
 	}
 	h := sha256.New()
 	offset := s.used
