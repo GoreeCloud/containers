@@ -28,6 +28,8 @@ jobs:
         run: python3 -I -B scripts/native-only-host-census.py --self-test
       - name: Test mandatory three-engine host preflight (inert fixtures)
         run: python3 -I -B scripts/three-engine-host-preflight.py --self-test
+      - name: Test cross-engine storage isolation census (inert fixtures)
+        run: python3 -I -B scripts/engine-storage-isolation-audit.py --self-test
       - name: Test race and coverage
         run: go test -race -cover ./...
       - name: Critical fail-closed admission regressions
