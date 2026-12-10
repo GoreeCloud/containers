@@ -16,11 +16,13 @@ import (
 )
 
 type StagedGraph struct {
-	Directory           string           `json:"directory"`
-	Graph               LayerGraphReport `json:"graph"`
-	FinalTreeVerified   bool             `json:"finalTreeVerified"`
-	ExecutionAuthorized bool             `json:"executionAuthorized"`
-	DiskBacked          bool             `json:"diskBacked"`
+	Directory             string           `json:"directory"`
+	Graph                 LayerGraphReport `json:"graph"`
+	FinalTreeVerified     bool             `json:"finalTreeVerified"`
+	ExecutionAuthorized   bool             `json:"executionAuthorized"`
+	DiskBacked            bool             `json:"diskBacked"`
+	DiskPayloadLimitBytes int64            `json:"diskPayloadLimitBytes,omitempty"`
+	SpoolPayloadBytes     int64            `json:"spoolPayloadBytes,omitempty"`
 }
 
 // StageLayerGraph builds only the final verified graph in a fresh private
@@ -83,6 +85,13 @@ func stageLayerGraph(ctx context.Context, layers []LayerInput, parent string, di
 		if err := checkParent(); err != nil {
 			return err
 		}
+		if spool != nil {
+			// Conservatively reserve every captured byte again, even
+			// when some payloads will not survive in the final tree.
+			if err := graphAvailable(spool.file, spool.used); err != nil {
+				return err
+			}
+		}
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return err
@@ -126,7 +135,12 @@ func stageLayerGraph(ctx context.Context, layers []LayerInput, parent string, di
 		}
 		return empty, err
 	}
-	return StagedGraph{Directory: directory, Graph: report, FinalTreeVerified: true, DiskBacked: disk}, nil
+	result := StagedGraph{Directory: directory, Graph: report, FinalTreeVerified: true, DiskBacked: disk}
+	if spool != nil {
+		result.DiskPayloadLimitBytes = spool.limit
+		result.SpoolPayloadBytes = spool.used
+	}
+	return result, nil
 }
 
 func assembleFinalGraph(ctx context.Context, root *os.Root, stageInfo os.FileInfo, graph map[string]graphNode, spool *graphSpool) error {
