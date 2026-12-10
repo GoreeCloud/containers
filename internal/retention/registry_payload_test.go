@@ -68,7 +68,7 @@ func TestPlanSignedReview(t *testing.T) {
 	now := time.Unix(1800000000, 0)
 	s := SignedRegistry{Host: "host-a", Revision: 1, IssuedUnix: now.Unix() - 1,
 		ExpiryUnix: now.Unix() + 60,
-		Payload: []byte(`{"schemaVersion":1,"host":"host-a","assignments":[{"engine":"docker","store":"local","kind":"image","id":"sha256:abc","component":"app/api","role":"testing"}]}`)}
+		Payload:    []byte(`{"schemaVersion":1,"host":"host-a","assignments":[{"engine":"docker","store":"local","kind":"image","id":"sha256:abc","component":"app/api","role":"testing"}]}`)}
 	m, err := registryMessage(s)
 	if err != nil {
 		t.Fatal(err)
