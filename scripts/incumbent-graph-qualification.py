@@ -257,6 +257,28 @@ def main():
                     run(base + ["load", "-i", str(source)])
                     require(image_identity(base, ref) == expected, "loaded identity mismatch")
                     loaded = True
+                    saved = work / (engine + "-actual-save.tar")
+                    save = ["image", "save", "-o", str(saved)]
+                    if engine == "podman":
+                        save += ["--format", "oci-archive"]
+                    run(base + save + [ref])
+                    saved_kind, saved_pins = helpers["inspect_archive"](saved)
+                    saved_parent = work / (engine + "-actual-direct")
+                    saved_parent.mkdir(mode=0o700)
+                    saved_report = json.loads(run([
+                        str(gc), "image", "stage-" + saved_kind + "-archive-graph",
+                        str(saved), digest(saved.read_bytes()), str(saved.stat().st_size),
+                        *saved_pins, str(saved_parent), "--experimental"]))
+                    require(saved_report["archive"]["diffIdsVerified"] is True and
+                            saved_report["stage"]["finalTreeVerified"] is True and
+                            saved_report["stage"]["diskBacked"] is True and
+                            saved_report["stage"]["executionAuthorized"] is False,
+                            "actual saved archive not verified")
+                    saved_root = Path(saved_report["stage"]["directory"])
+                    require(saved_root.parent == saved_parent and
+                            set(saved_parent.iterdir()) == {saved_root}, "unexpected saved stage artifact")
+                    require(snapshot_native(saved_root) == native, "actual saved archive graph mismatch")
+                    print(engine + " actual multi-layer save direct graph PASS; format=" + saved_kind, flush=True)
                     name = "gc-graph-" + nonce
                     cid = run(base + ["create", "--pull=never", "--name", name, "--network=none",
                                       "--read-only", ref]).decode("ascii").strip()
