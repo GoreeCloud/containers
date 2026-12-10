@@ -35,6 +35,11 @@ type DockerArchiveReport struct {
 // the outer digest and inner layer verification in one pass, without
 // extracting, writing to CAS, running an engine or trusting image tags.
 func VerifyDockerSaveArchive(ctx context.Context, input io.Reader, archivePin string, size int64, configPin string) ([]byte, DockerArchiveReport, error) {
+	return verifyDockerSaveArchive(ctx, input, archivePin, size, configPin, nil)
+}
+
+// offsets is private per-call state, usable only after successful verification.
+func verifyDockerSaveArchive(ctx context.Context, input io.Reader, archivePin string, size int64, configPin string, offsets map[string]int64) ([]byte, DockerArchiveReport, error) {
 	var empty DockerArchiveReport
 	if ctx == nil || input == nil || size <= 0 || size > maxTotalBytes ||
 		!digestPattern.MatchString(archivePin) || !digestPattern.MatchString(configPin) {
@@ -88,17 +93,22 @@ func VerifyDockerSaveArchive(ctx context.Context, input io.Reader, archivePin st
 			if entry.Size <= 0 || entry.Size > MaxLayerCompressedBytes || len(layers) >= 8 {
 				return nil, empty, errors.New("Docker layer exceeds preview bound")
 			}
+			offset := stream.readBytes
 			lh := sha256.New()
 			checked := &trackedLayerReader{input: tr, hash: lh}
 			if _, err = InspectLayer(ctx, checked, MediaLayer); err != nil || checked.bytes != entry.Size {
 				return nil, empty, errors.New("Docker layer outside supported raw tar subset")
 			}
 			layers[name] = ManifestDescriptor{MediaLayer, fmt.Sprintf("sha256:%x", lh.Sum(nil)), entry.Size}
+			if offsets != nil {
+				offsets[layers[name].Digest] = offset
+			}
 		case name == "manifest.json" || name == configName || name == "repositories" ||
 			(dockerArchiveID.MatchString(parent) && (base == "json" || base == "VERSION")):
 			if entry.Size <= 0 || entry.Size > maxMetadataBytes {
 				return nil, empty, errors.New("Docker archive metadata exceeds bound")
 			}
+			offset := stream.readBytes
 			raw, err := io.ReadAll(io.LimitReader(tr, entry.Size+1))
 			if err != nil || int64(len(raw)) != entry.Size || !utf8.Valid(raw) {
 				return nil, empty, errors.New("invalid Docker archive metadata")
@@ -108,6 +118,9 @@ func VerifyDockerSaveArchive(ctx context.Context, input io.Reader, archivePin st
 				manifest = raw
 			case configName:
 				config = raw
+				if offsets != nil {
+					offsets[configPin] = offset
+				}
 			case "repositories":
 				if _, err := decodeObject(raw); err != nil {
 					return nil, empty, errors.New("invalid legacy repositories metadata")
