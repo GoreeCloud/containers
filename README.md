@@ -2,7 +2,7 @@
 
 **An experimental, GoreeCloud-owned Linux container engine and management platform.**
 
-GoreeCloud Containers is the first-party native container engine and management platform. Under owner direction of December 9, 2026, Docker, Podman and GoreeCloud Containers are mandatory coexisting installations on every authorized current and future GoreeCloud server. The native engine does not require Docker or Podman as transitive runtime dependencies.
+GoreeCloud Containers is the first-party native container engine and management platform. Under owner direction of December 9, 2026, Docker, Podman and GoreeCloud Containers are the mandatory transitional installation target on authorized servers. GoreeCloud Containers shall eventually and permanently replace both incumbents through independently qualified native feature parity and direct compatible image use. The native engine does not require Docker or Podman as transitive runtime dependencies.
 
 > **Status: 0.1.0-dev / experimental foundation. Not production-ready.** A restricted rootless OCI lifecycle, private content store, digest-pinned HTTPS manifest/blob retrieval with verified cache reuse and inert ordered layer assembly, restricted separately pinned static executable bundle preparation, private volume backup/restore and quiesced content fingerprinting, explicitly scoped bearer-file retrieval, local read-only API and native Flutter Linux dashboard are implemented. General executable OCI image preparation/build, automatic registry authentication exchange and tag resolution, volume mounting, networking, daemon, Compose execution, graphical workload mutations, remote control and cluster orchestration are not implemented. Do not migrate production containers.
 
@@ -10,7 +10,7 @@ The published v0.1.0 scoped Stable release is limited to qualified owner-local, 
 
 ## Ecosystem deployment policy (owner direction, December 9, 2026)
 
-Use the [three-engine coexistence standard](docs/THREE-ENGINE-COEXISTENCE.md). Choose an engine explicitly per workload according to verified functionality, security, isolation and recovery. Prefer qualified first-party capabilities when appropriate without treating Docker or Podman as disposable installations. Retain healthy established stacks unless a separately verified migration is authorized. The earlier native-only general-server direction is superseded; dedicated native-only qualification fixtures remain valid for their exact experimental scope.
+Use the [three-engine coexistence standard](docs/THREE-ENGINE-COEXISTENCE.md). Choose an engine explicitly per workload according to verified functionality, security, isolation and recovery. Prefer qualified first-party capabilities when appropriate without treating Docker or Podman as disposable installations. Retain healthy established stacks unless a separately verified migration is authorized. Native-only is the eventual target after verified capability, migration, recovery, resource efficiency and owner acceptance gates. Until then, coexistence and incumbent protection remain in force. Dedicated native-only qualification fixtures remain valid only for their exact experimental scope.
 
 ## Implemented in this development branch
 
