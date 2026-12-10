@@ -35,8 +35,14 @@ func MaterializeDockerLayout(ctx context.Context, input io.ReaderAt, archivePin 
 // MaterializeOCIArchiveLayout selects a pinned image from a digest-addressed
 // tar and copies only the independently verified selected image graph.
 func MaterializeOCIArchiveLayout(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch, parent string) (DockerLayoutReport, error) {
+	return MaterializeOCIArchiveLayoutWithWhiteouts(ctx, input, archivePin, size, indexPin, manifestPin, arch, parent, false)
+}
+
+// MaterializeOCIArchiveLayoutWithWhiteouts preserves verified markers as
+// inert blob bytes. Only the separate opt-in assembler applies them.
+func MaterializeOCIArchiveLayoutWithWhiteouts(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch, parent string, whiteouts bool) (DockerLayoutReport, error) {
 	return materializeArchiveLayout(ctx, input, size, parent, func(offsets map[string]int64) ([]byte, DockerArchiveReport, error) {
-		return verifyOCIArchive(ctx, input, archivePin, size, indexPin, manifestPin, arch, offsets)
+		return verifyOCIArchive(ctx, input, archivePin, size, indexPin, manifestPin, arch, offsets, whiteouts)
 	})
 }
 
