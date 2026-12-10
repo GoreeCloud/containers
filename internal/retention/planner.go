@@ -118,3 +118,13 @@ func PlanReview(complete bool, observed []Observation, assignments []Assignment,
 	}
 	return r, nil
 }
+
+// PlanSignedReview binds the review to the exact independently pinned
+// signed registry snapshot. Runtime evidence remains a caller assertion.
+func PlanSignedReview(s SignedRegistry, trust RegistryTrust, expectedDigest [32]byte, complete bool, observed []Observation, evidence []ReviewEvidence) (PlanReport, error) {
+	assignments, err := VerifiedAssignments(s, trust, expectedDigest)
+	if err != nil {
+		return PlanReport{}, err
+	}
+	return PlanReview(complete, observed, assignments, evidence, trust.Now)
+}
