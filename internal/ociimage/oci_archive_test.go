@@ -59,7 +59,11 @@ func TestVerifyOCIArchive(t *testing.T) {
 				media, layerDescriptor = dockerManifestMedia, dockerLayer
 				config.MediaType = dockerConfigMedia
 			}
-			m := put(media, encode(map[string]any{"schemaVersion": 2, "mediaType": media, "config": config, "layers": []ManifestDescriptor{layerDescriptor}}))
+			manifest := map[string]any{"schemaVersion": 2, "mediaType": media, "config": config, "layers": []ManifestDescriptor{layerDescriptor}}
+			if arch == "arm64" {
+				delete(manifest, "mediaType") // Podman OCI export omits this optional field.
+			}
+			m := put(media, encode(manifest))
 			pins = append(pins, m.Digest)
 			children = append(children, map[string]any{"mediaType": m.MediaType, "digest": m.Digest, "size": m.Size, "platform": map[string]string{"os": "linux", "architecture": arch}})
 		}
@@ -86,8 +90,8 @@ func TestVerifyOCIArchive(t *testing.T) {
 			r.ExecutionAuthorized || r.SourceProvenanceVerified {
 			t.Fatalf("unexpected archive result: %+v %v", r, err)
 		}
-		if (tc.arch == "amd64") == (r.ManifestDigest == tc.pin) {
-			t.Fatal("source manifest identity not handled correctly")
+		if r.ManifestDigest == tc.pin {
+			t.Fatal("normalized manifest must retain distinct source identity")
 		}
 		m, err := parsePinnedManifest(b, r.ManifestDigest, r.ManifestSize)
 		if err != nil || len(m.Layers) != 1 || m.Layers[0] != descriptor(MediaLayerGzip, compressed.Bytes()) {
