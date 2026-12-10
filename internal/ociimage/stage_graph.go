@@ -16,14 +16,14 @@ import (
 )
 
 type StagedGraph struct {
-	Directory             string           `json:"directory"`
-	Graph                 LayerGraphReport `json:"graph"`
-	FinalTreeVerified     bool             `json:"finalTreeVerified"`
-	ExecutionAuthorized   bool             `json:"executionAuthorized"`
-	DiskBacked            bool             `json:"diskBacked"`
-	DiskPayloadLimitBytes int64            `json:"diskPayloadLimitBytes,omitempty"`
-	SpoolPayloadBytes     int64            `json:"spoolPayloadBytes,omitempty"`
-	ParentLockHeld        bool             `json:"parentLockHeld"`
+	Directory               string           `json:"directory"`
+	Graph                   LayerGraphReport `json:"graph"`
+	FinalTreeVerified       bool             `json:"finalTreeVerified"`
+	ExecutionAuthorized     bool             `json:"executionAuthorized"`
+	DiskBacked              bool             `json:"diskBacked"`
+	DiskPayloadLimitBytes   int64            `json:"diskPayloadLimitBytes,omitempty"`
+	SpoolPayloadBytes       int64            `json:"spoolPayloadBytes,omitempty"`
+	ParentAdmissionVerified bool             `json:"parentAdmissionVerified"`
 }
 
 // StageLayerGraph builds only the final verified graph in a fresh private
@@ -150,7 +150,7 @@ func stageLayerGraph(ctx context.Context, layers []LayerInput, parent string, di
 		}
 		return empty, err
 	}
-	result := StagedGraph{Directory: directory, Graph: report, FinalTreeVerified: true, DiskBacked: disk, ParentLockHeld: true}
+	result := StagedGraph{Directory: directory, Graph: report, FinalTreeVerified: true, DiskBacked: disk, ParentAdmissionVerified: true}
 	if spool != nil {
 		result.DiskPayloadLimitBytes = spool.limit
 		result.SpoolPayloadBytes = spool.used
