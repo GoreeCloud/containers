@@ -1,0 +1,9 @@
+# Application retention audit (experimental)
+
+Subordinate to OpenCloud governing documentation; synchronization pending because the owner keyring is locked. This is an isolated evaluator, not a runtime or cleanup feature.
+
+Per host and independently deployable component: one production image, two rollback images, one development image, one testing image; one production, one development and one testing container. Zero failed objects, stopped production containers and orphan containers is a target only, never authority to delete. Explicit exceptions are needed for scaling and deployment overlap.
+
+The evaluator accepts normalized single-host inventory across Docker, Podman and GoreeCloud stores. Distinguish physical copies from tags and rootless from rootful stores; do not count one store twice via adapters. Unknown ownership or role makes coverage incomplete; duplicate identities are rejected. Caller completeness is not proof. Findings are not deletion candidates. Shared-image ownership requires upstream reconciliation.
+
+Next: bounded engine adapters; application-wide aggregate and byte quotas; expiration (development 72h idle, test images 24h, test containers on completion); exceptions; read-only CLI/API; privacy-minimized UI and mandatory platform integrations; protected rollback/dependency checks; lock and revalidation before explicit deletion; synthetic and isolated pilot tests. Never delete persistent data or use global prune. No production rollout until qualification and documentation reconciliation. Extended storage archives require verified restoration and separate limits; no live engine-root relocation onto generic network mounts.
