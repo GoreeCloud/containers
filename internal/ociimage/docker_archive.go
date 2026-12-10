@@ -44,7 +44,14 @@ func VerifyDockerSaveArchive(ctx context.Context, input io.Reader, archivePin st
 
 // offsets is private per-call state, usable only after successful verification.
 func verifyDockerSaveArchive(ctx context.Context, input io.Reader, archivePin string, size int64, configPin string, offsets map[string]int64) ([]byte, DockerArchiveReport, error) {
+	return verifyDockerSaveArchiveGraph(ctx, input, archivePin, size, configPin, offsets, nil, nil)
+}
+
+func verifyDockerSaveArchiveGraph(ctx context.Context, input io.Reader, archivePin string, size int64, configPin string, offsets map[string]int64, sourceAt io.ReaderAt, graph archiveGraphStage) ([]byte, DockerArchiveReport, error) {
 	var empty DockerArchiveReport
+	if graph != nil && (sourceAt == nil || offsets == nil) {
+		return nil, empty, errors.New("graph source and offsets required")
+	}
 	if ctx == nil || input == nil || size <= 0 || size > maxTotalBytes ||
 		!digestPattern.MatchString(archivePin) || !digestPattern.MatchString(configPin) {
 		return nil, empty, errors.New("invalid Docker archive pin or bound")
@@ -100,7 +107,12 @@ func verifyDockerSaveArchive(ctx context.Context, input io.Reader, archivePin st
 			offset := stream.readBytes
 			lh := sha256.New()
 			checked := &trackedLayerReader{input: tr, hash: lh}
-			if _, err = InspectLayer(ctx, checked, MediaLayer); err != nil || checked.bytes != entry.Size {
+			if graph != nil {
+				_, err = io.Copy(io.Discard, checked)
+			} else {
+				_, err = InspectLayer(ctx, checked, MediaLayer)
+			}
+			if err != nil || checked.bytes != entry.Size {
 				return nil, empty, errors.New("Docker layer outside supported raw tar subset")
 			}
 			layers[name] = ManifestDescriptor{MediaLayer, fmt.Sprintf("sha256:%x", lh.Sum(nil)), entry.Size}
@@ -213,9 +225,29 @@ func verifyDockerSaveArchive(ctx context.Context, input io.Reader, archivePin st
 	if _, err := parsePinnedManifest(raw, pin, int64(len(raw))); err != nil {
 		return nil, empty, err
 	}
+	markerCount := 0
+	if graph != nil {
+		graphLayers := make([]LayerInput, 0, len(ordered))
+		for i, d := range ordered {
+			offset, ok := offsets[d.Digest]
+			if !ok || offset < 0 || offset > size || d.Size > size-offset {
+				return nil, empty, errors.New("Docker layer range outside source")
+			}
+			graphLayers = append(graphLayers, LayerInput{Reader: io.NewSectionReader(sourceAt, offset, d.Size), Media: d.MediaType, Digest: d.Digest, Size: d.Size, DiffID: ids[i]})
+		}
+		r, err := graph(graphLayers)
+		if err != nil {
+			return nil, empty, err
+		}
+		if !r.DescriptorPinsVerified || !r.DiffIDsVerified || r.Layers != len(graphLayers) || r.ExecutionAuthorized {
+			return nil, empty, errors.New("Docker archive graph verification incomplete")
+		}
+		markerCount = r.WhiteoutMarkers
+	}
 	return raw, DockerArchiveReport{
 		ArchiveDigest: archivePin, ConfigDigest: configPin, ManifestDigest: pin,
 		ManifestSize: int64(len(raw)), LayerCount: len(ordered), UniqueLayerCount: len(digests),
 		Architecture: arch, DiffIDsVerified: true,
+		WhiteoutPolicyEnabled: graph != nil, WhiteoutMarkersVerified: markerCount,
 	}, nil
 }
