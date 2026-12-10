@@ -48,18 +48,27 @@ type LayerInput struct {
 // Regular-file replacement is supported only within this fresh private tree.
 // Whiteouts, type changes and links remain prohibited; no executable rootfs.
 func StageLayers(ctx context.Context, layers []LayerInput, parent string) (report StagedLayer, err error) {
-	return stageLayers(ctx, layers, parent, false)
+	return stageLayers(ctx, layers, parent, false, false)
 }
 
 // StageLayersWithWhiteouts supports ordered OCI removal markers only for
 // seekable, digest-pinned input. It verifies each whole layer twice; all
 // effects are restricted to the newly allocated inert tree.
 func StageLayersWithWhiteouts(ctx context.Context, layers []LayerInput, parent string) (StagedLayer, error) {
-	return stageLayers(ctx, layers, parent, true)
+	return stageLayers(ctx, layers, parent, true, false)
 }
-func stageLayers(ctx context.Context, layers []LayerInput, parent string, whiteouts bool) (report StagedLayer, err error) {
+// StageLayerWithLinks materializes only a single pinned inert layer.
+// Links are created last, after all descriptor and DiffID checks pass.
+func StageLayerWithLinks(ctx context.Context, layer LayerInput, parent string) (StagedLayer, error) {
+	if !digestPattern.MatchString(layer.DiffID) {
+		return StagedLayer{}, errors.New("exact link layer DiffID required")
+	}
+	return stageLayers(ctx, []LayerInput{layer}, parent, false, true)
+}
 
-	if ctx == nil || len(layers) == 0 || len(layers) > 8 {
+func stageLayers(ctx context.Context, layers []LayerInput, parent string, whiteouts, allowLinks bool) (report StagedLayer, err error) {
+
+	if ctx == nil || len(layers) == 0 || len(layers) > 8 || (allowLinks && (whiteouts || len(layers) != 1)) {
 		return report, errors.New("one to eight layers required")
 	}
 	for _, l := range layers {
@@ -130,7 +139,7 @@ func stageLayers(ctx context.Context, layers []LayerInput, parent string, whiteo
 	dirs := map[string]bool{".": true}
 	dirIDs := map[string]os.FileInfo{".": stageInfo}
 	markerCount := 0
-	if whiteouts {
+	if whiteouts || allowLinks {
 		opened, e := root.Stat(".")
 		if e != nil || !os.SameFile(stageInfo, opened) {
 			return report, errors.New("staging root changed")
@@ -156,7 +165,7 @@ func stageLayers(ctx context.Context, layers []LayerInput, parent string, whiteo
 			return e
 		}
 		dirs[n] = true
-		if whiteouts {
+		if whiteouts || allowLinks {
 			info, e := root.Lstat(n)
 			if e != nil || privateStoreInfo(info) != nil {
 				return errors.New("unsafe staged directory")
@@ -166,6 +175,11 @@ func stageLayers(ctx context.Context, layers []LayerInput, parent string, whiteo
 		return nil
 	}
 	var aggregate LayerReport
+	var pendingLinks []layerLink
+	var linkCheck func([]layerLink) error
+	if allowLinks {
+		linkCheck = func(links []layerLink) error { pendingLinks = links; return nil }
+	}
 	var payload int64
 	for _, l := range layers {
 		var marker func(string) error
@@ -185,7 +199,7 @@ func stageLayers(ctx context.Context, layers []LayerInput, parent string, whiteo
 		}
 		tracked := &trackedLayerReader{input: l.Reader, hash: sha256.New()}
 		decoded := sha256.New()
-		layer, e := inspectLayerPolicy(ctx, tracked, l.Media, func(n string, dir bool, length int64, r io.Reader) error {
+		layer, e := inspectLayerLinkPolicy(ctx, tracked, l.Media, func(n string, dir bool, length int64, r io.Reader) error {
 			if dir {
 				if files[n] != nil {
 					return errors.New("layer type replacement unsupported")
@@ -207,7 +221,7 @@ func stageLayers(ctx context.Context, layers []LayerInput, parent string, whiteo
 			}
 			return writeStagedFile(root, files, n, length, r)
 
-		}, decoded, marker)
+		}, decoded, marker, linkCheck)
 		if e != nil {
 			return report, e
 		}
@@ -220,8 +234,23 @@ func stageLayers(ctx context.Context, layers []LayerInput, parent string, whiteo
 		aggregate.FileCount += layer.FileCount
 		aggregate.DirectoryCount += layer.DirectoryCount
 		aggregate.UnpackedBytes += layer.UnpackedBytes
+		aggregate.SymlinkCount += layer.SymlinkCount
+		aggregate.HardlinkCount += layer.HardlinkCount
 		if aggregate.FileCount+aggregate.DirectoryCount > MaxLayerEntries || len(files)+len(dirs) > MaxLayerEntries {
 			return report, errors.New("aggregate layer entry quota exceeded")
+		}
+	}
+	if allowLinks {
+		for _, link := range pendingLinks {
+			if e = mkdir(path.Dir(link.name)); e != nil {
+				return report, e
+			}
+		}
+		if len(files)+len(dirs)+len(pendingLinks) > MaxLayerEntries {
+			return report, errors.New("aggregate link entry quota exceeded")
+		}
+		if e = materializeLayerLinks(ctx, root, dirIDs, files, pendingLinks); e != nil {
+			return report, e
 		}
 	}
 	if e = ctx.Err(); e != nil {
