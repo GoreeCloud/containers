@@ -436,8 +436,8 @@ Usage:
   gcontainers image audit --store ABS_EXISTING_STORE_DIR
   gcontainers image verify OCI_LAYOUT_DIR
   gcontainers image verify-docker-archive ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA
-  gcontainers image verify-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH
-  gcontainers image materialize-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH PRIVATE_PARENT --experimental
+  gcontainers image verify-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH [--whiteouts]
+  gcontainers image materialize-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH PRIVATE_PARENT [--whiteouts] --experimental
   gcontainers image materialize-docker-archive ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA PRIVATE_PARENT --experimental
   gcontainers image inspect-layer TAR_FILE tar|tar+gzip
   gcontainers image stage-layer ABS_FILE tar|tar+gzip sha256:HEX DESCRIPTOR_BYTES PRIVATE_PARENT --experimental
