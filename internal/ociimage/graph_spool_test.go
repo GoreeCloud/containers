@@ -156,7 +156,7 @@ func TestGraphAdaptiveCapacity(t *testing.T) {
 		{uint64((graphDiskReserve + 64<<20) / 4096), 4096, 32 << 20, false},
 		{uint64((graphDiskReserve + 2*MaxLayerUnpackedBytes) / 4096), 4096, MaxLayerUnpackedBytes, false},
 		{^uint64(0), 4096, MaxLayerUnpackedBytes, false},
-		{^uint64(0), 1<<62, MaxLayerUnpackedBytes, false},
+		{^uint64(0), 1 << 62, MaxLayerUnpackedBytes, false},
 		{1, 0, 0, true},
 	} {
 		got, err := graphCapacity(tc.blocks, tc.block)
