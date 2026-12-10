@@ -2,25 +2,15 @@
 
 **An experimental, GoreeCloud-owned Linux container engine and management platform.**
 
-GoreeCloud Containers is being built as the eventual default containerization solution for the GoreeCloud ecosystem, with a design goal of permanently replacing Docker and Podman as the default management engines after independently verified stability. Docker, Docker Compose, and Podman remain optional, second-priority compatibility paths; none is required by the intended stable GoreeCloud Containers engine.
+GoreeCloud Containers is the first-party native container engine and management platform. Under owner direction of December 9, 2026, Docker, Podman and GoreeCloud Containers are mandatory coexisting installations on every authorized current and future GoreeCloud server. The native engine does not require Docker or Podman as transitive runtime dependencies.
 
 > **Status: 0.1.0-dev / experimental foundation. Not production-ready.** A restricted rootless OCI lifecycle, private content store, digest-pinned HTTPS manifest/blob retrieval with verified cache reuse and inert ordered layer assembly, restricted separately pinned static executable bundle preparation, private volume backup/restore and quiesced content fingerprinting, explicitly scoped bearer-file retrieval, local read-only API and native Flutter Linux dashboard are implemented. General executable OCI image preparation/build, automatic registry authentication exchange and tag resolution, volume mounting, networking, daemon, Compose execution, graphical workload mutations, remote control and cluster orchestration are not implemented. Do not migrate production containers.
 
-## Ecosystem deployment preference (founder direction, November 17, 2026)
+The published v0.1.0 scoped Stable release is limited to qualified owner-local, nonroot private staging on two admitted Linux amd64 hosts. See the official release envelope and exact qualification requirements; this does not establish general production readiness.
 
-For **eligible GoreeCloud applications, services, APIs and other deployable workloads**, prefer an **installed, independently validated GoreeCloud Containers** instance as the deployment target. GoreeCloud Containers is the *intended first-choice platform*, **not a currently proven production runtime**: no accepted production runtime or release is established.
+## Ecosystem deployment policy (owner direction, December 9, 2026)
 
-Selection order, subject to the workload's verified compatibility and requirements:
-
-1. **GoreeCloud Containers**, only when an appropriate version is installed, secure, supported, and independently accepted on the authorized target host.
-2. **Docker and Docker Compose**, as supported, portable deployment alternatives.
-3. **Podman and Podman Compose**, including rootless operation where suitable.
-4. **Kubernetes**, where orchestration, scale, or multi-host requirements justify it.
-5. **Other fit-for-purpose methods**, including systemd/native host services, VMs, and approved managed hosting for workloads that cannot or should not run in containers.
-
-This preference does **not** require a rewrite of an otherwise portable OCI image or Compose deployment, the removal of existing Docker/Podman/Kubernetes support, or a speculative migration of a healthy live workload. Preserve application data, stateful recovery, networking controls, least privilege, secrets handling, signed/provenanced images, operational verification, and a tested rollback path. Record the reason when GoreeCloud Containers cannot be selected; retain a functioning supported fallback until native production acceptance is complete. Apply specific host placement and interim website-hosting policies separately.
-
-This is a documented deployment **decision rule**, not evidence of an installation, benchmark, production acceptance, rollout, or completed integration. The canonical GoreeCloud governing instructions remain authoritative.
+Use the [three-engine coexistence standard](docs/THREE-ENGINE-COEXISTENCE.md). Choose an engine explicitly per workload according to verified functionality, security, isolation and recovery. Prefer qualified first-party capabilities when appropriate without treating Docker or Podman as disposable installations. Retain healthy established stacks unless a separately verified migration is authorized. The earlier native-only general-server direction is superseded; dedicated native-only qualification fixtures remain valid for their exact experimental scope.
 
 ## Implemented in this development branch
 
