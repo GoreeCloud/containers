@@ -26,7 +26,21 @@ type DockerLayoutReport struct {
 // as a destination path. The caller owns source lifetime/revision checks.
 // Source must be seekable and stable; the second pass rehashes every copied
 // blob. Failures retain incomplete private evidence, not a successful report.
-func MaterializeDockerLayout(ctx context.Context, input io.ReaderAt, archivePin string, size int64, configPin, parent string) (report DockerLayoutReport, err error) {
+func MaterializeDockerLayout(ctx context.Context, input io.ReaderAt, archivePin string, size int64, configPin, parent string) (DockerLayoutReport, error) {
+	return materializeArchiveLayout(ctx, input, size, parent, func(offsets map[string]int64) ([]byte, DockerArchiveReport, error) {
+		return verifyDockerSaveArchive(ctx, io.NewSectionReader(input, 0, size+1), archivePin, size, configPin, offsets)
+	})
+}
+
+// MaterializeOCIArchiveLayout selects a pinned image from a digest-addressed
+// tar and copies only the independently verified selected image graph.
+func MaterializeOCIArchiveLayout(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch, parent string) (DockerLayoutReport, error) {
+	return materializeArchiveLayout(ctx, input, size, parent, func(offsets map[string]int64) ([]byte, DockerArchiveReport, error) {
+		return verifyOCIArchive(ctx, input, archivePin, size, indexPin, manifestPin, arch, offsets)
+	})
+}
+
+func materializeArchiveLayout(ctx context.Context, input io.ReaderAt, size int64, parent string, verify func(map[string]int64) ([]byte, DockerArchiveReport, error)) (report DockerLayoutReport, err error) {
 	if ctx == nil || input == nil || size <= 0 || size > maxTotalBytes ||
 		os.Geteuid() == 0 || !filepath.IsAbs(parent) || filepath.Clean(parent) != parent {
 		return report, errors.New("bounded source and private nonroot parent required")
@@ -49,7 +63,7 @@ func MaterializeDockerLayout(ctx context.Context, input io.ReaderAt, archivePin 
 		return report, errors.New("layout parent changed")
 	}
 	offsets := map[string]int64{}
-	raw, archive, err := verifyDockerSaveArchive(ctx, io.NewSectionReader(input, 0, size+1), archivePin, size, configPin, offsets)
+	raw, archive, err := verify(offsets)
 	if err != nil {
 		return report, err
 	}
