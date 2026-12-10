@@ -13,8 +13,8 @@ import (
 // changedArchiveReader simulates source mutation between the full archive
 // verification pass and the descriptor-addressed copy pass.
 type changedArchiveReader struct {
-	data []byte
-	high int64
+	data    []byte
+	high    int64
 	changed bool
 }
 
@@ -24,7 +24,7 @@ func (r *changedArchiveReader) ReadAt(p []byte, off int64) (int, error) {
 	}
 	n, err := bytes.NewReader(r.data).ReadAt(p, off)
 	if off+int64(n) > r.high {
-		r.high = off+int64(n)
+		r.high = off + int64(n)
 	}
 	if r.changed && n > 0 {
 		p[0] ^= 0x01
