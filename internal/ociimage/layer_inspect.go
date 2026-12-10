@@ -48,6 +48,12 @@ func inspectLayerPolicy(ctx context.Context, input io.Reader, mediaType string, 
 }
 
 func inspectLayerLinkPolicy(ctx context.Context, input io.Reader, mediaType string, consume func(string, bool, int64, io.Reader) error, decodedHash hash.Hash, whiteout func(string) error, acceptLinks func([]layerLink) error) (LayerReport, error) {
+	return inspectLayerGraphPolicy(ctx, input, mediaType, consume, decodedHash, whiteout, acceptLinks, false)
+}
+
+// Deferred target validation is restricted to the read-only graph planner.
+// The existing staging and archive paths retain their strict profiles.
+func inspectLayerGraphPolicy(ctx context.Context, input io.Reader, mediaType string, consume func(string, bool, int64, io.Reader) error, decodedHash hash.Hash, whiteout func(string) error, acceptLinks func([]layerLink) error, deferTargets bool) (LayerReport, error) {
 
 	var empty LayerReport
 	if ctx == nil || input == nil {
@@ -161,7 +167,7 @@ func inspectLayerLinkPolicy(ctx context.Context, input io.Reader, mediaType stri
 			return empty, errors.New("duplicate OCI layer entry path")
 		}
 		if isLink {
-			if acceptLinks == nil || whiteout != nil || header.Size != 0 || implied[name] {
+			if acceptLinks == nil || (whiteout != nil && !deferTargets) || header.Size != 0 || implied[name] {
 				return empty, errors.New("unsupported OCI link entry")
 			}
 			link, err := parseLayerLink(name, header.Linkname, header.Typeflag)
@@ -266,7 +272,7 @@ func inspectLayerLinkPolicy(ctx context.Context, input io.Reader, mediaType stri
 		}
 	}
 	for _, link := range links {
-		if !regular[link.resolved] {
+		if !deferTargets && !regular[link.resolved] {
 			return empty, errors.New("OCI link target is not a same-layer regular file")
 		}
 	}
