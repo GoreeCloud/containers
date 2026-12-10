@@ -251,9 +251,9 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 	}
 	digests := map[string]bool{}
 	markerCount := 0
-	var marker func(string) error
+	var whiteoutMarkerCheck func(string) error
 	if whiteouts {
-		marker = func(name string) error {
+		whiteoutMarkerCheck = func(name string) error {
 			if _, err := parseWhiteout(name); err != nil {
 				return err
 			}
@@ -268,7 +268,7 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 		}
 		tracked := &trackedLayerReader{input: io.NewSectionReader(input, b.offset, b.size), hash: sha256.New()}
 		decoded := sha256.New()
-		_, err := inspectLayerPolicy(ctx, tracked, d.MediaType, nil, decoded, marker)
+		_, err := inspectLayerPolicy(ctx, tracked, d.MediaType, nil, decoded, whiteoutMarkerCheck)
 		if err != nil || tracked.bytes != d.Size || fmt.Sprintf("sha256:%x", tracked.hash.Sum(nil)) != d.Digest ||
 			fmt.Sprintf("sha256:%x", decoded.Sum(nil)) != ids[i] {
 			return nil, empty, errors.New("archive layer or DiffID verification failed")
