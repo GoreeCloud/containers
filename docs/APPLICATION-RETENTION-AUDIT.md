@@ -11,3 +11,7 @@ Next: bounded engine adapters; application-wide aggregate and byte quotas; expir
 ## Discovery reconciliation candidate
 
 `Discover` joins sanitized physical object observations to separately authenticated operator registry assignments. Runtime labels and tags are hints only, not authority. A canonical store must not be reported by multiple engine adapters. All observed containers (running or stopped) contribute image references; missing links, stale assignments and unresolved ownership mark coverage incomplete. An unreferenced count is not proof of safe reclamation. The function performs no engine calls and exposes no deletion list. Store identity, adapter completeness, role truth, shared ownership and live dependency verification remain upstream requirements. The discovery tests are synthetic; live engine adapter integration is not yet implemented.
+
+## Mandatory coexistence (December 9, 2026)
+
+Docker, Podman and GoreeCloud Containers are all required on every authorized server, current and future. See [three-engine coexistence](THREE-ENGINE-COEXISTENCE.md). Resource quotas apply to workload objects, never to engine installation count. Preserve independent engine stores, and report declared per-workload engine assignments and bounded exceptions. Cross-engine duplicate images may be necessary for compatibility, recovery or test work; neither an unreferenced image nor exceeding a quota authorizes removal. This evaluator does not establish host provisioning compliance.
