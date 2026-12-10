@@ -26,14 +26,42 @@ func imageMaterializeDockerArchive(args []string, out io.Writer) error {
 }
 
 func imageDockerArchive(args []string, out io.Writer, materialize bool) error {
-	if !materialize && len(args) != 4 {
+	if (!materialize && len(args) != 4) || (materialize && len(args) != 6) {
 		return errors.New("usage: image verify-docker-archive ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA")
 	}
-	size, err := strconv.ParseInt(args[2], 10, 64)
-	if err != nil || size <= 0 || size > 1<<30 || strconv.FormatInt(size, 10) != args[2] {
+	return withArchiveSource(args[0], args[2], out, func(ctx context.Context, f *os.File, size int64) (any, error) {
+		if materialize {
+			return ociimage.MaterializeDockerLayout(ctx, f, args[1], size, args[3], args[4])
+		}
+		_, report, err := ociimage.VerifyDockerSaveArchive(ctx, f, args[1], size, args[3])
+		return report, err
+	})
+}
+
+func imageVerifyOCIArchive(args []string, out io.Writer) error {
+	if len(args) != 6 {
+		return errors.New("usage: image verify-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH")
+	}
+	return withArchiveSource(args[0], args[2], out, func(ctx context.Context, f *os.File, size int64) (any, error) {
+		_, report, err := ociimage.VerifyOCIArchive(ctx, f, args[1], size, args[3], args[4], args[5])
+		return report, err
+	})
+}
+
+func imageMaterializeOCIArchive(args []string, out io.Writer) error {
+	if len(args) != 8 || args[7] != "--experimental" {
+		return errors.New("usage: image materialize-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH PRIVATE_PARENT --experimental")
+	}
+	return withArchiveSource(args[0], args[2], out, func(ctx context.Context, f *os.File, size int64) (any, error) {
+		return ociimage.MaterializeOCIArchiveLayout(ctx, f, args[1], size, args[3], args[4], args[5], args[6])
+	})
+}
+
+func withArchiveSource(source, sizeArg string, out io.Writer, operation func(context.Context, *os.File, int64) (any, error)) error {
+	size, err := strconv.ParseInt(sizeArg, 10, 64)
+	if err != nil || size <= 0 || size > 1<<30 || strconv.FormatInt(size, 10) != sizeArg {
 		return errors.New("canonical bounded archive size required")
 	}
-	source := args[0]
 	if !filepath.IsAbs(source) || filepath.Clean(source) != source {
 		return errors.New("clean absolute archive filename required")
 	}
@@ -66,12 +94,7 @@ func imageDockerArchive(args []string, out io.Writer, materialize bool) error {
 	defer f.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	var report any
-	if materialize {
-		report, err = ociimage.MaterializeDockerLayout(ctx, f, args[1], size, args[3], args[4])
-	} else {
-		_, report, err = ociimage.VerifyDockerSaveArchive(ctx, f, args[1], size, args[3])
-	}
+	report, err := operation(ctx, f, size)
 	if err != nil {
 		return err
 	}
