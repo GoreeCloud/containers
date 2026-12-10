@@ -1,6 +1,6 @@
 # Application retention audit (experimental)
 
-Subordinate to OpenCloud governing documentation; synchronization pending because the owner keyring is locked. This is an isolated evaluator, not a runtime or cleanup feature.
+Subordinate to OpenCloud governing documentation. The deployment priority policy section 7 was updated through scoped VPS MCP access; full retention-policy and CLI registry synchronization remain pending. This is an isolated evaluator, not a runtime or cleanup feature.
 
 Per host and independently deployable component: one production image, two rollback images, one development image, one testing image; one production, one development and one testing container. Zero failed objects, stopped production containers and orphan containers is a target only, never authority to delete. Explicit exceptions are needed for scaling and deployment overlap.
 
@@ -14,7 +14,7 @@ Next: bounded engine adapters; application-wide aggregate and byte quotas; expir
 
 ## Mandatory coexistence (December 9, 2026)
 
-Docker, Podman and GoreeCloud Containers are all required on every authorized server, current and future. See [three-engine coexistence](THREE-ENGINE-COEXISTENCE.md). Resource quotas apply to workload objects, never to engine installation count. Preserve independent engine stores, and report declared per-workload engine assignments and bounded exceptions. Cross-engine duplicate images may be necessary for compatibility, recovery or test work; neither an unreferenced image nor exceeding a quota authorizes removal. This evaluator does not establish host provisioning compliance.
+Docker, Podman and GoreeCloud Containers are required during transition on authorized servers. After verified native replacement and approved decommissioning, only the native engine is required under the eventual target. Retention safeguards apply before, during and after migration. See [three-engine coexistence](THREE-ENGINE-COEXISTENCE.md). Resource quotas apply to workload objects, never to engine installation count. Preserve independent engine stores, and report declared per-workload engine assignments and bounded exceptions. Cross-engine duplicate images may be necessary for compatibility, recovery or test work; neither an unreferenced image nor exceeding a quota authorizes removal. This evaluator does not establish host provisioning compliance.
 
 ## Protection review and signed registry envelope
 
