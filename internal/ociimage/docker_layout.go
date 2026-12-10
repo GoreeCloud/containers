@@ -14,10 +14,10 @@ import (
 )
 
 type DockerLayoutReport struct {
-	Directory   string `json:"directory"`
-	IndexDigest string `json:"indexDigest"`
-	VerifiedBlobs int `json:"verifiedBlobs"`
-	VerifiedBytes int64 `json:"verifiedBytes"`
+	Directory     string `json:"directory"`
+	IndexDigest   string `json:"indexDigest"`
+	VerifiedBlobs int    `json:"verifiedBlobs"`
+	VerifiedBytes int64  `json:"verifiedBytes"`
 	DockerArchiveReport
 }
 
