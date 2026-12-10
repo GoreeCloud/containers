@@ -57,6 +57,7 @@ func StageLayers(ctx context.Context, layers []LayerInput, parent string) (repor
 func StageLayersWithWhiteouts(ctx context.Context, layers []LayerInput, parent string) (StagedLayer, error) {
 	return stageLayers(ctx, layers, parent, true, false)
 }
+
 // StageLayerWithLinks materializes only a single pinned inert layer.
 // Links are created last, after all descriptor and DiffID checks pass.
 func StageLayerWithLinks(ctx context.Context, layer LayerInput, parent string) (StagedLayer, error) {
