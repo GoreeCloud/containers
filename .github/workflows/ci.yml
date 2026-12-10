@@ -21,7 +21,13 @@ jobs:
           go-version: "1.27.4"
           cache: false
       - name: Format
-        run: test -z "$(gofmt -l cmd internal)"
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then
+            printf 'Go formatting required:\n%s\n' "$unformatted"
+            gofmt -d cmd internal
+            exit 1
+          fi
       - name: Test privacy-minimized incumbent census (synthetic only)
         run: python3 -B scripts/test-docker-migration-census.py -v
       - name: Test native-only host census without incumbent engines
