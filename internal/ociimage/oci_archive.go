@@ -22,10 +22,16 @@ type archiveBlob struct {
 // The caller pins the entire archive, index and selected direct manifest.
 // All blob names are content hashes. Only the selected graph is interpreted.
 func VerifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch string) ([]byte, DockerArchiveReport, error) {
-	return verifyOCIArchive(ctx, input, archivePin, size, indexPin, manifestPin, arch, nil)
+	return VerifyOCIArchiveWithWhiteouts(ctx, input, archivePin, size, indexPin, manifestPin, arch, false)
 }
 
-func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch string, offsets map[string]int64) ([]byte, DockerArchiveReport, error) {
+// VerifyOCIArchiveWithWhiteouts optionally validates existing OCI whiteout
+// syntax without applying deletion to any filesystem.
+func VerifyOCIArchiveWithWhiteouts(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch string, whiteouts bool) ([]byte, DockerArchiveReport, error) {
+	return verifyOCIArchive(ctx, input, archivePin, size, indexPin, manifestPin, arch, nil, whiteouts)
+}
+
+func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch string, offsets map[string]int64, whiteouts bool) ([]byte, DockerArchiveReport, error) {
 	var empty DockerArchiveReport
 	if ctx == nil || input == nil || size <= 0 || size > maxTotalBytes ||
 		!digestPattern.MatchString(archivePin) || !digestPattern.MatchString(indexPin) ||
@@ -244,6 +250,17 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 		}
 	}
 	digests := map[string]bool{}
+	markerCount := 0
+	var marker func(string) error
+	if whiteouts {
+		marker = func(name string) error {
+			if _, err := parseWhiteout(name); err != nil {
+				return err
+			}
+			markerCount++
+			return nil
+		}
+	}
 	for i, d := range m.Layers {
 		b, ok := blobs[d.Digest]
 		if !ok || b.size != d.Size {
@@ -251,7 +268,7 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 		}
 		tracked := &trackedLayerReader{input: io.NewSectionReader(input, b.offset, b.size), hash: sha256.New()}
 		decoded := sha256.New()
-		_, err := inspectLayerDecoded(ctx, tracked, d.MediaType, nil, decoded)
+		_, err := inspectLayerPolicy(ctx, tracked, d.MediaType, nil, decoded, marker)
 		if err != nil || tracked.bytes != d.Size || fmt.Sprintf("sha256:%x", tracked.hash.Sum(nil)) != d.Digest ||
 			fmt.Sprintf("sha256:%x", decoded.Sum(nil)) != ids[i] {
 			return nil, empty, errors.New("archive layer or DiffID verification failed")
@@ -271,6 +288,7 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 		ArchiveDigest: archivePin, SourceIndexDigest: indexPin, SourceManifestDigest: manifestPin,
 		ConfigDigest: m.Config.Digest, ManifestDigest: normalizedPin, ManifestSize: int64(len(raw)),
 		LayerCount: len(m.Layers), UniqueLayerCount: len(digests), Architecture: arch, DiffIDsVerified: true,
+		WhiteoutPolicyEnabled: whiteouts, WhiteoutMarkersVerified: markerCount,
 	}, nil
 }
 
