@@ -16,10 +16,10 @@ import (
 )
 
 type StagedGraph struct {
-	Directory              string `json:"directory"`
-	Graph                  LayerGraphReport `json:"graph"`
-	FinalTreeVerified      bool `json:"finalTreeVerified"`
-	ExecutionAuthorized    bool `json:"executionAuthorized"`
+	Directory           string           `json:"directory"`
+	Graph               LayerGraphReport `json:"graph"`
+	FinalTreeVerified   bool             `json:"finalTreeVerified"`
+	ExecutionAuthorized bool             `json:"executionAuthorized"`
 }
 
 // StageLayerGraph builds only the final verified graph in a fresh private
