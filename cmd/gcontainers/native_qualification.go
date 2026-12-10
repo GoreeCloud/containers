@@ -55,6 +55,9 @@ func nativeGrammar(args []string) error {
 		return nil
 	}
 	n, ok := nativeCommands[action]
+	if action == "observe" && nativeObservationPreview {
+		n, ok = 4, true
+	}
 	if action == "stop" && len(args) == 6 && args[5] == "--observe" {
 		n = 6
 	}
@@ -299,6 +302,17 @@ func runNativeQualification(args []string, out io.Writer) error {
 			switch action {
 			case "status":
 				report, err = stack.ManageLocal(ctx, dir, pin, binary, false)
+			case "observe":
+				// Only the explicitly isolated development profile admits
+				// this action. Use exactly the native status checks and
+				// never encode a failed/partial report or original pin.
+				observed, statusErr := stack.ManageLocal(ctx, dir, pin, binary, false)
+				projection, projectionErr := projectNativeObservation(observed, pin, statusErr)
+				if projectionErr != nil {
+					return projectionErr
+				}
+				return json.NewEncoder(out).Encode(projection)
+
 			case "stop":
 				// Explicit observation does not change the stop authority.
 				if len(args) == 6 {

@@ -144,6 +144,8 @@ jobs:
         run: bash scripts/native-profile-smoke.sh
       - name: Final version native qualification entrypoint
         run: bash scripts/native-profile-smoke.sh final
+      - name: Inert native observation development profile regressions
+        run: go test -race -tags gc_native_observation_preview ./cmd/gcontainers -run '^TestNativeQualification'
       - name: Nonproduction native CLI smoke
         run: |
           set -euo pipefail
