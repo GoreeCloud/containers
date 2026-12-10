@@ -436,6 +436,7 @@ Usage:
   gcontainers image audit --store ABS_EXISTING_STORE_DIR
   gcontainers image verify OCI_LAYOUT_DIR
   gcontainers image verify-docker-archive ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA
+  gcontainers image materialize-docker-archive ABS_FILE ARCHIVE_SHA SIZE CONFIG_SHA PRIVATE_PARENT --experimental
   gcontainers image inspect-layer TAR_FILE tar|tar+gzip
   gcontainers image stage-layer ABS_FILE tar|tar+gzip sha256:HEX DESCRIPTOR_BYTES PRIVATE_PARENT --experimental
   gcontainers image verify-layer ABS_TAR_FILE tar|tar+gzip sha256:EXPECTED_64_HEX [DESCRIPTOR_BYTES]
@@ -726,6 +727,9 @@ func oci(args []string, w io.Writer) error {
 }
 
 func imageCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "materialize-docker-archive" {
+		return imageMaterializeDockerArchive(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "verify-docker-archive" {
 		return imageVerifyDockerArchive(args[1:], out)
 	}
