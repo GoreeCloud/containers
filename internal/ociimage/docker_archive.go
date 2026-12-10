@@ -19,6 +19,8 @@ var dockerArchiveID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // DockerArchiveReport contains only verified metadata, not an imported image.
 type DockerArchiveReport struct {
 	ArchiveDigest            string `json:"archiveDigest"`
+	SourceIndexDigest        string `json:"sourceIndexDigest,omitempty"`
+	SourceManifestDigest     string `json:"sourceManifestDigest,omitempty"`
 	ConfigDigest             string `json:"configDigest"`
 	ManifestDigest           string `json:"manifestDigest"`
 	ManifestSize             int64  `json:"manifestSize"`
