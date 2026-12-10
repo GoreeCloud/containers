@@ -39,21 +39,23 @@ func imageDockerArchive(args []string, out io.Writer, materialize bool) error {
 }
 
 func imageVerifyOCIArchive(args []string, out io.Writer) error {
-	if len(args) != 6 {
-		return errors.New("usage: image verify-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH")
+	whiteouts := len(args) == 7 && args[6] == "--whiteouts"
+	if len(args) != 6 && !whiteouts {
+		return errors.New("usage: image verify-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH [--whiteouts]")
 	}
 	return withArchiveSource(args[0], args[2], out, func(ctx context.Context, f *os.File, size int64) (any, error) {
-		_, report, err := ociimage.VerifyOCIArchive(ctx, f, args[1], size, args[3], args[4], args[5])
+		_, report, err := ociimage.VerifyOCIArchiveWithWhiteouts(ctx, f, args[1], size, args[3], args[4], args[5], whiteouts)
 		return report, err
 	})
 }
 
 func imageMaterializeOCIArchive(args []string, out io.Writer) error {
-	if len(args) != 8 || args[7] != "--experimental" {
-		return errors.New("usage: image materialize-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH PRIVATE_PARENT --experimental")
+	whiteouts := len(args) == 9 && args[7] == "--whiteouts" && args[8] == "--experimental"
+	if (len(args) != 8 || args[7] != "--experimental") && !whiteouts {
+		return errors.New("usage: image materialize-oci-archive ABS_FILE ARCHIVE_SHA SIZE INDEX_SHA MANIFEST_SHA ARCH PRIVATE_PARENT [--whiteouts] --experimental")
 	}
 	return withArchiveSource(args[0], args[2], out, func(ctx context.Context, f *os.File, size int64) (any, error) {
-		return ociimage.MaterializeOCIArchiveLayout(ctx, f, args[1], size, args[3], args[4], args[5], args[6])
+		return ociimage.MaterializeOCIArchiveLayoutWithWhiteouts(ctx, f, args[1], size, args[3], args[4], args[5], args[6], whiteouts)
 	})
 }
 
