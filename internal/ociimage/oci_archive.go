@@ -32,6 +32,12 @@ func VerifyOCIArchiveWithWhiteouts(ctx context.Context, input io.ReaderAt, archi
 }
 
 func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch string, offsets map[string]int64, whiteouts bool) ([]byte, DockerArchiveReport, error) {
+	return verifyOCIArchiveGraph(ctx, input, archivePin, size, indexPin, manifestPin, arch, offsets, whiteouts, nil)
+}
+
+// The graph callback is private and must verify all ordered layer inputs.
+// Existing verifier and materializer callers use the original strict policy.
+func verifyOCIArchiveGraph(ctx context.Context, input io.ReaderAt, archivePin string, size int64, indexPin, manifestPin, arch string, offsets map[string]int64, whiteouts bool, graph archiveGraphStage) ([]byte, DockerArchiveReport, error) {
 	var empty DockerArchiveReport
 	if ctx == nil || input == nil || size <= 0 || size > maxTotalBytes ||
 		!digestPattern.MatchString(archivePin) || !digestPattern.MatchString(indexPin) ||
@@ -250,6 +256,7 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 		}
 	}
 	digests := map[string]bool{}
+	var graphLayers []LayerInput
 	markerCount := 0
 	var whiteoutMarkerCheck func(string) error
 	if whiteouts {
@@ -266,6 +273,14 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 		if !ok || b.size != d.Size {
 			return nil, empty, errors.New("missing archive layer descriptor")
 		}
+		if graph != nil {
+			if b.offset < 0 || b.offset > size || b.size > size-b.offset {
+				return nil, empty, errors.New("archive layer range outside source")
+			}
+			graphLayers = append(graphLayers, LayerInput{Reader: io.NewSectionReader(input, b.offset, b.size), Media: d.MediaType, Digest: d.Digest, Size: d.Size, DiffID: ids[i]})
+			digests[d.Digest] = true
+			continue
+		}
 		tracked := &trackedLayerReader{input: io.NewSectionReader(input, b.offset, b.size), hash: sha256.New()}
 		decoded := sha256.New()
 		_, err := inspectLayerPolicy(ctx, tracked, d.MediaType, nil, decoded, whiteoutMarkerCheck)
@@ -280,6 +295,17 @@ func verifyOCIArchive(ctx context.Context, input io.ReaderAt, archivePin string,
 	}
 	if ctx.Err() != nil {
 		return nil, empty, ctx.Err()
+	}
+	if graph != nil {
+		r, err := graph(graphLayers)
+		if err != nil {
+			return nil, empty, err
+		}
+		if !r.DescriptorPinsVerified || !r.DiffIDsVerified || r.Layers != len(graphLayers) || r.ExecutionAuthorized {
+			return nil, empty, errors.New("archive graph verification incomplete")
+		}
+		markerCount = r.WhiteoutMarkers
+		whiteouts = true
 	}
 	if offsets != nil {
 		offsets[m.Config.Digest] = blobs[m.Config.Digest].offset
