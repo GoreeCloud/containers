@@ -26,6 +26,8 @@ jobs:
         run: python3 -B scripts/test-docker-migration-census.py -v
       - name: Test native-only host census without incumbent engines
         run: python3 -I -B scripts/native-only-host-census.py --self-test
+      - name: Test mandatory three-engine host preflight (inert fixtures)
+        run: python3 -I -B scripts/three-engine-host-preflight.py --self-test
       - name: Test race and coverage
         run: go test -race -cover ./...
       - name: Critical fail-closed admission regressions
