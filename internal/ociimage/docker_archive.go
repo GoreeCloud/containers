@@ -18,16 +18,16 @@ var dockerArchiveID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // DockerArchiveReport contains only verified metadata, not an imported image.
 type DockerArchiveReport struct {
-	ArchiveDigest            string
-	ConfigDigest             string
-	ManifestDigest           string
-	ManifestSize             int64
-	LayerCount               int
-	UniqueLayerCount         int
-	Architecture             string
-	DiffIDsVerified          bool
-	SourceProvenanceVerified bool
-	ExecutionAuthorized      bool
+	ArchiveDigest            string `json:"archiveDigest"`
+	ConfigDigest             string `json:"configDigest"`
+	ManifestDigest           string `json:"manifestDigest"`
+	ManifestSize             int64 `json:"manifestSize"`
+	LayerCount               int `json:"layerCount"`
+	UniqueLayerCount         int `json:"uniqueLayerCount"`
+	Architecture             string `json:"architecture"`
+	DiffIDsVerified          bool `json:"diffIdsVerified"`
+	SourceProvenanceVerified bool `json:"sourceProvenanceVerified"`
+	ExecutionAuthorized      bool `json:"executionAuthorized"`
 }
 
 // VerifyDockerSaveArchive accepts an independently pinned uncompressed,
