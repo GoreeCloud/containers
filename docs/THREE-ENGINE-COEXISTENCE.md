@@ -24,3 +24,10 @@ Verify authorized host, OS and architecture, free storage and RAM, package prove
 GoreeCloud Containers v0.1.0 is an owner-signed scoped Stable Linux amd64 CLI release, not general production readiness. Its release only authorizes qualified owner-local nonroot private staging on the two admitted hosts, with separately pinned runc 1.6.0. Follow its reviewed signed-envelope and installation procedure; no global install or automatic cutover is authorized. Future hosts require qualification before use.
 
 Integrate status and governance with GoreeCloud UI, Mesh, Identity, Open Sync Cloud, Wardveil and GoreeShield as their applicable capabilities mature. Preserve the authoritative OpenCloud roles, policy and CLI registry. No installation or mutation is performed by this document.
+
+
+## Read-only host presence preflight
+
+From a reviewed source checkout, run `python3 -I -B scripts/three-engine-host-preflight.py --self-test` for inert fixture tests, or `python3 -I -B scripts/three-engine-host-preflight.py --read-only` as the unprivileged host operator on Linux. The latter checks a bounded set of conventional executable locations, rejects symlink and writable-file candidates, and detects cross-engine same-inode aliases. It does not invoke an engine, start a service, change an installation, inspect private native staging directories, or emit local paths. A missing candidate means not observed in that limited scope, not proof of global absence. The report cannot detect distinct-file wrappers or establish release authenticity, engine identity, socket safety, storage isolation, workload health or recovery.
+
+The preflight returns 0 only for successful synthetic tests; live reports exit 1 because provisioning compliance remains unverified, and invalid/unavailable invocation exits 2. Do not treat executable presence as acceptance. The existing native-only census remains an isolated qualification fixture. Full admission requires independent signed-release and runtime evidence described above. CI runs the six synthetic regressions without executing real container engines.
