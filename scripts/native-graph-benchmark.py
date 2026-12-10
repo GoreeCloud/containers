@@ -34,30 +34,41 @@ def pin(b):
 
 
 def fixture(work, mib):
-    source = work / "layer.tar"
-    block = b"goreecloud-fixture" * 65536
-    block = block[:MIB]
+    count = 3 if mib == 240 else 1
+    per_layer = mib // count
+    require(per_layer * count == mib, "invalid fixture size")
+    block = (b"goreecloud-fixture" * 65536)[:MIB]
     payload = hashlib.sha256()
     with (work / "payload").open("xb") as f:
-        for _ in range(mib):
+        for _ in range(per_layer):
             f.write(block)
             payload.update(block)
-    with tarfile.open(source, "w", format=tarfile.USTAR_FORMAT) as t:
-        m = tarfile.TarInfo("fixture")
-        m.size, m.mode = mib*MIB, 0o600
-        with (work / "payload").open("rb") as f:
-            t.addfile(m, f)
-        m = tarfile.TarInfo("alias")
-        m.type, m.linkname, m.mode = tarfile.LNKTYPE, "fixture", 0o600
-        t.addfile(m)
+    raw_args, descriptors, paths, diff_ids, pairs = [], [], [], [], []
+    for i in range(count):
+        source = work / ("layer-" + str(i) + ".tar")
+        name, alias = "fixture-" + str(i), "alias-" + str(i)
+        with tarfile.open(source, "w", format=tarfile.USTAR_FORMAT) as t:
+            m = tarfile.TarInfo(name)
+            m.size, m.mode = per_layer*MIB, 0o600
+            with (work / "payload").open("rb") as f:
+                t.addfile(m, f)
+            m = tarfile.TarInfo(alias)
+            m.type, m.linkname, m.mode = tarfile.LNKTYPE, name, 0o600
+            t.addfile(m)
+        layer_pin = digest_file(source)
+        raw_args += [str(source), "tar", layer_pin, str(source.stat().st_size), layer_pin]
+        descriptors.append({"mediaType": "application/vnd.oci.image.layer.v1.tar",
+                            "digest": layer_pin, "size": source.stat().st_size})
+        paths.append(source)
+        diff_ids.append(layer_pin)
+        pairs.append((name, alias))
     (work / "payload").unlink()
-    layer_pin = digest_file(source)
     config = encode({"architecture": "amd64", "os": "linux",
-                     "rootfs": {"type": "layers", "diff_ids": [layer_pin]}})
+                     "rootfs": {"type": "layers", "diff_ids": diff_ids}})
     cp = pin(config)
     manifest = encode({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
                        "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": cp, "size": len(config)},
-                       "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": layer_pin, "size": source.stat().st_size}]})
+                       "layers": descriptors})
     mp = pin(manifest)
     index = encode({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
                     "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json",
@@ -69,16 +80,16 @@ def fixture(work, mib):
             m = tarfile.TarInfo(name)
             m.size, m.mode = len(b), 0o600
             t.addfile(m, io.BytesIO(b))
-        m = tarfile.TarInfo("blobs/sha256/" + layer_pin[7:])
-        m.size, m.mode = source.stat().st_size, 0o600
-        with source.open("rb") as f:
-            t.addfile(m, f)
-    return ([str(source), "tar", layer_pin, str(source.stat().st_size), layer_pin],
-            [str(archive), digest_file(archive), str(archive.stat().st_size), pin(index), mp, "amd64"],
-            "sha256:" + payload.hexdigest())
+        for source, desc in zip(paths, descriptors):
+            m = tarfile.TarInfo("blobs/sha256/" + desc["digest"][7:])
+            m.size, m.mode = source.stat().st_size, 0o600
+            with source.open("rb") as f:
+                t.addfile(m, f)
+    return (raw_args, [str(archive), digest_file(archive), str(archive.stat().st_size), pin(index), mp, "amd64"],
+            "sha256:" + payload.hexdigest(), pairs)
 
 
-def trial(gc, work, mode, args, mib, payload_pin):
+def trial(gc, work, mode, args, mib, payload_pin, pairs):
     with tempfile.TemporaryDirectory(prefix="trial-", dir=work) as tmp:
         parent = Path(tmp).resolve()
         # Keep timing output outside the private stage parent.
@@ -96,11 +107,22 @@ def trial(gc, work, mode, args, mib, payload_pin):
         require(stage["diskBacked"] == (mode != "stage-layer-graph"), "wrong staging mode")
         root = Path(stage["directory"])
         require(root.parent == output and set(output.iterdir()) == {root}, "unexpected stage or spool")
-        require({p.name for p in root.iterdir()} == {"fixture", "alias"}, "unexpected fixture tree")
-        a, b = (root / "fixture").lstat(), (root / "alias").lstat()
-        require(a.st_size == mib*MIB and os.path.samestat(a, b) and a.st_nlink == 2,
-                "incorrect payload or inode identity")
-        require(digest_file(root / "fixture") == payload_pin, "benchmark payload hash mismatch")
+        require({p.name for p in root.iterdir()} == {n for pair in pairs for n in pair},
+                "unexpected fixture tree")
+        identities = set()
+        unique, allocated = 0, 0
+        for name, alias in pairs:
+            a, b = (root / name).lstat(), (root / alias).lstat()
+            require(a.st_size == mib*MIB//len(pairs) and os.path.samestat(a, b) and a.st_nlink == 2,
+                    "incorrect payload or inode identity")
+            require(digest_file(root / name) == payload_pin, "benchmark payload hash mismatch")
+            identities.add((a.st_dev, a.st_ino))
+            unique += a.st_size
+            allocated += a.st_blocks*512
+        require(len(identities) == len(pairs), "distinct graph inodes collapsed")
+        if mode != "stage-layer-graph":
+            require(mib*MIB <= stage["diskPayloadLimitBytes"] <= 256*MIB and
+                    stage["spoolPayloadBytes"] == mib*MIB, "adaptive capacity report mismatch")
         values = timing.read_text().split()
         require(len(values) == 6, "invalid timing report")
         elapsed, user, system = map(float, values[:3])
@@ -108,7 +130,7 @@ def trial(gc, work, mode, args, mib, payload_pin):
         require(min(elapsed, user, system, rss, inputs, outputs) >= 0 and rss > 0, "invalid resource values")
         return {"elapsedSeconds": elapsed, "userSeconds": user, "systemSeconds": system,
                 "peakRssKiB": rss, "fsInputBlocks": inputs, "fsOutputBlocks": outputs,
-                "finalUniqueFileBytes": a.st_size, "finalAllocatedFileBytes": a.st_blocks*512}
+                "finalUniqueFileBytes": unique, "finalAllocatedFileBytes": allocated}
 
 
 def main():
@@ -122,10 +144,10 @@ def main():
         require(shutil.disk_usage(work).free >= 3*(1 << 30), "benchmark capacity insufficient")
         gc = work / "gcontainers"
         subprocess.run(["go", "build", "-o", str(gc), "./cmd/gcontainers"], check=True, timeout=180)
-        for mib in (24, 96):
+        for mib in (24, 96, 240):
             with tempfile.TemporaryDirectory(prefix="fixture-", dir=work) as d:
                 directory = Path(d)
-                raw, archive, payload_pin = fixture(directory, mib)
+                raw, archive, payload_pin, pairs = fixture(directory, mib)
                 modes = [("stage-layer-graph-disk", raw), ("stage-oci-archive-graph", archive)]
                 if mib == 24:
                     modes.insert(0, ("stage-layer-graph", raw))
@@ -133,7 +155,7 @@ def main():
                 # Rotate mode order between repetitions. No cache flushing.
                 for i in range(3):
                     for mode, args in modes[i % len(modes):] + modes[:i % len(modes)]:
-                        samples[mode].append(trial(gc, directory, mode, args, mib, payload_pin))
+                        samples[mode].append(trial(gc, directory, mode, args, mib, payload_pin, pairs))
                 for mode, rows in samples.items():
                     result = {"payloadMiB": mib, "mode": mode, "samples": rows,
                               "median": {key: statistics.median(row[key] for row in rows) for key in rows[0]}}
