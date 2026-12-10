@@ -78,6 +78,7 @@ func TestStageLayerGraphDisk(t *testing.T) {
 	}
 	r, err := StageLayerGraphDisk(ctx, layers(), parent)
 	if err != nil || !r.FinalTreeVerified || !r.DiskBacked || r.ExecutionAuthorized ||
+		r.DiskPayloadLimitBytes < length+11 || r.SpoolPayloadBytes != length+11 ||
 		r.Graph.UniqueFileIdentities != 2 || r.Graph.SharedFilePaths != 1 ||
 		r.Graph.UniqueFileBytes != length+11 || r.Graph.LogicalFileBytes != 2*length+11 {
 		t.Fatalf("unexpected staged graph: %+v %v", r, err)
@@ -140,5 +141,32 @@ func TestGraphSpoolAnonymousAndBounded(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
 		t.Fatal("spool left a named artifact")
+	}
+}
+
+func TestGraphAdaptiveCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		blocks uint64
+		block  int64
+		want   int64
+		fail   bool
+	}{
+		{0, 4096, 0, true},
+		{uint64(graphDiskReserve / 4096), 4096, 0, true},
+		{uint64((graphDiskReserve + 64<<20) / 4096), 4096, 32 << 20, false},
+		{uint64((graphDiskReserve + 2*MaxLayerUnpackedBytes) / 4096), 4096, MaxLayerUnpackedBytes, false},
+		{^uint64(0), 4096, MaxLayerUnpackedBytes, false},
+		{^uint64(0), 1<<62, MaxLayerUnpackedBytes, false},
+		{1, 0, 0, true},
+	} {
+		got, err := graphCapacity(tc.blocks, tc.block)
+		if got != tc.want || (err != nil) != tc.fail {
+			t.Fatalf("capacity(%d,%d)=%d,%v; want %d fail=%v", tc.blocks, tc.block, got, err, tc.want, tc.fail)
+		}
+	}
+	// Check the reduced ceiling before any file operation or reader use.
+	s := graphSpool{used: 8, limit: 10}
+	if _, err := s.capture(3, bytes.NewReader(nil)); err == nil || err.Error() != "adaptive graph spool capacity exceeded" {
+		t.Fatalf("adaptive ceiling not enforced: %v", err)
 	}
 }
