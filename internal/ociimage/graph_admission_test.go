@@ -71,7 +71,7 @@ func TestGraphAdmissionAcrossProcesses(t *testing.T) {
 	}
 	layer := graphFixture(t, graphFixtureEntry{"file", "inert", "", '0'})
 	report, err := StageLayerGraphDisk(context.Background(), []LayerInput{layer}, parent)
-	if err != nil || !report.ParentLockHeld || !report.FinalTreeVerified {
+	if err != nil || !report.ParentAdmissionVerified || !report.FinalTreeVerified {
 		t.Fatalf("retry failed after release: %+v %v", report, err)
 	}
 	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 1 {
