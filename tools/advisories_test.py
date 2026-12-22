@@ -1,6 +1,6 @@
 import unittest
 
-from advisories import compiled, engine_matches, in_range
+from advisories import affected, compiled, engine_matches, in_range
 
 
 class Range(unittest.TestCase):
@@ -30,6 +30,16 @@ class Range(unittest.TestCase):
     def test_unreadable_is_affected(self):
         for text in (None, "", "all versions", ">= 1.0.0, until fixed"):
             self.assertTrue(in_range("v9.9.9", text))
+
+    def test_open_range_uses_patched_versions(self):
+        v = {"vulnerable_version_range": ">= 2.0.4", "patched_versions": "2.0.9, 2.2.4, 2.3.1"}
+        for version, want in [("v2.0.3", False), ("v2.0.8", True), ("v2.0.9", False), ("v2.1.5", True),
+                              ("v2.2.3", True), ("v2.3.0", True), ("v2.3.1", False), ("v2.4.3", False)]:
+            with self.subTest(version=version):
+                self.assertEqual(affected(version, v), want)
+        self.assertTrue(affected("v2.4.3", {"vulnerable_version_range": ">= 2.0.4", "patched_versions": ""}))
+        # A closed range is never overridden by the patched list.
+        self.assertTrue(affected("v1.6.0", {"vulnerable_version_range": "<= 1.6.0", "patched_versions": "1.5.4"}))
 
 
 class Matching(unittest.TestCase):

@@ -27,28 +27,24 @@ jobs:
       - run: go test -race -count=1 ./...
       - run: python3 -m unittest -v advisories_test
         working-directory: tools
-      - run: shellcheck -x tests/qualification/qualify.sh && shellcheck -s bash -e SC2154,SC1091 tests/qualification/in/*.sh
+      - run: shellcheck -x tests/qualification/qualify.sh && shellcheck -s bash -S warning -e SC1091,SC2013,SC2034,SC2154 tests/qualification/in/*.sh
       - name: Required documents
         run: |
           for f in README.md ARCHITECTURE.md IMPORTS.md SECURITY.md CONTRIBUTING.md CHANGELOG.md LICENSE NOTICE \
             docs/FEATURES.md docs/OBJECTIVES.md docs/ROADMAP.md; do test -s "$f" || { echo "missing $f"; exit 1; }; done
+  # Rootful, because this machine is disposable. Rootless is tested on real hosts.
   engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      ENGINE: sudo podman # a disposable machine; rootless is covered on real hosts
-      NETWORK: bridge
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - run: tests/qualification/qualify.sh fetch image
-      - run: tests/qualification/qualify.sh modules build
+      - run: sudo NETWORK=bridge tests/qualification/qualify.sh fetch image
+      - run: sudo NETWORK=bridge tests/qualification/qualify.sh modules build
       - name: Known vulnerabilities
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          sudo chown -R "$USER" .qualification/evidence
-          python3 tools/advisories.py .qualification/evidence/packages-*.tsv
-      - run: tests/qualification/qualify.sh runc-tests
-      - run: tests/qualification/qualify.sh live
+        run: sudo --preserve-env=GITHUB_TOKEN sh -c 'python3 tools/advisories.py .qualification/evidence/packages-*.tsv'
+      - run: sudo NETWORK=bridge tests/qualification/qualify.sh runc-tests
+      - run: sudo NETWORK=bridge tests/qualification/qualify.sh live

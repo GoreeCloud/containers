@@ -5,8 +5,8 @@
 #   tests/qualification/qualify.sh live         one step (see "case" below)
 #
 # Needs git and Podman. Everything runs in throwaway containers: no host
-# package, engine, socket or running workload is used or changed. ENGINE can
-# be set, for example ENGINE="sudo podman" on a disposable CI machine.
+# package, engine, socket or running workload is used or changed. Run it as an
+# ordinary user. As root (disposable machines only), set NETWORK=bridge.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)

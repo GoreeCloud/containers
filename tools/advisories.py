@@ -49,6 +49,30 @@ def in_range(version, text):
     return any(all(ops[op](v) for op, v in g) for g in groups)
 
 
+def fixed_by(version, patched):
+    """True if the patched releases cover this version's release line.
+
+    Some advisories give an open range (">= 2.0.4") and name the fixes only in
+    a list such as "2.0.9, 2.2.4, 2.3.1".
+    """
+    fixes = [version_key(v) for _, v in CONSTRAINT.findall(patched or "")]
+    if not fixes:
+        return False
+    have = version_key(version)
+    same_line = [f for f in fixes if f[0][:2] == have[0][:2]]
+    if same_line:
+        return have >= min(same_line)
+    return have[0][:2] > max(f[0][:2] for f in fixes)
+
+
+def affected(version, vulnerability):
+    text = vulnerability.get("vulnerable_version_range")
+    if not in_range(version, text):
+        return False
+    open_ended = bool(text) and "<" not in text and ">" in text
+    return not (open_ended and fixed_by(version, vulnerability.get("patched_versions")))
+
+
 def fetch(url, body=None):
     headers = {"Content-Type": "application/json", "User-Agent": "goreecloud-containers"}
     if url.startswith("https://api.github.com/") and os.environ.get("GITHUB_TOKEN"):
@@ -73,16 +97,16 @@ def engine_advisories(module):
 def engine_matches(advisories, module, version):
     for a in advisories:
         for v in a.get("vulnerabilities") or []:
-            if (v.get("package") or {}).get("name") == module and in_range(version, v.get("vulnerable_version_range")):
+            if (v.get("package") or {}).get("name") == module and affected(version, v):
                 yield a["ghsa_id"], a["summary"]
 
 
 def compiled(advisory, module, packages):
     """True unless the advisory names packages and none of them is compiled."""
-    for affected in advisory.get("affected", []):
-        if affected["package"]["name"] != module:
+    for entry in advisory.get("affected", []):
+        if entry["package"]["name"] != module:
             continue
-        paths = [i["path"] for i in (affected.get("ecosystem_specific") or {}).get("imports", [])]
+        paths = [i["path"] for i in (entry.get("ecosystem_specific") or {}).get("imports", [])]
         if not paths or packages & set(paths):
             return True
     return False
@@ -95,6 +119,8 @@ def scan(path, engines):
             package, module, version = line.rstrip("\n").split("\t")
             if version:
                 modules.setdefault((module, version), set()).add(package)
+    if not modules:
+        sys.exit(f"{path}: no packages listed; the build did not record what it compiled")
     problems, dismissed = [], []
     keys = sorted(modules)
     # The engine being built is the main module and so has no version of its own.
