@@ -10,6 +10,9 @@ go test -timeout 8m -tags 'seccomp libpathrs urfave_cli_no_template godbus_no_tc
 jq -r 'select(.Test and (.Action|IN("pass","fail","skip")))|[.Action,.Package,.Test]|@tsv' /tmp/t.json | sort > /w/evidence/runc-unit.tsv
 cut -f1 /w/evidence/runc-unit.tsv | sort | uniq -c
 grep '^fail' /w/evidence/runc-unit.tsv
+# Packages that failed to build or crashed have no failing test to list.
+jq -r 'select(.Test==null and .Action=="fail")|"package failed: "+.Package' /tmp/t.json
+if [ $rc != 0 ]; then jq -r 'select(.Action=="output" or .Action=="build-output")|.Output' /tmp/t.json | grep -v -E '^(=== |--- PASS|\s+--- PASS|PASS|ok )' | tail -40; fi
 # CVE-2026-151720: tmpcopyup must not follow symlinks out of the mountpoint.
 for t in TestCopyDir TestCopyDirDestinationSymlink; do
 	grep -qP "^pass\t.*\t$t\$" /w/evidence/runc-unit.tsv || { echo "missing or failing regression test: $t"; rc=1; }
