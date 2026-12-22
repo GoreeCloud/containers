@@ -1,0 +1,54 @@
+name: Source
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 9 * * 1' # advisories appear between changes
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: test -z "$(gofmt -l .)"
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: python3 -m unittest -v advisories_test
+        working-directory: tools
+      - run: shellcheck -x tests/qualification/qualify.sh && shellcheck -s bash -e SC2154,SC1091 tests/qualification/in/*.sh
+      - name: Required documents
+        run: |
+          for f in README.md ARCHITECTURE.md IMPORTS.md SECURITY.md CONTRIBUTING.md CHANGELOG.md LICENSE NOTICE \
+            docs/FEATURES.md docs/OBJECTIVES.md docs/ROADMAP.md; do test -s "$f" || { echo "missing $f"; exit 1; }; done
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ENGINE: sudo podman # a disposable machine; rootless is covered on real hosts
+      NETWORK: bridge
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: tests/qualification/qualify.sh fetch image
+      - run: tests/qualification/qualify.sh modules build
+      - name: Known vulnerabilities
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sudo chown -R "$USER" .qualification/evidence
+          python3 tools/advisories.py .qualification/evidence/packages-*.tsv
+      - run: tests/qualification/qualify.sh runc-tests
+      - run: tests/qualification/qualify.sh live

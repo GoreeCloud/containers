@@ -1,0 +1,26 @@
+# Third-party components
+
+No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
+
+| Component | Version | Licence | Used for |
+| --- | --- | --- | --- |
+| [containerd](https://github.com/containerd/containerd) | 2.4.3 | Apache-2.0 | Engine under qualification |
+| [containerd API](https://github.com/containerd/containerd/tree/main/api) | 1.12.0 | Apache-2.0 | Linked by the inventory adapter |
+| [runc](https://github.com/opencontainers/runc) | 1.6.1 | Apache-2.0 | Engine under qualification |
+| [libseccomp](https://github.com/seccomp/libseccomp) | 2.6.2 | LGPL-2.1 | Statically linked into the runc test build |
+| [libpathrs](https://github.com/cyphar/libpathrs) | 0.2.7 | MPL-2.0 or LGPL-3.0-or-later | Statically linked into the runc test build |
+| [gRPC-Go](https://github.com/grpc/grpc-go) | 1.86.0 | Apache-2.0 | Local engine connection |
+| [Go protobuf](https://github.com/protocolbuffers/protobuf-go) | 1.36.12 | BSD-3-Clause | Engine messages |
+
+The containerd build uses upstream's source unchanged, with `cilium/ebpf` and several `golang.org/x` modules raised to versions without known advisories. The manifests are in [`tests/qualification/containerd`](tests/qualification/containerd).
+
+## Before anything is distributed
+
+Test builds stay on the machine that made them. Publishing a binary would first need complete licence texts and notices for every linked module, plus the corresponding source that LGPL-2.1 and MPL-2.0 require for a static runc build.
+
+## Updating a pin
+
+1. Read the upstream release notes and security advisories.
+2. Change `pins.env`. If a containerd build changes, record its new hash.
+3. Run `qualify.sh all` and the advisory gate.
+4. Describe the result in the pull request.

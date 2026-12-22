@@ -1,0 +1,6 @@
+GoreeCloud Containers
+Copyright 2026 GoreeCloud
+
+This repository contains original source only. It downloads, builds and tests
+unmodified third-party software, listed in IMPORTS.md, which keeps its own
+copyright notices and licences and is not redistributed here.
