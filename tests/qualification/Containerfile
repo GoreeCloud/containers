@@ -18,6 +18,9 @@ ARG LIBPATHRS_VERSION
 RUN mkdir -p /opt/native && cd /tmp \
  && bash /tmp/script/build-seccomp.sh ${LIBSECCOMP_VERSION} /opt/native \
  && bash /tmp/script/build-libpathrs.sh ${LIBPATHRS_VERSION} /opt/native
+# Upstream's tests link these dynamically and do not inherit LD_LIBRARY_PATH.
+RUN find /opt/native \( -name 'libpathrs.so*' -o -name 'libseccomp.so*' \) -printf '%h\n' | sort -u > /etc/ld.so.conf.d/native.conf \
+ && ldconfig && ldconfig -p | grep -q libpathrs && ldconfig -p | grep -q /opt/native/.*libseccomp
 ENV PATH=/usr/local/go/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ENV GOTOOLCHAIN=local GOENV=off GOWORK=off GOSUMDB=sum.golang.org
 ENV GOMODCACHE=/w/work/gomod GOCACHE=/w/work/gobuild HOME=/tmp
