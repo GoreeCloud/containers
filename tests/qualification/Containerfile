@@ -1,0 +1,26 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential ca-certificates curl gawk gperf pkg-config \
+    cargo cargo-auditable rust-src clang lld python3-minimal \
+    git jq xz-utils iproute2 procps uidmap kmod file \
+ && dpkg-query -W -f '${Package} ${Version}\n' | sort > /packages.txt \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+# The same bytes as the go command in the official go.dev archive.
+ARG GO_BINARY_SHA256
+RUN echo "${GO_BINARY_SHA256}  /usr/local/go/bin/go" | sha256sum -c -
+# Build scripts come from the pinned runc checkout, which carries the expected
+# checksums for both libraries. They are not copied into this repository.
+COPY script /tmp/script
+ARG LIBSECCOMP_VERSION
+ARG LIBPATHRS_VERSION
+RUN mkdir -p /opt/native && cd /tmp \
+ && bash /tmp/script/build-seccomp.sh ${LIBSECCOMP_VERSION} /opt/native \
+ && bash /tmp/script/build-libpathrs.sh ${LIBPATHRS_VERSION} /opt/native
+# Upstream's tests link these dynamically and do not inherit LD_LIBRARY_PATH.
+RUN find /opt/native \( -name 'libpathrs.so*' -o -name 'libseccomp.so*' \) -printf '%h\n' | sort -u > /etc/ld.so.conf.d/native.conf \
+ && ldconfig && ldconfig -p | grep -q libpathrs && ldconfig -p | grep -q /opt/native/.*libseccomp
+ENV PATH=/usr/local/go/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV GOTOOLCHAIN=local GOENV=off GOWORK=off GOSUMDB=sum.golang.org
+ENV GOMODCACHE=/w/work/gomod GOCACHE=/w/work/gobuild HOME=/tmp
