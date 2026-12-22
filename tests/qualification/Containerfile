@@ -7,11 +7,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git jq xz-utils iproute2 procps uidmap kmod file \
  && dpkg-query -W -f '${Package} ${Version}\n' | sort > /packages.txt \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
-ARG GO_VERSION
-ARG GO_SHA256
-RUN curl -fsSLo /tmp/go.tgz https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz \
- && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
- && tar -C /usr/local -xzf /tmp/go.tgz && rm /tmp/go.tgz
+# The same bytes as the go command in the official go.dev archive.
+ARG GO_BINARY_SHA256
+RUN echo "${GO_BINARY_SHA256}  /usr/local/go/bin/go" | sha256sum -c -
 # Build scripts come from the pinned runc checkout, which carries the expected
 # checksums for both libraries. They are not copied into this repository.
 COPY script /tmp/script

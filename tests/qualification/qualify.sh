@@ -52,7 +52,7 @@ step() {
 		cp "$here/Containerfile" "$work/ctx/"
 		cp "$work"/src/runc/script/{lib,build-seccomp,build-libpathrs}.sh "$work/ctx/script/"
 		local args=()
-		for a in BASE_IMAGE GO_VERSION GO_SHA256 LIBSECCOMP_VERSION LIBPATHRS_VERSION; do args+=(--build-arg "$a=${!a}"); done
+		for a in BASE_IMAGE GO_BINARY_SHA256 LIBSECCOMP_VERSION LIBPATHRS_VERSION; do args+=(--build-arg "$a=${!a}"); done
 		"${engine[@]}" build "${args[@]}" -t "$image" "$work/ctx" ;;
 	modules) build "${NETWORK:-pasta}" modules.sh ;;
 	build) build none build.sh ;;
