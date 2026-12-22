@@ -33,10 +33,14 @@ build() { # network script : no capabilities at all
 }
 
 nested() { # name script : the capabilities an engine needs, and no network
+	# As root, AppArmor's container profile forbids the mounts an engine makes.
+	# Rootless Podman does not apply that profile.
+	local lsm=()
+	[ "$(id -u)" != 0 ] || lsm=(--security-opt apparmor=unconfined)
 	timeout 900 "${engine[@]}" run --rm --name "$1" --network none --cgroupns private \
 		--memory 5g --pids-limit 2048 \
 		--cap-add SYS_ADMIN,NET_ADMIN,NET_RAW,MKNOD,AUDIT_WRITE,SYS_PTRACE,SYS_RESOURCE \
-		--security-opt seccomp=unconfined --security-opt unmask=ALL \
+		--security-opt seccomp=unconfined --security-opt unmask=ALL "${lsm[@]}" \
 		-v "$repo:/w/repo:ro" -v "$work:/w/work:ro" -v "$work/evidence:/w/evidence" \
 		"$image" bash "/w/repo/tests/qualification/in/$2"
 }

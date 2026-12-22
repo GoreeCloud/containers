@@ -12,7 +12,10 @@ cut -f1 /w/evidence/runc-unit.tsv | sort | uniq -c
 grep '^fail' /w/evidence/runc-unit.tsv
 # Packages that failed to build or crashed have no failing test to list.
 jq -r 'select(.Test==null and .Action=="fail")|"package failed: "+.Package' /tmp/t.json
-if [ $rc != 0 ]; then jq -r 'select(.Action=="output" or .Action=="build-output")|.Output' /tmp/t.json | grep -v -E '^(=== |--- PASS|\s+--- PASS|PASS|ok |$)' | tail -40; fi
+for t in $(grep '^fail' /w/evidence/runc-unit.tsv | cut -f3 | head -5); do
+	jq -r --arg t "$t" 'select(.Test==$t and .Action=="output")|.Output' /tmp/t.json | tail -12
+done
+jq -r 'select(.Action=="build-output" or (.Test==null and .Action=="output"))|.Output' /tmp/t.json | grep -v -E '^(PASS|ok |\?|FAIL|$)' | tail -20
 # CVE-2026-151720: tmpcopyup must not follow symlinks out of the mountpoint.
 for t in TestCopyDir TestCopyDirDestinationSymlink; do
 	grep -qP "^pass\t.*\t$t\$" /w/evidence/runc-unit.tsv || { echo "missing or failing regression test: $t"; rc=1; }

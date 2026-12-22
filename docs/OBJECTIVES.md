@@ -10,8 +10,8 @@
 
 | Target | Latest observation |
 | --- | --- |
-| Idle management services under 100 MiB | containerd alone: about 45 to 50 MiB. The management layer does not exist yet. |
-| Cached lightweight start under 2 seconds | 0.23 to 0.42 seconds for 10 starts of a tiny test image, polled every 0.1 seconds. |
+| Idle management services under 100 MiB | containerd alone: about 45 to 52 MiB. The management layer does not exist yet. |
+| Cached lightweight start under 2 seconds | 0.17 to 0.42 seconds across 20 starts of a tiny test image, polled every 0.1 seconds. |
 | No Docker or Podman needed | Not met. The qualification itself runs inside Podman. |
 | Verified restore | Not started. |
 
