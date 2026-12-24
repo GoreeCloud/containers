@@ -77,6 +77,24 @@ func (p Paths) Prepare() error {
 	return nil
 }
 
+// sharedError is a file or folder that other users can reach or change.
+type sharedError struct {
+	path            string
+	mode, forbidden os.FileMode
+}
+
+func (e sharedError) Error() string {
+	return fmt.Sprintf("%s can be reached or changed by other users (mode %o); %s", e.path, e.mode, e.fix())
+}
+
+func (e sharedError) fix() string {
+	rights := "w"
+	if e.forbidden == 0o077 {
+		rights = "rwx"
+	}
+	return fmt.Sprintf("run: chmod go-%s '%s'", rights, e.path)
+}
+
 // checkOwned refuses path if it is the wrong kind of file, has any forbidden
 // permission, or belongs to anyone but this user (or root, where allowed).
 func checkOwned(path string, kind, forbidden os.FileMode, rootMayOwn bool) error {
@@ -91,7 +109,7 @@ func checkOwned(path string, kind, forbidden os.FileMode, rootMayOwn bool) error
 	case !ok || (st.Uid != uint32(os.Getuid()) && !(rootMayOwn && st.Uid == 0)):
 		return fmt.Errorf("%s belongs to someone else", path)
 	case info.Mode().Perm()&forbidden != 0:
-		return fmt.Errorf("%s can be reached or changed by other users (mode %o)", path, info.Mode().Perm())
+		return sharedError{path, info.Mode().Perm(), forbidden}
 	}
 	return nil
 }

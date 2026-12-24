@@ -104,6 +104,8 @@ func TestPrepareRefusesSharedDirectories(t *testing.T) {
 	}
 	if err := p.Prepare(); err == nil {
 		t.Fatal("accepted a directory the group can enter")
+	} else if !strings.Contains(err.Error(), "chmod go-rwx '"+p.Runtime+"'") {
+		t.Fatalf("no usable fix in %q", err)
 	}
 	os.Remove(p.Runtime)
 	if err := os.Symlink(p.Data, p.Runtime); err != nil {
@@ -133,6 +135,10 @@ func TestEngineProgramsMustBeTrustworthy(t *testing.T) {
 	}
 	if err := p.checkBinaries(); err == nil {
 		t.Fatal("accepted a program that the group can replace")
+	}
+	cs := p.Checks()
+	if c := cs[len(cs)-1]; c.OK || c.Fix != "run: chmod go-w '"+filepath.Join(bin, "runc")+"'" {
+		t.Fatalf("no usable fix in %+v", c)
 	}
 }
 

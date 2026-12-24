@@ -13,7 +13,9 @@ if [ $# != 1 ] || [ ! -x "$1/gccontainers" ]; then sed -n '4,8p' "$0"; exit 2; f
 [ "$(id -u)" != 0 ] || { echo "run this as an ordinary user"; exit 2; }
 systemctl --user is-active --quiet gccontainers-engine.service && { echo "an engine is already running; nothing was changed"; exit 2; }
 
-top=$(mktemp -d); mkdir -p "$top/bin" "$top/libexec/gccontainers"
+# Debian lets a user's group write to new folders by default; Ubuntu may not.
+# Only the engine's folder is set here, so the rest runs with this machine's setting.
+top=$(mktemp -d); install -d -m 0755 "$top/bin" "$top/libexec" "$top/libexec/gccontainers"
 install -m 0755 "$1/gccontainers" "$1/mkimage" "$1/fixture" "$1/ctr" "$top/bin/"
 install -m 0755 "$1/containerd" "$1/containerd-shim-runc-v2" "$1/runc" "$top/libexec/gccontainers/"
 export XDG_DATA_HOME=$top/data XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
@@ -23,6 +25,7 @@ pass=0; fail=0; img=localhost/fixture:v1
 
 cleanup() {
 	"$g" engine stop --force >/dev/null 2>&1
+	systemctl --user is-active --quiet gccontainers-engine.service || rm -rf "$XDG_RUNTIME_DIR/gccontainers"
 	# Files made by containers belong to mapped IDs; remove them as mapped root.
 	unshare --map-auto --map-root-user --user rm -rf "$top" 2>/dev/null || rm -rf "$top"
 }
@@ -43,6 +46,7 @@ others_before=$(others)
 "$g" engine check
 ok "this computer is ready" '[ "$(code "$g" engine check)" = 0 ]'
 ok "a session without helper rights is explained" '[ "$(code setpriv --no-new-privs "$g" engine check)" = 3 ] && grep -q NoNewPrivs "$top/out"'
+ok "an engine folder others can change is refused, with the fix" 'd=$top/libexec/gccontainers; chmod 0775 "$d"; [ "$(code "$g" engine check)" = 3 ] && grep -q "chmod go-w .$d" "$top/out"; r=$?; chmod 0755 "$d"; exit $r'
 ok "nothing works before the engine starts, and says why" '[ "$(code "$g" list)" = 1 ] && grep -q "engine start" "$top/err"'
 
 t0=$(date +%s%N); ok "engine starts" '"$g" engine start || { journalctl --user -u gccontainers-engine -n 40 --no-pager; cat "$XDG_DATA_HOME/gccontainers/engine.log"; false; }'

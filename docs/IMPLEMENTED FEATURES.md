@@ -7,7 +7,7 @@ Tested on Linux amd64 only. This is a development version with no release.
 | Feature | How it is tested |
 | --- | --- |
 | Checks the computer first and explains each obstacle and its fix | Unit tests for every obstacle; AppArmor and NoNewPrivileges for real |
-| Runs its own engine as an ordinary user, in its own systemd unit | [Live test](../tests/rootless/run.sh) on a hosted Ubuntu 24.04 machine |
+| Runs its own engine as an ordinary user, in its own systemd unit | [Live test](../tests/rootless/run.sh) on Ubuntu 24.04 and Debian 13 |
 | Plans a run without changing anything, and names every unsupported setting at once | Unit and live tests |
 | Imports OCI and Docker archives; refuses damaged ones and keeps the good copy | Live test with OCI archives; Docker archives are untested |
 | Runs, lists, inspects, stops and removes containers; repeating a command is harmless | Live test |
