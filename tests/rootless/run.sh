@@ -116,6 +116,7 @@ ok "--force stops everything" '"$g" engine stop --force || exit 1
 	waitfor "[ ! -d /proc/$P ] && [ ! -d /proc/$D ] && [ ! -d \"$unit\" ]" && exit 0
 	for p in $P $D; do echo "still there: $p $(tr "\0" " " </proc/$p/cmdline) $(grep State /proc/$p/status)"; done 2>/dev/null
 	find "$unit" -name cgroup.procs 2>/dev/null | while read -r f; do echo "$f: $(tr "\n" " " <"$f")"; done; exit 1'
+ok "the program was asked first and ended properly" '[ "$(tail -1 "$XDG_DATA_HOME/gccontainers/logs/one.log")" = bye ]'
 ok "images and containers are kept" '"$g" engine start && [ "$(get one state)" = stopped ] && [ "$("$g" image list --json | jq length)" = 1 ]'
 ok "they run again" '[ "$("$g" run "$top/one.json" --json | jq -r .state)" = running ]'
 

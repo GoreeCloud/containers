@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -360,18 +361,25 @@ func (a app) status(ctx context.Context) error {
 }
 
 func (a app) stopEngine(ctx context.Context) error {
-	if engine.Active() && !a.force {
+	if engine.Active() {
 		err := a.with(func(c *lifecycle.Client) error {
 			busy, err := c.Running(ctx)
 			if err != nil {
 				return fmt.Errorf("could not see what is running, so nothing was stopped: %w", err)
 			}
-			if len(busy) > 0 {
+			if len(busy) > 0 && !a.force {
 				return fmt.Errorf("still running: %s; stop them first, or use --force", strings.Join(busy, ", "))
 			}
+			// Even with --force, each program first gets its chance to end
+			// properly. What is still running after that ends with the engine.
+			var wait sync.WaitGroup
+			for _, name := range busy {
+				wait.Go(func() { c.Stop(ctx, name) })
+			}
+			wait.Wait()
 			return nil
 		})
-		if err != nil {
+		if err != nil && !a.force {
 			return err
 		}
 	}

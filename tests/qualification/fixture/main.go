@@ -101,4 +101,5 @@ func main() {
 		time.Sleep(time.Hour) // waiting on a channel nobody writes to would crash
 	}
 	<-stop
+	os.Stdout.WriteString("bye\n")
 }
