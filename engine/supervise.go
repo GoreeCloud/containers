@@ -269,6 +269,11 @@ func mounts(p Paths) error {
 			return fmt.Errorf("private runtime directory: %w", err)
 		}
 	}
+	// Linux refuses to mount a file system straight on top of itself, so an
+	// empty one goes in between.
+	if err := unix.Mount("tmpfs", "/sys/fs/cgroup", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=755,size=4k"); err != nil {
+		return fmt.Errorf("private cgroup view: %w", err)
+	}
 	if err := unix.Mount("cgroup2", "/sys/fs/cgroup", "cgroup2", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
 		return fmt.Errorf("private cgroup view: %w", err)
 	}
