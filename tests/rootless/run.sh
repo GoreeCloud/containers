@@ -17,7 +17,7 @@ systemctl --user is-active --quiet gccontainers-engine.service && { echo "an eng
 # Only the engine's folder is set here, so the rest runs with this machine's setting.
 top=$(mktemp -d); install -d -m 0755 "$top/bin" "$top/libexec" "$top/libexec/gccontainers"
 install -m 0755 "$1/gccontainers" "$1/mkimage" "$1/fixture" "$1/ctr" "$top/bin/"
-install -m 0755 "$1/containerd" "$1/containerd-shim-runc-v2" "$1/runc" "$top/libexec/gccontainers/"
+install -m 0755 "$1/containerd" "$1/containerd-shim-runc-v2" "$1/runc" "$1/gccontainers-log" "$top/libexec/gccontainers/"
 export XDG_DATA_HOME=$top/data XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 g=$top/bin/gccontainers; sock=$XDG_RUNTIME_DIR/gccontainers/engine.sock
 unit=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/gccontainers-engine.service
@@ -71,7 +71,7 @@ sleep 2 # long enough for the engine to clean up content that nothing uses
 small='{"memory":"64MiB","pids":40,"cpus":0.5}'
 "$g" plan "$(file one "$small")"
 ok "a plan changes nothing" '[ "$("$g" list)" = "no containers" ]'
-ok "a plan and a run name every unsupported setting" 'f=$(file bad "{\"ports\":[80],\"volumes\":[],\"memory\":\"lots\"}"); for c in plan run; do [ "$(code "$g" $c "$f")" = 3 ] && [ "$(grep -c problem "$top/out")" = 3 ] || exit 1; done; [ "$("$g" list)" = "no containers" ]'
+ok "a plan and a run name every unsupported setting" 'f=$(file bad "{\"ports\":[80],\"secrets\":[],\"memory\":\"lots\"}"); for c in plan run; do [ "$(code "$g" $c "$f")" = 3 ] && [ "$(grep -c problem "$top/out")" = 3 ] || exit 1; done; [ "$("$g" list)" = "no containers" ]'
 
 t0=$(date +%s%N); ok "a container runs" '"$g" run "$top/one.json"'; echo "INFO run-ms $((($(date +%s%N) - t0) / 1000000)) (includes a 300 ms check that it stays up)"
 P=$(get one pid)
@@ -98,8 +98,41 @@ for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_ro
 ok "an exit code is reported" '"$g" run "$(file seven "{\"args\":[\"exit7\"]}")" && waitfor "[ \"\$(get seven exitCode)\" = 7 ]"'
 ok "too much memory ends only that container" '"$g" run "$(file eat "{\"args\":[\"eat\"],\"memory\":\"32MiB\"}")"; waitfor "[ \"\$(get eat state)\" = stopped ]" && [ "$(get eat exitCode)" = 137 ] && [ "$(get one pid)" = "$P" ]'
 
+# Volumes. "keep" adds one x to a file each time it starts.
+v='"args":["keep","/data"],"volumes":[{"name":"data","path":"/data"}]'
+said() { waitfor "\"$g\" logs $1 2>/dev/null | tail -1 | grep -q control" && "$g" logs "$1" | tail -1 | jq -r .add; }
+ok "a plan says that a volume is new, and does not make it" '"$g" plan "$(file keep "{$v}")" | grep -q "volume data does not exist yet" && [ "$("$g" volume list)" = "no volumes" ]'
+"$g" run "$top/keep.json"
+ok "a normal user can write to a new volume" '[ "$(said keep)" = x ]'
+ok "its files belong to a mapped ID, not a real account" '[ "$(stat -c %u "$XDG_DATA_HOME/gccontainers/volumes/data/data")" = "$(stat -c %u "/proc/$(get keep pid)")" ]'
+ok "a volume in use cannot be backed up or removed" '[ "$(code "$g" volume backup data "$top/no.tar")" = 1 ] && grep -q "used by keep" "$top/err" && [ ! -e "$top/no.tar" ] && [ "$(code "$g" volume remove data)" = 1 ]'
+"$g" stop keep >/dev/null; "$g" run "$top/keep.json"
+ok "a volume keeps its files over a restart" 'waitfor "[ \"\$(said keep)\" = xx ]"'
+"$g" stop keep >/dev/null
+ok "a stopped container still protects its volume" '[ "$(code "$g" volume remove data)" = 1 ] && [ "$("$g" volume list --json | jq -c ".[0].usedBy")" = "[\"keep\"]" ]'
+"$g" remove keep >/dev/null
+ok "a volume outlives its container" '[ "$("$g" volume list --json | jq -c ".[0].usedBy")" = "[]" ] && "$g" run "$top/keep.json" && [ "$(said keep)" = xxx ]'
+"$g" stop keep >/dev/null
+ok "a volume is backed up and checked" '"$g" volume backup data "$top/data.tar" && [ "$(stat -c %a "$top/data.tar")" = 600 ] && tar -tf "$top/data.tar" | grep -q data/private/file && [ -z "$(ls -A "$top" | grep unfinished)" ]'
+ok "a backup never replaces a file" '[ "$(code "$g" volume backup data "$top/data.tar")" = 1 ] && grep -q "already exists" "$top/err"'
+ok "a restore never replaces a volume" '[ "$(code "$g" volume restore data "$top/data.tar")" = 1 ] && grep -q "already is a volume" "$top/err"'
+cp "$top/data.tar" "$top/hurt.tar"; printf Z | dd of="$top/hurt.tar" bs=1 seek="$(grep -abo "only mine" "$top/data.tar" | cut -d: -f1)" conv=notrunc 2>/dev/null
+head -c 4000 "$top/data.tar" >"$top/short.tar"
+ok "damaged and unfinished backups are refused" 'for f in hurt short; do [ "$(code "$g" volume restore other "$top/$f.tar")" = 1 ] && grep -q "nothing was restored" "$top/err" || exit 1; done; [ "$("$g" volume list --json | jq length)" = 1 ]'
+ok "a restored volume works in a new container" '"$g" volume restore again "$top/data.tar" && "$g" run "$(file second "{\"args\":[\"keep\",\"/data\"],\"volumes\":[{\"name\":\"again\",\"path\":\"/data\"}]}")" && [ "$(said second)" = xxxx ]'
+"$g" stop second >/dev/null
+ok "the restored files are the same" '"$g" volume backup again "$top/again.tar" && "$g" volume backup data - >"$top/pipe.tar" && [ "$(tar -xOf "$top/pipe.tar" data/private/file)" = "only mine" ] && diff <(tar -tvf "$top/data.tar" | grep "private\|closed\|link") <(tar -tvf "$top/again.tar" | grep "private\|closed\|link")'
+ok "a read-only volume cannot be changed" '"$g" run "$(file reader "{\"args\":[\"keep\",\"/data\"],\"volumes\":[{\"name\":\"data\",\"path\":\"/data\",\"readOnly\":true}]}")" && [ "$(said reader)" = denied ]'
+"$g" stop reader >/dev/null; for c in keep second reader; do "$g" remove $c >/dev/null; done
+ok "removing a volume deletes files of every user, and again is harmless" '[ "$("$g" volume remove data --json | jq .changed)" = true ] && [ "$("$g" volume remove data --json | jq .changed)" = false ] && "$g" volume remove again && [ -z "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" ]'
+ok "a volume that disappeared is not quietly replaced" '"$g" run "$top/keep.json" >/dev/null && "$g" stop keep >/dev/null && mv "$XDG_DATA_HOME/gccontainers/volumes/data" "$top/moved" && [ "$(code "$g" run "$top/keep.json")" = 3 ] && grep -q "has disappeared" "$top/out" && "$g" remove keep && mv "$top/moved" "$XDG_DATA_HOME/gccontainers/volumes/data" && "$g" volume remove data'
+
+ok "a container's log stays within its limit and keeps the end" '"$g" run "$(file chatter "{\"args\":[\"chatter\"]}")" && waitfor "\"$g\" logs chatter | tail -1 | grep -q control" && [ "$(du -cb "$XDG_DATA_HOME"/gccontainers/logs/chatter.log* | tail -1 | cut -f1)" -le 16777216 ] && [ "$("$g" logs chatter | wc -c)" -gt 8388608 ] && "$g" logs chatter | grep -q "said everything"'
+L=$(pgrep -u "$(id -u)" -f "gccontainers-log file .*/chatter.log"); echo "INFO log-writer-memory-kb $(awk '/VmRSS/{print $2}' "/proc/$L/status")"
+"$g" stop chatter >/dev/null; "$g" remove chatter >/dev/null
+
 kill -9 "$D"; ok "containers survive an engine crash, and a command says what happened" '[ "$(code "$g" list)" = 1 ] && grep -q "restarts by itself" "$top/err" && [ -d /proc/$P ]'
-ok "the engine comes back and finds the same process" 'waitfor "[ \"\$(get one pid 2>/dev/null)\" = \"$P\" ]" && [ "$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")" != "$D" ]'
+ok "the engine comes back and finds the same process" 'waitfor "[ \"\$(get one pid 2>/dev/null)\" = \"$P\" ]" && [ "$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")" != "$D" ] && pgrep -u "$(id -u)" -f "gccontainers-log file .*/one.log" >/dev/null'
 
 echo '{"ociVersion":"1.1.0","process":{"args":["/x"],"cwd":"/","user":{"uid":0,"gid":0}},"root":{"path":"rootfs"},"linux":{}}' >"$top/spec.json"
 ok "someone else's container can be made for the next test" '"$top/bin/ctr" -a "$sock" -n gccontainers containers create --config "$top/spec.json" foreign'
@@ -127,7 +160,7 @@ ok "they run again" '[ "$("$g" run "$top/one.json" --json | jq -r .state)" = run
 "$g" stop one >/dev/null; "$g" stop rooted >/dev/null
 for c in one rooted seven eat stubborn; do ok "remove $c" "[ \"\$(\"\$g\" remove $c --json | jq .changed)\" = true ]"; done
 ok "removing again is harmless" '[ "$("$g" remove one --json | jq .changed)" = false ]'
-ok "nothing is left behind" '[ "$("$g" list)" = "no containers" ] && [ -z "$(ls "$XDG_DATA_HOME/gccontainers/logs")" ] && ! "$top/bin/ctr" -a "$sock" -n gccontainers snapshots ls | grep -q Active && ! pgrep -u "$(id -u)" -f containerd-shim-runc-v2 >/dev/null'
+ok "nothing is left behind" '[ "$("$g" list)" = "no containers" ] && [ -z "$(ls "$XDG_DATA_HOME/gccontainers/logs")" ] && ! "$top/bin/ctr" -a "$sock" -n gccontainers snapshots ls | grep -q Active && ! pgrep -u "$(id -u)" -f "containerd-shim-runc-v2|gccontainers-log" >/dev/null'
 ok "the engine stops cleanly" '"$g" engine stop && ! systemctl --user is-active --quiet gccontainers-engine.service'
 ok "Docker's containers and images are untouched" '[ "$others_before" = "$(others)" ]'
 echo "RESULT pass=$pass fail=$fail"; [ $fail = 0 ]

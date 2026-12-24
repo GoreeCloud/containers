@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -26,6 +26,8 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"google.golang.org/grpc"
 
+	"github.com/GoreeCloud/containers/logfile"
+	"github.com/GoreeCloud/containers/volume"
 	"github.com/GoreeCloud/containers/workload"
 )
 
@@ -45,19 +47,35 @@ const (
 // ErrNotManaged protects containers that gccontainers did not create.
 var ErrNotManaged = errors.New("this container was not created by gccontainers, so it is left alone")
 
-// Client works with one private engine.
-type Client struct {
-	c   *containerd.Client
-	log func(name string) string
+// Volumes is where the files of volumes live.
+type Volumes interface {
+	Dir() string
+	Source(name string) string
+	List() ([]string, error)
+	Read(name string) (volume.Meta, error)
+	Owner(name string) (uint32, error)
+	Create(ctx context.Context, name string, uid, gid uint32) error
+	Remove(ctx context.Context, name string) error
+	Backup(ctx context.Context, name string, w io.Writer) (volume.Summary, error)
+	Restore(ctx context.Context, name string, r io.Reader) (volume.Summary, error)
 }
 
-// New wraps an already checked connection.
-func New(conn *grpc.ClientConn, logPath func(string) string) (*Client, error) {
+// Client works with one private engine.
+type Client struct {
+	c       *containerd.Client
+	log     func(name string) string
+	logger  string
+	volumes Volumes
+}
+
+// New wraps an already checked connection. logger is the program that writes
+// what containers print to the path that logPath names.
+func New(conn *grpc.ClientConn, logPath func(string) string, logger string, v Volumes) (*Client, error) {
 	c, err := containerd.NewWithConn(conn, containerd.WithDefaultNamespace(Namespace), containerd.WithDefaultRuntime("io.containerd.runc.v2"))
 	if err != nil {
 		return nil, err
 	}
-	return &Client{c, logPath}, nil
+	return &Client{c, logPath, logger, v}, nil
 }
 
 func within(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -179,6 +197,7 @@ type Plan struct {
 	Problems []workload.Problem `json:"problems"`
 	Notes    []string           `json:"notes"`
 
+	create []string // volumes that do not exist yet
 	image  containerd.Image
 	config ocispec.ImageConfig
 	uid    uint32
@@ -254,6 +273,9 @@ func (c *Client) plan(ctx context.Context, w workload.Workload, problems []workl
 			bad("name", "the existing container is "+st.State)
 		}
 	}
+	if err := c.planVolumes(ctx, &p, bad); err != nil {
+		return p, err
+	}
 	if !p.Runnable() {
 		p.Action = "none"
 	}
@@ -291,14 +313,16 @@ func (c *Client) resolve(ctx context.Context, p *Plan, bad func(string, string))
 	if p.uid == 0 {
 		p.Notes = append(p.Notes, "root inside the container is your own account outside it, never the computer's root")
 	}
-	if len(img.Config.Volumes) > 0 {
-		p.Notes = append(p.Notes, "the image declares volumes; these are not kept when the container is removed")
+	for _, path := range slices.Sorted(maps.Keys(img.Config.Volumes)) {
+		if !slices.ContainsFunc(p.Workload.Volumes, func(v workload.Volume) bool { return v.Path == path }) {
+			p.Notes = append(p.Notes, fmt.Sprintf("the image expects a volume at %s; without one, those files are lost when the container is removed", path))
+		}
 	}
 	if len(img.Config.ExposedPorts) > 0 {
 		p.Notes = append(p.Notes, "the image declares ports; they are not reachable")
 	}
 	if !p.Workload.WritableRoot {
-		p.Notes = append(p.Notes, "files are read-only except in /tmp, /run and /dev/shm; set writableRoot to change that")
+		p.Notes = append(p.Notes, "files are read-only except in /tmp, /run, /dev/shm and volumes; set writableRoot to change that")
 	}
 	return nil
 }
@@ -441,6 +465,11 @@ func (c *Client) Run(ctx context.Context, w workload.Workload, problems []worklo
 		return p, Container{}, err
 	}
 	x := old.c
+	for _, name := range p.create {
+		if err := c.volumes.Create(ctx, name, p.uid, p.gid); err != nil {
+			return p, Container{}, fmt.Errorf("create volume %s: %w", name, err)
+		}
+	}
 	if fresh {
 		if x, err = c.create(ctx, p); err != nil {
 			return p, Container{}, err
@@ -465,7 +494,7 @@ func (c *Client) Run(ctx context.Context, w workload.Workload, problems []worklo
 }
 
 func (c *Client) create(ctx context.Context, p Plan) (containerd.Container, error) {
-	s, err := spec(ctx, p)
+	s, err := spec(ctx, p, c.volumes.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -484,12 +513,11 @@ func (c *Client) create(ctx context.Context, p Plan) (containerd.Container, erro
 
 func (c *Client) start(ctx context.Context, x containerd.Container) error {
 	log := c.log(x.ID())
-	if info, err := os.Lstat(log); err == nil && (info.Size() > 16<<20 || !info.Mode().IsRegular()) {
-		if err := os.Remove(log); err != nil {
-			return err
-		}
+	uri, err := cio.LogURIGenerator("binary-v2", c.logger, map[string]string{"file": log})
+	if err != nil {
+		return err
 	}
-	t, err := x.NewTask(ctx, cio.LogFile(log))
+	t, err := x.NewTask(ctx, cio.LogURI(uri))
 	if err != nil {
 		return fmt.Errorf("prepare the container: %w", err)
 	}
@@ -592,10 +620,7 @@ func (c *Client) Remove(ctx context.Context, name string) (bool, error) {
 	if err := x.c.Delete(ctx, containerd.WithSnapshotCleanup); err != nil {
 		return false, err
 	}
-	if err := os.Remove(c.log(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return true, err
-	}
-	return true, nil
+	return true, logfile.Remove(c.log(name))
 }
 
 // Running names the containers that a stop of the engine would end.
@@ -624,7 +649,15 @@ func (p Plan) Text() string {
 	if p.Workload.MilliCPU > 0 {
 		limits += fmt.Sprintf(", %.2f CPUs", float64(p.Workload.MilliCPU)/1000)
 	}
-	fmt.Fprintf(&b, "  limits   %s\n  action   %s\n", limits, p.Action)
+	fmt.Fprintf(&b, "  limits   %s\n", limits)
+	for _, v := range p.Workload.Volumes {
+		access := ""
+		if v.ReadOnly {
+			access = ", read-only"
+		}
+		fmt.Fprintf(&b, "  volume   %s at %s%s\n", v.Name, v.Path, access)
+	}
+	fmt.Fprintf(&b, "  action   %s\n", p.Action)
 	for _, x := range p.Problems {
 		fmt.Fprintf(&b, "  problem  %s: %s\n", x.Field, x.Reason)
 	}

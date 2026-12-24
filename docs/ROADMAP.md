@@ -3,8 +3,8 @@
 Order matters here; there are no dates.
 
 1. **Foundation (done).** Pinned engines, live lifecycle evidence, guarded read-only access.
-2. **First usable version (current).** A local `gccontainers` that can plan, run, inspect, stop and remove a container, with clear ownership of what it created.
-3. **Images, networking and storage.** Builds, pulls with digest checks, private networks, volumes, backup and restore.
+2. **First usable version (done).** A local `gccontainers` that can plan, run, inspect, stop and remove a container, with clear ownership of what it created.
+3. **Images, networking and storage (current).** Volumes with backup and restore are done. Next are private networks, pulls with digest checks, and builds.
 4. **Applications.** Compose files with explicit reporting of unsupported fields, health and dependencies, a registry.
 5. **Interfaces and platform.** Accessible web and desktop workspaces, and the six GoreeCloud platform integrations.
 6. **Clusters.** Optional scheduling, rolling updates and node recovery.

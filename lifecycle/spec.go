@@ -19,7 +19,7 @@ var capabilities = []string{
 }
 
 // spec turns a plan into the exact settings runc applies.
-func spec(ctx context.Context, p Plan) (*oci.Spec, error) {
+func spec(ctx context.Context, p Plan, source func(volume string) string) (*oci.Spec, error) {
 	w := p.Workload
 	s, err := oci.GenerateSpecWithPlatform(ctx, nil, "linux/amd64", &containers.Container{ID: w.Name},
 		oci.WithDefaultUnixDevices)
@@ -54,6 +54,16 @@ func spec(ctx context.Context, p Plan) (*oci.Spec, error) {
 		Destination: "/tmp", Type: "tmpfs", Source: "tmpfs",
 		Options: []string{"nosuid", "nodev", "mode=1777", "size=64m"},
 	})
+	for _, v := range w.Volumes {
+		access := "rw"
+		if v.ReadOnly {
+			access = "ro"
+		}
+		s.Mounts = append(s.Mounts, specs.Mount{
+			Destination: v.Path, Type: "bind", Source: source(v.Name),
+			Options: []string{"bind", "nosuid", "nodev", "private", access},
+		})
+	}
 	s.Linux.Seccomp = seccomp.DefaultProfile(s) // depends on the capabilities above
 	return s, nil
 }

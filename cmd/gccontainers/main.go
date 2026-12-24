@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -25,6 +26,8 @@ import (
 	"github.com/GoreeCloud/containers/adapters/containerd/transport"
 	"github.com/GoreeCloud/containers/engine"
 	"github.com/GoreeCloud/containers/lifecycle"
+	"github.com/GoreeCloud/containers/logfile"
+	"github.com/GoreeCloud/containers/volume"
 	"github.com/GoreeCloud/containers/workload"
 )
 
@@ -43,9 +46,14 @@ Development version: do not use it for anything you cannot lose.
   gccontainers logs NAME
   gccontainers stop NAME
   gccontainers remove NAME              delete a stopped container and its files
+  gccontainers volume list
+  gccontainers volume backup NAME FILE  save a volume to a new file and check it
+  gccontainers volume restore NAME FILE make a new volume from a backup
+  gccontainers volume remove NAME       delete a volume and its files, for good
   gccontainers version
 
-FILE is a JSON description, or - for standard input.
+A container's FILE is a JSON description. Use - for standard input, or for
+standard output when making a backup.
 
 Options, before or after the command:
   --json              print one JSON value
@@ -130,20 +138,23 @@ func run(args []string, out io.Writer) error {
 	case engine.CmdSupervise:
 		return engine.Supervise(a.paths)
 	case engine.CmdWait:
-		return engine.Wait(a.paths)
+		return engine.Wait(a.paths, words[1:]...)
 	case engine.CmdInside:
 		return engine.Inside(a.paths)
+	case engine.CmdVolume:
+		return engine.VolumeStep(a.paths, words[1:])
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	command, rest := words[0], words[1:]
-	if (command == "engine" || command == "image") && len(rest) > 0 {
+	if (command == "engine" || command == "image" || command == "volume") && len(rest) > 0 {
 		command, rest = command+" "+rest[0], rest[1:]
 	}
 	want := map[string]int{
 		"engine check": 0, "engine start": 0, "engine status": 0, "engine stop": 0, "image list": 0, "list": 0, "version": 0,
 		"image import": 1, "plan": 1, "run": 1, "inspect": 1, "logs": 1, "stop": 1, "remove": 1,
+		"volume list": 0, "volume remove": 1, "volume backup": 2, "volume restore": 2,
 	}
 	n, ok := want[command]
 	if !ok {
@@ -159,6 +170,10 @@ func run(args []string, out io.Writer) error {
 	case "inspect", "logs", "stop", "remove":
 		if !workload.ValidName(rest[0]) {
 			return misuse("%q is not a container name", rest[0])
+		}
+	case "volume backup", "volume restore", "volume remove":
+		if !workload.ValidName(rest[0]) {
+			return misuse("%q is not a volume name", rest[0])
 		}
 	}
 	switch command {
@@ -180,6 +195,10 @@ func run(args []string, out io.Writer) error {
 		return a.runFile(ctx, rest[0])
 	case "logs":
 		return a.logs(rest[0])
+	case "volume backup":
+		return a.backup(ctx, rest[0], rest[1])
+	case "volume restore":
+		return a.restore(ctx, rest[0], rest[1])
 	}
 	return a.with(func(c *lifecycle.Client) error {
 		switch command {
@@ -208,6 +227,25 @@ func run(args []string, out io.Writer) error {
 			return a.changing(func() error {
 				x, err := c.Stop(ctx, rest[0])
 				return a.show(err, x, func() string { return line(x) })
+			})
+		case "volume list":
+			list, err := c.ListVolumes(ctx)
+			return a.show(err, list, func() string {
+				var b strings.Builder
+				for _, v := range list {
+					fmt.Fprintf(&b, "%s  %s  %s\n", v.Name, v.Created.Local().Format("2006-01-02 15:04"), orNone(strings.Join(v.UsedBy, ", "), "not used"))
+				}
+				return orNone(b.String(), "no volumes\n")
+			})
+		case "volume remove":
+			return a.changing(func() error {
+				changed, err := c.RemoveVolume(ctx, rest[0])
+				return a.show(err, map[string]any{"name": rest[0], "changed": changed}, func() string {
+					if !changed {
+						return "volume " + rest[0] + " was already gone\n"
+					}
+					return "volume " + rest[0] + " removed\n"
+				})
 			})
 		default: // remove
 			return a.changing(func() error {
@@ -261,7 +299,7 @@ func (a app) dial() (*grpc.ClientConn, *lifecycle.Client, error) {
 	} else if err != nil {
 		return nil, nil, err
 	}
-	c, err := lifecycle.New(conn, a.paths.Log)
+	c, err := lifecycle.New(conn, a.paths.Log, a.paths.Logger(), a.paths.Volumes())
 	if err != nil {
 		conn.Close()
 		return nil, nil, err
@@ -481,16 +519,99 @@ func (a app) runFile(ctx context.Context, path string) error {
 }
 
 func (a app) logs(name string) error {
-	f, err := os.OpenFile(a.paths.Log(name), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("there is no log for %s", name)
-	} else if err != nil {
-		return err
-	}
-	defer f.Close()
 	if a.json {
 		return misuse("logs prints the program's own output, so --json does not apply")
 	}
-	_, err = io.Copy(a.out, f)
+	err := logfile.Read(a.paths.Log(name), a.out)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("there is no log for %s", name)
+	}
 	return err
+}
+
+// backup writes to a name that only becomes the real one when the finished
+// file has been read back and matches its own checksum.
+func (a app) backup(ctx context.Context, name, path string) error {
+	if path == "-" {
+		if a.json {
+			return misuse("the backup itself goes to standard output, so --json does not apply")
+		}
+		return a.locked(func(c *lifecycle.Client) error {
+			sum, err := c.BackupVolume(ctx, name, a.out)
+			if err == nil {
+				fmt.Fprint(os.Stderr, described(sum))
+			}
+			return err
+		})
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("%s already exists; a backup never replaces a file", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".unfinished-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	var sum volume.Summary
+	err = a.locked(func(c *lifecycle.Client) (err error) {
+		sum, err = c.BackupVolume(ctx, name, f)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	back, err := volume.Check(f)
+	if err == nil && back.SHA256 != sum.SHA256 {
+		err = errors.New("its checksum changed")
+	}
+	if err != nil {
+		return fmt.Errorf("the finished file did not read back correctly, so it was not kept: %w", err)
+	}
+	if err := volume.Name(f.Name(), path); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return a.show(nil, sum, func() string { return path + "  " + described(sum) })
+}
+
+func described(s volume.Summary) string {
+	t := fmt.Sprintf("%d entries, %d bytes, sha256:%s\n", s.Entries, s.Bytes, s.SHA256)
+	if s.Skipped > 0 {
+		t += fmt.Sprintf("note: %d sockets, pipes or devices hold no data and were left out\n", s.Skipped)
+	}
+	if s.Attributes > 0 {
+		t += fmt.Sprintf("note: %d files have extended attributes, which are not included\n", s.Attributes)
+	}
+	return t
+}
+
+func (a app) restore(ctx context.Context, name, path string) error {
+	in := os.Stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		in = f
+	}
+	return a.locked(func(c *lifecycle.Client) error {
+		sum, err := c.RestoreVolume(ctx, name, in)
+		if err != nil {
+			return fmt.Errorf("nothing was restored: %w", err)
+		}
+		return a.show(nil, sum, func() string { return "volume " + name + " restored: " + described(sum) })
+	})
+}
+
+func (a app) locked(do func(*lifecycle.Client) error) error {
+	return a.with(func(c *lifecycle.Client) error { return a.changing(func() error { return do(c) }) })
 }

@@ -119,7 +119,7 @@ func TestPrepareRefusesSharedDirectories(t *testing.T) {
 func TestEngineProgramsMustBeTrustworthy(t *testing.T) {
 	bin := t.TempDir()
 	p := Paths{Bin: bin}
-	for _, b := range []string{"containerd", "containerd-shim-runc-v2", "runc"} {
+	for _, b := range []string{"containerd", "containerd-shim-runc-v2", "runc", LogProgram} {
 		if err := p.checkBinaries(); err == nil || !strings.Contains(err.Error(), "missing") {
 			t.Fatalf("%v", err)
 		}

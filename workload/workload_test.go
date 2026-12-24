@@ -118,3 +118,55 @@ func FuzzRead(f *testing.F) {
 		}
 	})
 }
+
+func TestVolumes(t *testing.T) {
+	read := func(volumes string) (Workload, string) {
+		t.Helper()
+		w, p, err := Read(strings.NewReader(`{"apiVersion":"` + APIVersion + `","name":"a","image":"b","volumes":` + volumes + `}`))
+		if err != nil {
+			t.Fatalf("%s: %v", volumes, err)
+		}
+		var out []string
+		for _, x := range p {
+			out = append(out, x.Field+": "+x.Reason)
+		}
+		return w, strings.Join(out, "\n")
+	}
+	w, p := read(`[{"name":"data","path":"/data"},{"name":"conf","path":"/etc/app","readOnly":true}]`)
+	if p != "" || len(w.Volumes) != 2 || w.Volumes[0] != (Volume{"data", "/data", false}) || w.Volumes[1] != (Volume{"conf", "/etc/app", true}) {
+		t.Fatalf("%+v %s", w.Volumes, p)
+	}
+	for volumes, want := range map[string]string{
+		`["data:/data"]`:                                        `volumes[0]: use an object`,
+		`[null]`:                                                `volumes[0]: use an object`,
+		`[{"name":"data"}]`:                                     `volumes[0].path: must be a full path`,
+		`[{"path":"/data"}]`:                                    `volumes[0].name: use 1 to 63`,
+		`[{"name":"../x","path":"/data"}]`:                      `volumes[0].name: use 1 to 63`,
+		`[{"name":"a","path":"data"}]`:                          `volumes[0].path: must be a full path`,
+		`[{"name":"a","path":"/data/../etc"}]`:                  `volumes[0].path: must be a full path`,
+		`[{"name":"a","path":"/"}]`:                             `volumes[0].path: / is needed`,
+		`[{"name":"a","path":"/proc/sys"}]`:                     `volumes[0].path: /proc/sys is needed`,
+		`[{"name":"a","path":"/tmp"}]`:                          `volumes[0].path: /tmp is needed`,
+		`[{"name":"a","path":"/a","source":"/home"}]`:           `volumes[0].source: folders of this computer`,
+		`[{"name":"a","path":"/a","size":"1GiB"}]`:              `volumes[0].size: unknown setting`,
+		`[{"name":"a","path":"/a","readonly":true}]`:            `volumes[0].readonly: unknown setting`,
+		`[{"name":"a","path":"/a","readOnly":"yes"}]`:           `volumes[0]: readOnly: expected bool`,
+		`[{"name":"a","path":"/a"},{"name":"a","path":"/b"}]`:   `volumes[1].name: a is used twice`,
+		`[{"name":"a","path":"/a"},{"name":"b","path":"/a"}]`:   `volumes[1].path: /a and /a overlap`,
+		`[{"name":"a","path":"/a"},{"name":"b","path":"/a/b"}]`: `volumes[1].path: /a and /a/b overlap`,
+	} {
+		if _, got := read(volumes); !strings.Contains(got, want) {
+			t.Errorf("%s:\n got  %s\n want %s", volumes, got, want)
+		}
+	}
+	if _, p := read(`[{"name":"a","path":"/ab"},{"name":"b","path":"/a"}]`); p != "" {
+		t.Errorf("neighbours are not nested: %s", p)
+	}
+	// Containers made before volumes existed must keep their digest.
+	if plain, _ := read(`[]`); plain.Digest("x") != (Workload{APIVersion: APIVersion, Name: "a", Image: "b", MemoryBytes: DefaultMemory, Pids: DefaultPids, Network: "none"}).Digest("x") {
+		t.Error("an empty list changes the digest")
+	}
+	if a, b := w.Digest("x"), (Workload{}).Digest("x"); a == b {
+		t.Error("volumes do not count")
+	}
+}
