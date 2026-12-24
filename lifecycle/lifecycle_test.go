@@ -52,7 +52,8 @@ func TestEnvironment(t *testing.T) {
 func TestSpecIsConfined(t *testing.T) {
 	ctx := namespaces.WithNamespace(context.Background(), Namespace)
 	w := workload.Workload{Name: "web", MemoryBytes: 64 << 20, Pids: 20, MilliCPU: 250}
-	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000})
+	at := func(name string) string { return "/volumes/" + name + "/data" }
+	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000}, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,17 @@ func TestSpecIsConfined(t *testing.T) {
 		}
 	}
 	w.WritableRoot = true
-	if s, _ := spec(ctx, Plan{Workload: w, Process: []string{"/app"}}); s.Root.Readonly {
-		t.Error("writableRoot was ignored")
+	w.Volumes = []workload.Volume{{Name: "a", Path: "/a"}, {Name: "b", Path: "/b", ReadOnly: true}}
+	if s, err = spec(ctx, Plan{Workload: w, Process: []string{"/app"}}, at); err != nil || s.Root.Readonly {
+		t.Error("writableRoot was ignored", err)
+	}
+	var got []string
+	for _, m := range s.Mounts {
+		if m.Type == "bind" {
+			got = append(got, m.Source+" "+m.Destination+" "+strings.Join(m.Options, ","))
+		}
+	}
+	if want := []string{"/volumes/a/data /a bind,nosuid,nodev,private,rw", "/volumes/b/data /b bind,nosuid,nodev,private,ro"}; !slices.Equal(got, want) {
+		t.Errorf("volumes: %q", got)
 	}
 }

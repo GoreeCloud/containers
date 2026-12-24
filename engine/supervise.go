@@ -69,42 +69,18 @@ func Supervise(p Paths) error {
 	if err != nil {
 		return err
 	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	defer w.Close()
-
 	// The kernel ties Pdeathsig to the thread that started the child.
 	runtime.LockOSThread()
 	cmd := exec.Command(exe, CmdWait, "--engine-dir", p.Bin)
-	cmd.ExtraFiles = []*os.File{r}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP,
-		Pdeathsig:  syscall.SIGKILL,
-	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("create namespaces: %w", err)
-	}
-	r.Close()
-	fail := func(err error) error {
-		cmd.Process.Kill()
-		cmd.Wait()
-		return err
-	}
-	if err := mapIDs(cmd.Process.Pid); err != nil {
-		return fail(err)
-	}
 	// Processes and limits cannot share a cgroup, so everything of ours moves
 	// down one level before the limits are switched on for containers.
-	if err := delegate(unit, os.Getpid(), cmd.Process.Pid); err != nil {
-		return fail(err)
+	err = startMapped(cmd, unix.CLONE_NEWUTS|unix.CLONE_NEWCGROUP, func(pid int) error {
+		return delegate(unit, os.Getpid(), pid)
+	})
+	if err != nil {
+		return err
 	}
-	if _, err := w.Write([]byte{1}); err != nil {
-		return fail(err)
-	}
-	w.Close()
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
@@ -117,6 +93,37 @@ func Supervise(p Paths) error {
 		cmd.Process.Signal(syscall.SIGTERM)
 		return <-done
 	}
+}
+
+// startMapped starts cmd in namespaces of its own, with the person as root and
+// their reserved IDs as everyone else. cmd must begin with CmdWait, which holds
+// it until the IDs are mapped and before has run.
+func startMapped(cmd *exec.Cmd, extra uintptr, before func(pid int) error) error {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	cmd.ExtraFiles = []*os.File{r}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | extra,
+		Pdeathsig:  syscall.SIGKILL,
+	}
+	err = cmd.Start()
+	r.Close()
+	if err != nil {
+		return fmt.Errorf("create namespaces: %w", err)
+	}
+	if err = mapIDs(cmd.Process.Pid); err == nil {
+		if err = before(cmd.Process.Pid); err == nil {
+			_, err = w.Write([]byte{1})
+		}
+	}
+	if err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+	}
+	return err
 }
 
 func ownCgroup() (string, error) {
@@ -172,15 +179,19 @@ func mapIDs(pid int) error {
 }
 
 // Wait blocks until the IDs are mapped, then replaces itself so that the new
-// program starts with rights inside the namespace.
-func Wait(p Paths) error {
+// program starts with rights inside the namespace. Without a next command that
+// is the engine.
+func Wait(p Paths, next ...string) error {
 	f := os.NewFile(3, "ready")
 	b := make([]byte, 1)
 	if _, err := io.ReadFull(f, b); err != nil {
 		return errors.New("the engine was not set up")
 	}
 	f.Close()
-	return syscall.Exec("/proc/self/exe", []string{"gccontainers", CmdInside, "--engine-dir", p.Bin}, os.Environ())
+	if len(next) == 0 {
+		next = []string{CmdInside}
+	}
+	return syscall.Exec("/proc/self/exe", append([]string{"gccontainers", "--engine-dir", p.Bin}, next...), os.Environ())
 }
 
 // Inside prepares the private view of the system and keeps containerd running.

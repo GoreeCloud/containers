@@ -14,13 +14,20 @@ Tested on Linux amd64 only. This is a development version with no release.
 | Limits memory, processes and CPU | Live test reads the limits from the kernel and exceeds the memory one |
 | Containers survive an engine crash and are found again | Live test kills the engine |
 | Leaves containers it did not create alone | Live test |
+| Named volumes keep files after a container is removed; a volume in use cannot be removed | Live test |
+| Backs up a volume to one tar file and restores it to a new volume; refuses damaged files | Live test restores a backup and starts a container on it; unit tests with damaged and hostile files |
+| Keeps at most 16 MiB of each container's output, always the newest | Live test prints 40 MiB |
 | JSON output and distinct exit codes | Unit and live tests |
 
 Defaults are strict: no network, read-only files except `/tmp`, `/run` and `/dev/shm`, seccomp on, no way to gain rights, and fewer capabilities than Docker gives.
 
 ### Known limits
 
-- A running container's log has no size limit. A log over 16 MiB is cleared at the next start.
+- A container must be stopped before its volumes can be backed up.
+- A program's normal output and its errors are kept in one log, but lines written at nearly the same moment may swap places.
+- Backups are not encrypted. They leave out extended attributes and access lists, and say so.
+- Folders of the computer itself cannot be shared with a container.
+- A volume has no size limit of its own.
 - Users must be given as numbers.
 - `engine stop` and a restart of the computer end containers. They do not start again by themselves.
 - After an engine crash, the exit codes of containers that had already stopped are lost.

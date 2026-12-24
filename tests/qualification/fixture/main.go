@@ -11,6 +11,22 @@ import (
 	"time"
 )
 
+// add appends to a file and says what it now holds.
+func add(dir string) string {
+	f, err := os.OpenFile(dir+"/starts", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "denied"
+	}
+	f.WriteString("x")
+	f.Close()
+	os.Mkdir(dir+"/private", 0o700)
+	os.WriteFile(dir+"/private/file", []byte("only mine"), 0o400)
+	os.Symlink("/etc/passwd", dir+"/link")
+	os.Mkdir(dir+"/closed", 0)
+	b, _ := os.ReadFile(dir + "/starts")
+	return string(b)
+}
+
 func main() {
 	mode := ""
 	if len(os.Args) > 1 {
@@ -33,6 +49,16 @@ func main() {
 		}
 	}
 	report := map[string]string{}
+	if mode == "chatter" { // far more output than may be kept
+		line := strings.Repeat("x", 1023) + "\n"
+		for range 40 << 10 {
+			os.Stdout.WriteString(line)
+		}
+		os.Stderr.WriteString("said everything\n")
+	}
+	if mode == "keep" { // count the starts in a volume, and leave awkward files
+		report["add"] = add(os.Args[2])
+	}
 	// Positive control: if the root itself is unreadable, every later probe
 	// fails for the wrong reason and must not count as confinement.
 	report["control"] = "ok"

@@ -5,11 +5,11 @@ None of this works yet. Order follows the [roadmap](ROADMAP.md).
 | Feature | Needed before it counts as done |
 | --- | --- |
 | Private networks and published ports | Works without root; containers reach only what they should |
-| Volumes, backup and restore | A restore that has been tested, not just a backup |
+| Volume size limits, backups while running, scheduled backups | A restore that has been tested, not just a backup |
 | Pulling images | Digest checks and no access to private addresses |
 | Building images | BuildKit qualified without root |
 | Automatic restart and start at login | Survives a real restart of the computer |
-| Health checks and log rotation | Live tests |
+| Health checks | Live tests |
 | User names, secrets | Read safely from the image; never visible in `inspect` |
 | Several containers per application, Compose files | Unsupported fields are named, never ignored |
 | `clusters`, remote agent, private registry | Separate qualification |

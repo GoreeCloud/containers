@@ -30,6 +30,8 @@ const (
 	DefaultPids   = 512
 	minMemory     = 6 << 20 // runc needs about this much to start anything
 	maxItems      = 256
+	maxVolumes    = 32
+	maxPath       = 4096
 	maxString     = 32 << 10
 )
 
@@ -48,6 +50,14 @@ type Workload struct {
 	MilliCPU     int64             `json:"milliCpu,omitempty"`
 	WritableRoot bool              `json:"writableRoot"`
 	Network      string            `json:"network"`
+	Volumes      []Volume          `json:"volumes,omitempty"`
+}
+
+// Volume is a named place for files that outlive the container.
+type Volume struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
 }
 
 // Problem is one reason a workload cannot run as written.
@@ -70,14 +80,14 @@ type file struct {
 	CPUs         *float64          `json:"cpus"`
 	WritableRoot bool              `json:"writableRoot"`
 	Network      *string           `json:"network"`
+	Volumes      []json.RawMessage `json:"volumes"`
 }
 
-var known = []string{"apiVersion", "name", "image", "command", "args", "env", "workingDir", "user", "memory", "pids", "cpus", "writableRoot", "network"}
+var known = []string{"apiVersion", "name", "image", "command", "args", "env", "workingDir", "user", "memory", "pids", "cpus", "writableRoot", "network", "volumes"}
 
 // Settings people will reasonably expect from other tools.
 var later = map[string]string{
 	"ports":       "publishing ports is not available yet; containers have no network",
-	"volumes":     "volumes are not available yet; files written by the container are lost when it is removed",
 	"secrets":     "secrets are not available yet; do not put them in env, where anyone who can inspect the container can read them",
 	"healthcheck": "health checks are not available yet",
 	"restart":     "automatic restart is not available yet",
@@ -292,6 +302,7 @@ func normalize(in file) (Workload, []Problem) {
 			w.MilliCPU = int64(math.Round(c * 1000))
 		}
 	}
+	w.Volumes = volumes(in.Volumes, bad)
 	sort.Slice(p, func(i, j int) bool {
 		if p[i].Field != p[j].Field {
 			return p[i].Field < p[j].Field
@@ -300,6 +311,59 @@ func normalize(in file) (Workload, []Problem) {
 	})
 	return w, p
 }
+
+// taken are places that every container already fills in itself.
+var taken = []string{"/", "/tmp", "/run", "/dev", "/proc", "/sys"}
+
+func volumes(raw []json.RawMessage, bad func(field, format string, a ...any)) []Volume {
+	if len(raw) > maxVolumes {
+		bad("volumes", "has more than %d entries", maxVolumes)
+		return nil
+	}
+	var out []Volume
+	for i, r := range raw {
+		field := fmt.Sprintf("volumes[%d]", i)
+		var parts map[string]json.RawMessage
+		if err := json.Unmarshal(r, &parts); err != nil || parts == nil {
+			bad(field, `use an object such as {"name": "data", "path": "/data"}`)
+			continue
+		}
+		for k := range parts {
+			switch k {
+			case "name", "path", "readOnly":
+			case "source", "hostPath", "bind":
+				bad(field+"."+k, "folders of this computer cannot be shared with a container; use a named volume")
+			default:
+				bad(field+"."+k, "unknown setting")
+			}
+		}
+		var v Volume
+		if err := json.Unmarshal(r, &v); err != nil {
+			bad(field, "%v", friendly(err))
+			continue
+		}
+		if !nameRE.MatchString(v.Name) {
+			bad(field+".name", "use 1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen")
+		}
+		if !path.IsAbs(v.Path) || path.Clean(v.Path) != v.Path || strings.ContainsRune(v.Path, 0) || len(v.Path) > maxPath {
+			bad(field+".path", "must be a full path such as /data")
+		} else if slices.Contains(taken, v.Path) || within(v.Path, "/proc") || within(v.Path, "/sys") || within(v.Path, "/dev") {
+			bad(field+".path", "%s is needed by the container itself", v.Path)
+		}
+		for _, o := range out {
+			if o.Name == v.Name {
+				bad(field+".name", "%s is used twice", v.Name)
+			}
+			if o.Path == v.Path || within(o.Path, v.Path) || within(v.Path, o.Path) {
+				bad(field+".path", "%s and %s overlap", o.Path, v.Path)
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func within(p, dir string) bool { return strings.HasPrefix(p, dir+"/") }
 
 func parseMemory(s string) (int64, error) {
 	m := memoryRE.FindStringSubmatch(s)

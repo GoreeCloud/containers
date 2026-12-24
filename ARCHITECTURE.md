@@ -24,6 +24,14 @@ containerd finds only the shim and runc from this project's folder, and `imports
 
 A container belongs to `gccontainers` only if it carries its label. Everything else in the engine can be seen but not changed.
 
+## Volumes and output
+
+A volume is a private folder that holds one folder for the container and a small record. The container writes under IDs that only exist in the person's reserved range, so that person cannot read or delete the files directly. Creating, removing, backing up and restoring therefore happen in a short-lived step of `gccontainers` that has the same IDs and no network. It needs no engine and no root.
+
+A new or restored volume is built under a temporary name and renamed once it is complete and on disk. An interrupted command never leaves half a volume behind.
+
+Each container has its own small program that writes its output, `gccontainers-log`. It outlives an engine crash, and it never makes a container wait or fail when the disk is full.
+
 ## Decisions so far
 
 **Engines are consumed, not copied.** containerd and runc are built from exact upstream commits. No upstream source is stored here, so updates stay simple and licences stay clear.
@@ -39,3 +47,15 @@ A container belongs to `gccontainers` only if it carries its label. Everything e
 ## Standalone engine profile
 
 containerd is built without its Kubernetes (CRI), ZFS and device-mapper plugins. A cluster profile will need its own qualification.
+
+## Could Codi replace the engines?
+
+GoreeCloud wants its own code, and engines that can be rewritten, in [Codi](https://github.com/GoreeCloud/codi). These are the answers on 24 December 2026. They are checked again as Codi grows, and an engine stays until its replacement passes the same tests.
+
+| Engine | Answer | Reason |
+| --- | --- | --- |
+| containerd | Yes, later | Storing images and following processes needs nothing that Codi could not have. It would need Codi to speak containerd's protocol first, so that both can run side by side |
+| runc | Yes, last | It needs direct system calls and full control over threads before a program starts. A mistake here lets a container escape, so it needs the most evidence |
+| libseccomp, libpathrs | Yes, with runc | They build system call filters and open paths safely. Neither is cryptography |
+
+Our own code moves in parts. Reading descriptions, volumes and the log writer need no engine protocol, so they can go first.
