@@ -370,7 +370,10 @@ func (t *target) write(x *tar.Header, body io.Reader) error {
 		if err := t.root.Symlink(x.Linkname, name); err != nil {
 			return err
 		}
-		return t.root.Lchown(name, x.Uid, x.Gid)
+		if err := t.root.Lchown(name, x.Uid, x.Gid); err != nil {
+			return err
+		}
+		return t.linkTime(name, x.ModTime)
 	case tar.TypeLink:
 		return t.root.Link(inside(x.Linkname), name)
 	}
@@ -386,6 +389,20 @@ func (t *target) write(x *tar.Header, body io.Reader) error {
 		return err
 	}
 	return f.Close()
+}
+
+// linkTime sets the time of a symlink itself, never of what it points to.
+func (t *target) linkTime(name string, at time.Time) error {
+	dir, err := t.root.Open(path.Dir(name))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	ts, err := unix.TimeToTimespec(at)
+	if err != nil {
+		return err
+	}
+	return unix.UtimesNanoAt(int(dir.Fd()), path.Base(name), []unix.Timespec{ts, ts}, unix.AT_SYMLINK_NOFOLLOW)
 }
 
 // finish sets the directories last, deepest first, because writing into one

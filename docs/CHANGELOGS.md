@@ -4,6 +4,7 @@
 
 ### 24 December 2026
 
+- Restoring a volume also brings back the dates of symbolic links.
 - Named volumes, with backup to a checked tar file and restore to a new volume.
 - Container output is limited to 16 MiB. The engine folder needs one more program, `gccontainers-log`.
 - First `gccontainers`: engine check, start and stop, image import, plan, run, list, inspect, logs, stop and remove, without root.
