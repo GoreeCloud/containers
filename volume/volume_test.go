@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func must(t *testing.T, err error) {
@@ -42,6 +44,11 @@ func filled(t *testing.T) Store {
 	must(t, os.Chmod(filepath.Join(d, "a/b"), 0o555))
 	must(t, os.Chtimes(filepath.Join(d, "a/b"), old, old))
 	must(t, syscall.Mkfifo(filepath.Join(d, "pipe"), 0o600))
+	// Everything gets an old time, so that a time that is not restored shows.
+	ts := []unix.Timespec{unix.NsecToTimespec(old.UnixNano()), unix.NsecToTimespec(old.UnixNano())}
+	for _, l := range []string{"out", "a/dangling", "a", "."} {
+		must(t, unix.UtimesNanoAt(unix.AT_FDCWD, filepath.Join(d, l), ts, unix.AT_SYMLINK_NOFOLLOW))
+	}
 	t.Cleanup(func() { // read-only folders would stop the test's own cleanup
 		filepath.Walk(s.Dir, func(p string, i os.FileInfo, err error) error {
 			if err == nil && i.IsDir() {
@@ -82,9 +89,7 @@ func tree(t *testing.T, dir string) string {
 			}
 			inode[st.Ino] = rel
 		}
-		if i.Mode().Type() != os.ModeSymlink && rel != "." {
-			line += " " + i.ModTime().UTC().String()
-		}
+		line += " " + i.ModTime().UTC().String()
 		out.WriteString(line + "\n")
 		return nil
 	}))
