@@ -127,9 +127,10 @@ ok "a read-only volume cannot be changed" '"$g" run "$(file reader "{\"args\":[\
 ok "removing a volume deletes files of every user, and again is harmless" '[ "$("$g" volume remove data --json | jq .changed)" = true ] && [ "$("$g" volume remove data --json | jq .changed)" = false ] && "$g" volume remove again && [ -z "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" ]'
 ok "a volume that disappeared is not quietly replaced" '"$g" run "$top/keep.json" >/dev/null && "$g" stop keep >/dev/null && mv "$XDG_DATA_HOME/gccontainers/volumes/data" "$top/moved" && [ "$(code "$g" run "$top/keep.json")" = 3 ] && grep -q "has disappeared" "$top/out" && "$g" remove keep && mv "$top/moved" "$XDG_DATA_HOME/gccontainers/volumes/data" && "$g" volume remove data'
 
-# Read in full first: a reader that stops early would count as an error here.
-ok "a container's log stays within its limit and keeps the end" '"$g" run "$(file chatter "{\"args\":[\"chatter\"]}")" && waitfor "\"$g\" logs chatter | tail -1 | grep -q control"; "$g" logs chatter >"$top/said"
-	kept=$(du -cb "$XDG_DATA_HOME"/gccontainers/logs/chatter.log* | tail -1 | cut -f1); shown=$(wc -c <"$top/said"); words=$(grep -c "said everything" "$top/said"); last=$(tail -1 "$top/said" | grep -c control)
+# Output and errors are two channels, so the last two lines may come in either
+# order. Read in full first: a reader that stops early would count as an error.
+ok "a container's log stays within its limit and keeps the end" '"$g" run "$(file chatter "{\"args\":[\"chatter\"]}")" && waitfor "\"$g\" logs chatter | tail -2 | grep -q control"; "$g" logs chatter >"$top/said"
+	kept=$(du -cb "$XDG_DATA_HOME"/gccontainers/logs/chatter.log* | tail -1 | cut -f1); shown=$(wc -c <"$top/said"); words=$(grep -c "said everything" "$top/said"); last=$(tail -2 "$top/said" | grep -c control)
 	echo "kept $kept bytes, showed $shown, last words $words, report $last"; [ "$kept" -le 16777216 ] && [ "$shown" -gt 8388608 ] && [ "$words:$last" = 1:1 ]'
 L=$(pgrep -u "$(id -u)" -f "gccontainers-log file .*/chatter.log"); echo "INFO log-writer-memory-kb $(awk '/VmRSS/{print $2}' "/proc/$L/status")"
 "$g" stop chatter >/dev/null; "$g" remove chatter >/dev/null

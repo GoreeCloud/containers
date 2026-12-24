@@ -24,6 +24,7 @@ Defaults are strict: no network, read-only files except `/tmp`, `/run` and `/dev
 ### Known limits
 
 - A container must be stopped before its volumes can be backed up.
+- A program's normal output and its errors are kept in one log, but lines written at nearly the same moment may swap places.
 - Backups are not encrypted. They leave out extended attributes and access lists, and say so.
 - Folders of the computer itself cannot be shared with a container.
 - A volume has no size limit of its own.
