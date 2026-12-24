@@ -6,6 +6,7 @@
 
 - First `gccontainers`: engine check, start and stop, image import, plan, run, list, inspect, logs, stop and remove, without root.
 - Security: containerd 2.4.4, which fixes CVE-2026-53490, CVE-2026-156993 and CVE-2026-156994.
+- When a folder can be changed by other users, the message now gives the exact command that fixes it.
 - Containers get their own cgroup view, which containerd's default settings leave out.
 - Documentation follows GoreeCloud's current file names.
 

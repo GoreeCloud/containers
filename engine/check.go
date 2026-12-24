@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -70,6 +71,10 @@ func (p Paths) Checks() []Check {
 	c := Check{Name: "engine programs", OK: true, Needed: true, Detail: p.Bin}
 	if err := p.checkBinaries(); err != nil {
 		c.OK, c.Detail, c.Fix = false, err.Error(), "install the engine programs, or name their folder with --engine-dir"
+		if shared := (sharedError{}); errors.As(err, &shared) {
+			c.Detail = fmt.Sprintf("%s can be changed by other users (mode %o)", shared.path, shared.mode)
+			c.Fix = shared.fix()
+		}
 	}
 	return append(cs, c)
 }
