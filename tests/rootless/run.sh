@@ -1,0 +1,129 @@
+#!/bin/bash
+# shellcheck disable=SC2016,SC2034 # checks are quoted on purpose and run by ok
+#
+# Live test of gccontainers as an ordinary user, straight on this machine.
+#
+#   tests/rootless/run.sh DIR
+#
+# DIR holds the programs built by tests/qualification/qualify.sh. Everything
+# the test creates lives in a temporary folder. It refuses to start if a
+# gccontainers engine is already running for this user.
+set -uo pipefail
+if [ $# != 1 ] || [ ! -x "$1/gccontainers" ]; then sed -n '4,8p' "$0"; exit 2; fi
+[ "$(id -u)" != 0 ] || { echo "run this as an ordinary user"; exit 2; }
+systemctl --user is-active --quiet gccontainers-engine.service && { echo "an engine is already running; nothing was changed"; exit 2; }
+
+top=$(mktemp -d); mkdir -p "$top/bin" "$top/libexec/gccontainers"
+install -m 0755 "$1/gccontainers" "$1/mkimage" "$1/fixture" "$1/ctr" "$top/bin/"
+install -m 0755 "$1/containerd" "$1/containerd-shim-runc-v2" "$1/runc" "$top/libexec/gccontainers/"
+export XDG_DATA_HOME=$top/data XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+g=$top/bin/gccontainers; sock=$XDG_RUNTIME_DIR/gccontainers/engine.sock
+unit=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/gccontainers-engine.service
+pass=0; fail=0; img=localhost/fixture:v1
+
+cleanup() {
+	"$g" engine stop --force >/dev/null 2>&1
+	# Files made by containers belong to mapped IDs; remove them as mapped root.
+	unshare --map-auto --map-root-user --user rm -rf "$top" 2>/dev/null || rm -rf "$top"
+}
+trap cleanup EXIT
+# Each check runs in its own shell, so it can give up early.
+ok() { if (eval "$2"); then echo "PASS $1"; pass=$((pass + 1)); else echo "FAIL $1"; fail=$((fail + 1)); fi; }
+code() { "$@" >"$top/out" 2>"$top/err"; echo $?; }
+waitfor() { for _ in $(seq 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+get() { "$g" inspect "$1" --json | jq -r ".$2"; }
+file() { # name extra-json : prints the path of a description
+	local extra=${2:-}
+	jq -n --arg n "$1" --arg i "$img" --argjson x "${extra:-null}" '{apiVersion:"goreecloud.container/v1alpha1",name:$n,image:$i}+$x' >"$top/$1.json"
+	echo "$top/$1.json"
+}
+others() { docker ps -aq --no-trunc 2>/dev/null | sort; docker images -aq --no-trunc 2>/dev/null | sort; }
+
+others_before=$(others)
+"$g" engine check
+ok "this computer is ready" '[ "$(code "$g" engine check)" = 0 ]'
+ok "a session without helper rights is explained" '[ "$(code setpriv --no-new-privs "$g" engine check)" = 3 ] && grep -q NoNewPrivs "$top/out"'
+ok "nothing works before the engine starts, and says why" '[ "$(code "$g" list)" = 1 ] && grep -q "engine start" "$top/err"'
+
+t0=$(date +%s%N); ok "engine starts" '"$g" engine start || { journalctl --user -u gccontainers-engine -n 40 --no-pager; cat "$XDG_DATA_HOME/gccontainers/engine.log"; false; }'
+echo "INFO engine-start-ms $((($(date +%s%N) - t0) / 1000000))"
+[ $fail = 0 ] || { echo "RESULT pass=$pass fail=$fail"; exit 1; }
+ok "starting again changes nothing" '[ "$("$g" engine start --json | jq .changed)" = false ]'
+ok "only this user can reach the socket" '[ "$(stat -c %a:%u "$(dirname "$sock")")" = "700:$(id -u)" ]'
+D=$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")
+ok "the engine is not root on this computer" '[ "$(stat -c %u /proc/$D)" = "$(id -u)" ]'
+ok "the engine sees no other engine's socket" '[ -d /proc/$D/root/run/containerd ] && [ ! -e /proc/$D/root/run/docker.sock ] && [ ! -e /proc/$D/root/run/containerd/containerd.sock ]'
+"$g" engine status
+
+"$top/bin/mkimage" -binary "$top/bin/fixture" -name $img -out "$top/good.tar" >"$top/digest"
+"$top/bin/mkimage" -binary "$top/bin/fixture" -name $img -corrupt -out "$top/bad.tar" >/dev/null
+"$top/bin/mkimage" -binary "$top/bin/mkimage" -name $img -corrupt -out "$top/other.tar" >/dev/null
+ok "a damaged image is refused" '[ "$(code "$g" image import "$top/bad.tar")" = 1 ] && grep -q "damaged or incomplete" "$top/err" && [ "$("$g" image list)" = "no images" ]'
+ok "a missing image is a named problem" '[ "$(code "$g" plan "$(file one)")" = 3 ] && grep -q "not imported" "$top/out"'
+ok "a good image imports" '[ "$("$g" image import "$top/good.tar" --json | jq -r ".[0].digest")" = "$(cat "$top/digest")" ]'
+ok "a damaged newer image does not replace a good one" '[ "$(code "$g" image import "$top/other.tar")" = 1 ] && [ "$("$g" image list --json | jq -r ".[0].digest")" = "$(cat "$top/digest")" ]'
+
+sleep 2 # long enough for the engine to clean up content that nothing uses
+small='{"memory":"64MiB","pids":40,"cpus":0.5}'
+"$g" plan "$(file one "$small")"
+ok "a plan changes nothing" '[ "$("$g" list)" = "no containers" ]'
+ok "a plan and a run name every unsupported setting" 'f=$(file bad "{\"ports\":[80],\"volumes\":[],\"memory\":\"lots\"}"); for c in plan run; do [ "$(code "$g" $c "$f")" = 3 ] && [ "$(grep -c problem "$top/out")" = 3 ] || exit 1; done; [ "$("$g" list)" = "no containers" ]'
+
+t0=$(date +%s%N); ok "a container runs" '"$g" run "$top/one.json"'; echo "INFO run-ms $((($(date +%s%N) - t0) / 1000000)) (includes a 300 ms check that it stays up)"
+P=$(get one pid)
+ok "it is running" '[ "$(get one state)" = running ] && [ -d /proc/$P ]'
+ok "running it again changes nothing" '[ "$("$g" run "$top/one.json" --json | jq -c "[.changed,.pid]")" = "[false,$P]" ]'
+ok "different settings are refused" '[ "$(code "$g" run "$(file one "{\"memory\":\"80MiB\"}")")" = 3 ] && [ "$(get one pid)" = "$P" ]'
+file one "$small" >/dev/null
+waitfor '"$g" logs one 2>/dev/null | grep -q control'; R=$("$g" logs one | tail -1); echo "INFO observed $R"
+r() { jq -r ".$1" <<<"$R"; }
+ok "positive control: the test program can read its own root" '[ "$(r control)" = ok ]'
+ok "pid 1, seccomp, no_new_privs, no capabilities as a normal user" '[ "$(r pid):$(r Seccomp):$(r NoNewPrivs):$(r CapEff)" = "1:2:1:0000000000000000" ]'
+for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_root; do ok "$k denied" "[ \"\$(r $k)\" = denied ]"; done
+ok "/tmp is writable" '[ "$(r write_tmp)" = ALLOWED ]'
+ok "no network but loopback" '[ "$(r links)" = lo ]'
+ok "its own cgroup view" '[ "$(r cgroup)" = "0::/" ]'
+ok "its user is a mapped ID, not a real account" '[ "$(stat -c %u /proc/$P)" -ge 65536 ]'
+ok "limits are set in the kernel" '[ "$(cat "$unit/containers/one/memory.max"):$(cat "$unit/containers/one/pids.max"):$(cat "$unit/containers/one/cpu.max")" = "67108864:40:50000 100000" ]'
+
+"$g" run "$(file rooted '{"user":"0"}')"; waitfor '"$g" logs rooted 2>/dev/null | grep -q control'; R=$("$g" logs rooted | tail -1); echo "INFO observed-root $R"
+ok "root inside is this user outside" '[ "$(stat -c %u /proc/$(get rooted pid))" = "$(id -u)" ] && [ "$(r Uid | cut -f1)" = 0 ] && [ "$(r control)" = ok ]'
+ok "root inside has the reduced capabilities only" '[ "$(r CapBnd)" = 00000000800405fb ]'
+for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_root; do ok "root inside: $k denied" "[ \"\$(r $k)\" = denied ]"; done
+
+ok "an exit code is reported" '"$g" run "$(file seven "{\"args\":[\"exit7\"]}")" && waitfor "[ \"\$(get seven exitCode)\" = 7 ]"'
+ok "too much memory ends only that container" '"$g" run "$(file eat "{\"args\":[\"eat\"],\"memory\":\"32MiB\"}")"; waitfor "[ \"\$(get eat state)\" = stopped ]" && [ "$(get eat exitCode)" = 137 ] && [ "$(get one pid)" = "$P" ]'
+
+kill -9 "$D"; ok "containers survive an engine crash, and a command says what happened" '[ "$(code "$g" list)" = 1 ] && grep -q "restarts by itself" "$top/err" && [ -d /proc/$P ]'
+ok "the engine comes back and finds the same process" 'waitfor "[ \"\$(get one pid 2>/dev/null)\" = \"$P\" ]" && [ "$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")" != "$D" ]'
+
+echo '{"ociVersion":"1.1.0","process":{"args":["/x"],"cwd":"/","user":{"uid":0,"gid":0}},"root":{"path":"rootfs"},"linux":{}}' >"$top/spec.json"
+ok "someone else's container can be made for the next test" '"$top/bin/ctr" -a "$sock" -n gccontainers containers create --config "$top/spec.json" foreign'
+ok "it is shown but never changed" '[ "$(get foreign managed)" = false ] && for c in "stop foreign" "remove foreign" "run $(file foreign)"; do [ "$(code "$g" $c)" != 0 ] || exit 1; grep -q "not created by gccontainers" "$top/out" "$top/err" || exit 1; done; [ "$(get foreign managed)" = false ]'
+"$top/bin/ctr" -a "$sock" -n gccontainers containers delete foreign
+
+ok "a running container cannot be removed" '[ "$(code "$g" remove one)" = 1 ] && [ "$(get one pid)" = "$P" ]'
+ok "stop lets the program end properly" '[ "$("$g" stop one --json | jq -c "[.state,.exitCode,.changed]")" = "[\"stopped\",0,true]" ]'
+ok "stopping again changes nothing" '[ "$("$g" stop one --json | jq .changed)" = false ]'
+ok "a stopped container starts again" '[ "$("$g" run "$top/one.json" --json | jq -c "[.state,.changed]")" = "[\"running\",true]" ]'
+"$g" run "$(file stubborn '{"args":["stubborn"]}')"; t0=$(date +%s)
+ok "a program that ignores the request is ended" '[ "$("$g" stop stubborn --json | jq .exitCode)" = 137 ] && [ $(($(date +%s) - t0)) -ge 9 ]'
+
+ok "the engine will not stop under running containers" '[ "$(code "$g" engine stop)" = 1 ] && grep -q "one" "$top/err" && [ "$(get one state)" = running ]'
+P=$(get one pid); D=$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")
+echo "INFO engine-memory-kb containerd $(awk '/VmRSS/{print $2}' "/proc/$D/status")"
+ok "--force stops everything" '"$g" engine stop --force || exit 1
+	waitfor "[ ! -d /proc/$P ] && [ ! -d /proc/$D ] && [ ! -d \"$unit\" ]" && exit 0
+	for p in $P $D; do echo "still there: $p $(tr "\0" " " </proc/$p/cmdline) $(grep State /proc/$p/status)"; done 2>/dev/null
+	find "$unit" -name cgroup.procs 2>/dev/null | while read -r f; do echo "$f: $(tr "\n" " " <"$f")"; done; exit 1'
+ok "the program was asked first and ended properly" '[ "$(tail -1 "$XDG_DATA_HOME/gccontainers/logs/one.log")" = bye ]'
+ok "images and containers are kept" '"$g" engine start && [ "$(get one state)" = stopped ] && [ "$("$g" image list --json | jq length)" = 1 ]'
+ok "they run again" '[ "$("$g" run "$top/one.json" --json | jq -r .state)" = running ]'
+
+"$g" stop one >/dev/null; "$g" stop rooted >/dev/null
+for c in one rooted seven eat stubborn; do ok "remove $c" "[ \"\$(\"\$g\" remove $c --json | jq .changed)\" = true ]"; done
+ok "removing again is harmless" '[ "$("$g" remove one --json | jq .changed)" = false ]'
+ok "nothing is left behind" '[ "$("$g" list)" = "no containers" ] && [ -z "$(ls "$XDG_DATA_HOME/gccontainers/logs")" ] && ! "$top/bin/ctr" -a "$sock" -n gccontainers snapshots ls | grep -q Active && ! pgrep -u "$(id -u)" -f containerd-shim-runc-v2 >/dev/null'
+ok "the engine stops cleanly" '"$g" engine stop && ! systemctl --user is-active --quiet gccontainers-engine.service'
+ok "Docker's containers and images are untouched" '[ "$others_before" = "$(others)" ]'
+echo "RESULT pass=$pass fail=$fail"; [ $fail = 0 ]

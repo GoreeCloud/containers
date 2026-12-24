@@ -14,7 +14,7 @@ There is no supported release yet, so fixes go to `main` only.
 
 ## Not covered yet
 
-- Authentication, authorization and audit. There is no management API.
+- Authorization beyond the Linux user account, and audit. Anyone who can use your account can use your containers.
 - Networking, persistent volumes, registries and image signatures.
 - Upstream's runc integration tests, and any platform other than Linux on amd64.
 - Resistance to a deliberate container escape. The checks confirm that controls are active; they are not a penetration test.

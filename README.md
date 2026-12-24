@@ -4,36 +4,57 @@
 
 A self-hosted, local-first container platform in early development. The goal is one system for building images, running containers without root, and deploying applications, with no Docker or Podman installation required.
 
-**There is nothing to install yet.** This repository currently holds the first tested foundations. Do not use it for real workloads.
+**This is an early development version.** It can run one container at a time from an imported image, without root. There is no installer or release, and containers have no network or volumes yet. Do not use it for anything you cannot lose.
 
 ## What works today
 
 | Part | What it does |
 | --- | --- |
+| [`gccontainers`](cmd/gccontainers) | Checks your computer, starts a private engine, and plans, runs, inspects, stops and removes containers. |
 | [Inventory adapter](adapters/containerd/inventory) | Reads containers and images from containerd. It has no write operations. |
 | [Local transport](adapters/containerd/transport) | Connects only to a private local socket served by the expected user, and limits reply sizes. |
 | [Engine qualification](tests/qualification) | Builds hardened runc and containerd from pinned source, then runs real containers through start, crash, recovery and removal. |
 | [Advisory gate](tools/advisories.py) | Fails when anything compiled in has a known vulnerability. |
 
-Only Linux on amd64 has been tested. [Features](docs/FEATURES.md) separates what exists from what is planned.
+Only Linux on amd64 has been tested. See [what works and its limits](docs/IMPLEMENTED%20FEATURES.md) and [what is planned](docs/PLANNED%20FEATURES.md).
 
 ## Try it
 
-Run the tests (Go 1.26 or later):
+You need Linux on amd64 with systemd and cgroup v2, plus git, Podman and about 10 GB of free disk to build the engine programs. Podman is only for building.
 
 ```
-go test ./...
+tests/qualification/qualify.sh fetch image modules build
+alias gccontainers="$PWD/.qualification/out/gccontainers --engine-dir $PWD/.qualification/out"
+gccontainers engine check
 ```
 
-Reproduce the engine qualification (git and Podman, about 10 GB of free disk):
+If the check finds a problem, it tells you how to fix it. Then import an image archive and describe a container in `web.json`:
 
 ```
-tests/qualification/qualify.sh all
-python3 tools/advisories.py .qualification/evidence/packages-*.tsv
-tests/qualification/qualify.sh clean
+gccontainers engine start
+gccontainers image import app.tar
+gccontainers image list
 ```
 
-It runs in throwaway containers and does not touch containers you already have.
+```json
+{
+  "apiVersion": "goreecloud.container/v1alpha1",
+  "name": "web",
+  "image": "localhost/app:v1",
+  "memory": "256MiB"
+}
+```
+
+```
+gccontainers plan web.json
+gccontainers run web.json
+gccontainers logs web
+gccontainers stop web
+gccontainers remove web
+gccontainers engine stop
+```
+
+`gccontainers help` lists everything. To repeat all engine tests and the vulnerability check, run `tests/qualification/qualify.sh all` and `python3 tools/advisories.py .qualification/evidence/packages-*.tsv`. The kit runs in throwaway containers and does not touch containers you already have.
 
 ## Your infrastructure, not ours
 
@@ -41,6 +62,6 @@ This software never contacts GoreeCloud servers. When there is something to depl
 
 ## More
 
-[Architecture](ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Objectives](docs/OBJECTIVES.md) · [Third-party components](IMPORTS.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Architecture](ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Objectives](docs/COMPETITIVE-OBJECTIVES.md) · [Third-party components](IMPORTS.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelogs](docs/CHANGELOGS.md) · [Integrations](docs/INTEGRATIONS.md)
 
 Original source is licensed under [Apache-2.0](LICENSE).

@@ -25,8 +25,11 @@ const (
 	// MaxResponseBytes bounds a single decoded gRPC message before the
 	// inventory adapter's own record limits apply.
 	MaxResponseBytes = 8 << 20
-	dialTimeout      = 3 * time.Second
-	maxSocketPath    = 107 // sockaddr_un limit on Linux, excluding the NUL.
+	// MaxRequestBytes leaves room for the 1 MiB pieces containerd's client
+	// sends when it stores an image.
+	MaxRequestBytes = 4 << 20
+	dialTimeout     = 3 * time.Second
+	maxSocketPath   = 107 // sockaddr_un limit on Linux, excluding the NUL.
 )
 
 var (
@@ -91,7 +94,7 @@ func Dial(path string, uid uint32) (*grpc.ClientConn, error) {
 		}),
 		grpc.WithDefaultCallOptions(
 			grpc.MaxCallRecvMsgSize(MaxResponseBytes),
-			grpc.MaxCallSendMsgSize(64<<10)),
+			grpc.MaxCallSendMsgSize(MaxRequestBytes)),
 	)
 }
 

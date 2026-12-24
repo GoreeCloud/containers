@@ -27,12 +27,13 @@ jobs:
       - run: go test -race -count=1 ./...
       - run: python3 -m unittest -v advisories_test
         working-directory: tools
-      - run: shellcheck -x tests/qualification/qualify.sh && shellcheck -s bash -S warning -e SC1091,SC2013,SC2034,SC2154 tests/qualification/in/*.sh
+      - run: shellcheck -x tests/qualification/qualify.sh tests/rootless/run.sh && shellcheck -s bash -S warning -e SC1091,SC2013,SC2034,SC2154 tests/qualification/in/*.sh
       - name: Required documents
         run: |
-          for f in README.md ARCHITECTURE.md IMPORTS.md SECURITY.md CONTRIBUTING.md CHANGELOG.md LICENSE NOTICE \
-            docs/FEATURES.md docs/OBJECTIVES.md docs/ROADMAP.md; do test -s "$f" || { echo "missing $f"; exit 1; }; done
-  # Rootful, because this machine is disposable. Rootless is tested on real hosts.
+          for f in README.md ARCHITECTURE.md IMPORTS.md SECURITY.md CONTRIBUTING.md LICENSE NOTICE docs/ROADMAP.md \
+            docs/CHANGELOGS.md "docs/IMPLEMENTED FEATURES.md" "docs/PLANNED FEATURES.md" docs/COMPETITIVE-OBJECTIVES.md docs/INTEGRATIONS.md; do test -s "$f" || { echo "missing $f"; exit 1; }; done
+  # The builds and engine tests run as root here, because this machine is
+  # disposable. The last steps run gccontainers itself as an ordinary user.
   engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -48,3 +49,19 @@ jobs:
         run: sudo --preserve-env=GITHUB_TOKEN sh -c 'python3 tools/advisories.py .qualification/evidence/packages-*.tsv'
       - run: sudo NETWORK=bridge tests/qualification/qualify.sh runc-tests
       - run: sudo NETWORK=bridge tests/qualification/qualify.sh live
+      - name: Prepare an ordinary user session
+        run: |
+          sudo cp -r .qualification/out "$HOME/engine" && sudo chown -R "$USER" "$HOME/engine"
+          sudo loginctl enable-linger "$USER"
+          grep "^$USER:" /etc/subuid /etc/subgid
+          sudo apt-get install -y --no-install-recommends uidmap
+      - name: AppArmor's limit is explained, not hit
+        run: |
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          out=$("$HOME/engine/gccontainers" engine check --engine-dir "$HOME/engine") && exit 1
+          echo "$out" | grep -q 'PROBLEM  user namespaces: AppArmor'
+      - name: gccontainers without root
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          tests/rootless/run.sh "$HOME/engine"

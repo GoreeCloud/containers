@@ -4,7 +4,7 @@ No third-party source is stored in this repository. Exact versions, commits and 
 
 | Component | Version | Licence | Used for |
 | --- | --- | --- | --- |
-| [containerd](https://github.com/containerd/containerd) | 2.4.3 | Apache-2.0 | Engine under qualification |
+| [containerd](https://github.com/containerd/containerd) | 2.4.4 | Apache-2.0 | Engine; its client library is part of `gccontainers` |
 | [containerd API](https://github.com/containerd/containerd/tree/main/api) | 1.12.0 | Apache-2.0 | Linked by the inventory adapter |
 | [runc](https://github.com/opencontainers/runc) | 1.6.1 | Apache-2.0 | Engine under qualification |
 | [libseccomp](https://github.com/seccomp/libseccomp) | 2.6.2 | LGPL-2.1 | Statically linked into the runc test build |

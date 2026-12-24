@@ -1,0 +1,89 @@
+package lifecycle
+
+import (
+	"context"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/containerd/containerd/v2/pkg/namespaces"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+
+	"github.com/GoreeCloud/containers/workload"
+)
+
+func TestProcess(t *testing.T) {
+	img := ocispec.ImageConfig{Entrypoint: []string{"/app"}, Cmd: []string{"serve"}}
+	for name, c := range map[string]struct {
+		w    workload.Workload
+		c    ocispec.ImageConfig
+		want []string
+	}{
+		"image only":                {workload.Workload{}, img, []string{"/app", "serve"}},
+		"args replace cmd":          {workload.Workload{Args: []string{"-v"}}, img, []string{"/app", "-v"}},
+		"empty args drop cmd":       {workload.Workload{Args: []string{}}, img, []string{"/app"}},
+		"command drops both":        {workload.Workload{Command: []string{"/sh"}}, img, []string{"/sh"}},
+		"command with args":         {workload.Workload{Command: []string{"/sh"}, Args: []string{"-c"}}, img, []string{"/sh", "-c"}},
+		"cmd without an entrypoint": {workload.Workload{}, ocispec.ImageConfig{Cmd: []string{"/x"}}, []string{"/x"}},
+	} {
+		if got := process(c.w, c.c); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	// The image's own list must not be changed by appending to it.
+	e := append(make([]string, 0, 8), "/app")
+	process(workload.Workload{Args: []string{"a"}}, ocispec.ImageConfig{Entrypoint: e})
+	if e[:2][1] == "a" {
+		t.Error("the image's entrypoint was written to")
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	got := environment([]string{"PATH=/bin", "A=image", "broken"}, map[string]string{"A": "file", "B": "a=b"})
+	if want := []string{"A=file", "B=a=b", "PATH=/bin"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%q", got)
+	}
+	if got := environment(nil, nil); len(got) != 1 || !strings.HasPrefix(got[0], "PATH=/usr/local") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestSpecIsConfined(t *testing.T) {
+	ctx := namespaces.WithNamespace(context.Background(), Namespace)
+	w := workload.Workload{Name: "web", MemoryBytes: 64 << 20, Pids: 20, MilliCPU: 250}
+	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Root.Readonly || !s.Process.NoNewPrivileges || s.Linux.Seccomp == nil || s.Process.User.UID != 1000 || s.Process.Cwd != "/" {
+		t.Errorf("not confined: %+v %+v", s.Root, s.Process)
+	}
+	r := s.Linux.Resources
+	if *r.Memory.Limit != 64<<20 || *r.Memory.Swap != 64<<20 || *r.Pids.Limit != 20 || *r.CPU.Quota != 25000 || *r.CPU.Period != 100000 {
+		t.Errorf("limits: %+v", r)
+	}
+	for _, c := range s.Process.Capabilities.Bounding {
+		if slices.Contains([]string{"CAP_SYS_ADMIN", "CAP_NET_RAW", "CAP_MKNOD", "CAP_NET_ADMIN", "CAP_SYS_PTRACE"}, c) {
+			t.Errorf("has %s", c)
+		}
+	}
+	kinds := map[string]bool{}
+	for _, n := range s.Linux.Namespaces {
+		kinds[string(n.Type)] = n.Path == ""
+	}
+	for _, k := range []string{"pid", "ipc", "uts", "mount", "network", "cgroup"} {
+		if !kinds[k] {
+			t.Errorf("shares the %s namespace", k)
+		}
+	}
+	for _, m := range s.Mounts {
+		if m.Type == "bind" {
+			t.Errorf("mounts %s from outside", m.Source)
+		}
+	}
+	w.WritableRoot = true
+	if s, _ := spec(ctx, Plan{Workload: w, Process: []string{"/app"}}); s.Root.Readonly {
+		t.Error("writableRoot was ignored")
+	}
+}
