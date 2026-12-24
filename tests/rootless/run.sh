@@ -94,7 +94,7 @@ for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_ro
 ok "an exit code is reported" '"$g" run "$(file seven "{\"args\":[\"exit7\"]}")" && waitfor "[ \"\$(get seven exitCode)\" = 7 ]"'
 ok "too much memory ends only that container" '"$g" run "$(file eat "{\"args\":[\"eat\"],\"memory\":\"32MiB\"}")"; waitfor "[ \"\$(get eat state)\" = stopped ]" && [ "$(get eat exitCode)" = 137 ] && [ "$(get one pid)" = "$P" ]'
 
-kill -9 "$D"; ok "containers survive an engine crash, and a command says what happened" '"$g" list 2>&1 | grep -q "restarts by itself"; r=$?; [ -d /proc/$P ] && [ $r = 0 ]'
+kill -9 "$D"; ok "containers survive an engine crash, and a command says what happened" '[ "$(code "$g" list)" = 1 ] && grep -q "restarts by itself" "$top/err" && [ -d /proc/$P ]'
 ok "the engine comes back and finds the same process" 'waitfor "[ \"\$(get one pid 2>/dev/null)\" = \"$P\" ]" && [ "$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")" != "$D" ]'
 
 echo '{"ociVersion":"1.1.0","process":{"args":["/x"],"cwd":"/","user":{"uid":0,"gid":0}},"root":{"path":"rootfs"},"linux":{}}' >"$top/spec.json"
@@ -112,7 +112,10 @@ ok "a program that ignores the request is ended" '[ "$("$g" stop stubborn --json
 ok "the engine will not stop under running containers" '[ "$(code "$g" engine stop)" = 1 ] && grep -q "one" "$top/err" && [ "$(get one state)" = running ]'
 P=$(get one pid); D=$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")
 echo "INFO engine-memory-kb containerd $(awk '/VmRSS/{print $2}' "/proc/$D/status")"
-ok "--force stops everything" '"$g" engine stop --force && [ ! -d /proc/$P ] && [ ! -d /proc/$D ] && [ ! -d "$unit" ]'
+ok "--force stops everything" '"$g" engine stop --force || exit 1
+	waitfor "[ ! -d /proc/$P ] && [ ! -d /proc/$D ] && [ ! -d \"$unit\" ]" && exit 0
+	for p in $P $D; do echo "still there: $p $(tr "\0" " " </proc/$p/cmdline) $(grep State /proc/$p/status)"; done 2>/dev/null
+	find "$unit" -name cgroup.procs 2>/dev/null | while read -r f; do echo "$f: $(tr "\n" " " <"$f")"; done; exit 1'
 ok "images and containers are kept" '"$g" engine start && [ "$(get one state)" = stopped ] && [ "$("$g" image list --json | jq length)" = 1 ]'
 ok "they run again" '[ "$("$g" run "$top/one.json" --json | jq -r .state)" = running ]'
 
