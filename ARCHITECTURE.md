@@ -3,13 +3,26 @@
 ## Layers
 
 ```
- interfaces    command line, web, desktop, MCP            planned
- control       one API: authorization, policy, plans      planned
- adapters      translate requests for one engine          read-only inventory exists
+ interfaces    command line                               first version
+               web, desktop, MCP                          planned
+ control       plans, ownership, lifecycle                one container at a time
+ adapters      translate requests for one engine          containerd
  engines       containerd, runc                           qualified for testing, unmodified
 ```
 
 Each workload has exactly one controller. Standalone use must not need a cluster, and nothing may depend on an installed Docker or Podman.
+
+## The private engine
+
+`gccontainers engine start` creates a systemd user unit. Inside it, three steps run as the same person, never as root:
+
+1. **Supervise** creates new user, mount, network, IPC, host name and cgroup namespaces, maps the person's own ID to 0 and their reserved range to the rest, and turns on limits for that unit only.
+2. **Wait** holds until the IDs are mapped, then replaces itself, because rights inside a user namespace only take effect in a newly started program.
+3. **Inside** puts an empty `/run` over the real one, so no other engine's socket is visible, and keeps containerd running. If containerd crashes, containers carry on and it is started again.
+
+containerd finds only the shim and runc from this project's folder, and `imports` is set to empty because it would otherwise read `/etc/containerd`.
+
+A container belongs to `gccontainers` only if it carries its label. Everything else in the engine can be seen but not changed.
 
 ## Decisions so far
 

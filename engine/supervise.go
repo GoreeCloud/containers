@@ -1,0 +1,276 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// The engine starts in three steps, each a separate run of this program,
+// because rights inside a user namespace only take effect on exec:
+//
+//	supervise  outside, in its own systemd unit; creates the namespaces
+//	wait       inside, but with no IDs mapped yet; waits, then replaces itself
+//	inside     root of the user namespace only; mounts, then runs containerd
+const (
+	CmdSupervise = "engine-supervise"
+	CmdWait      = "engine-wait"
+	CmdInside    = "engine-inside"
+)
+
+// containerd's own default would also load /etc/containerd/conf.d, so imports
+// is set even though it is empty.
+const configTemplate = `version = 3
+imports = []
+root = %q
+state = "/run/containerd/state"
+disabled_plugins = ["io.containerd.nri.v1.nri"]
+
+[grpc]
+  address = %q
+  uid = 0
+  gid = 0
+  max_recv_message_size = 16777216
+  max_send_message_size = 16777216
+
+[plugins."io.containerd.internal.v1.opt"]
+  path = %q
+`
+
+// Supervise runs the engine until it is told to stop.
+func Supervise(p Paths) error {
+	if cs := p.Checks(); !Ready(cs) {
+		return errors.New("this computer is not ready; run: gccontainers engine check")
+	}
+	if err := p.Prepare(); err != nil {
+		return err
+	}
+	cfg := fmt.Sprintf(configTemplate, filepath.Join(p.Data, "containerd"), p.Socket(), filepath.Join(p.Data, "opt"))
+	if err := os.WriteFile(p.Config(), []byte(cfg), 0o600); err != nil {
+		return err
+	}
+	unit, err := ownCgroup()
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+
+	// The kernel ties Pdeathsig to the thread that started the child.
+	runtime.LockOSThread()
+	cmd := exec.Command(exe, CmdWait, "--engine-dir", p.Bin)
+	cmd.ExtraFiles = []*os.File{r}
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS | unix.CLONE_NEWCGROUP,
+		Pdeathsig:  syscall.SIGKILL,
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("create namespaces: %w", err)
+	}
+	r.Close()
+	fail := func(err error) error {
+		cmd.Process.Kill()
+		cmd.Wait()
+		return err
+	}
+	if err := mapIDs(cmd.Process.Pid); err != nil {
+		return fail(err)
+	}
+	// Processes and limits cannot share a cgroup, so everything of ours moves
+	// down one level before the limits are switched on for containers.
+	if err := delegate(unit, os.Getpid(), cmd.Process.Pid); err != nil {
+		return fail(err)
+	}
+	if _, err := w.Write([]byte{1}); err != nil {
+		return fail(err)
+	}
+	w.Close()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return fmt.Errorf("the engine ended by itself: %v", err)
+	case <-stop:
+		cmd.Process.Signal(syscall.SIGTERM)
+		return <-done
+	}
+}
+
+func ownCgroup() (string, error) {
+	b, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return "", err
+	}
+	rel, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "0::")
+	if !ok || strings.Contains(rel, "\n") {
+		return "", errors.New("cgroup v2 is needed")
+	}
+	// Enabling controllers anywhere but in our own unit would affect others.
+	if filepath.Base(rel) != Unit {
+		return "", fmt.Errorf("the engine must run in its own unit, not in %s", rel)
+	}
+	return filepath.Join("/sys/fs/cgroup", rel), nil
+}
+
+func delegate(unit string, pids ...int) error {
+	leaf := filepath.Join(unit, "engine")
+	if err := os.MkdirAll(leaf, 0o755); err != nil {
+		return err
+	}
+	for _, pid := range pids {
+		if err := os.WriteFile(filepath.Join(leaf, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0); err != nil {
+			return fmt.Errorf("move into the engine cgroup: %w", err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(unit, "cgroup.subtree_control"), []byte("+cpu +memory +pids"), 0); err != nil {
+		return fmt.Errorf("turn on resource limits: %w", err)
+	}
+	return nil
+}
+
+func mapIDs(pid int) error {
+	s := host()
+	for _, m := range []struct {
+		helper, file string
+		own          int
+	}{{"newuidmap", "/etc/subuid", os.Getuid()}, {"newgidmap", "/etc/subgid", os.Getgid()}} {
+		start, count, err := s.subRange(m.file)
+		if err != nil {
+			return err
+		}
+		// Inside 0 is the person themselves; 1 to 65535 come from their range.
+		out, err := exec.Command(m.helper, strconv.Itoa(pid), "0", strconv.Itoa(m.own), "1",
+			"1", strconv.Itoa(start), strconv.Itoa(count-1)).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%s: %v: %s", m.helper, err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
+// Wait blocks until the IDs are mapped, then replaces itself so that the new
+// program starts with rights inside the namespace.
+func Wait(p Paths) error {
+	f := os.NewFile(3, "ready")
+	b := make([]byte, 1)
+	if _, err := io.ReadFull(f, b); err != nil {
+		return errors.New("the engine was not set up")
+	}
+	f.Close()
+	return syscall.Exec("/proc/self/exe", []string{"gccontainers", CmdInside, "--engine-dir", p.Bin}, os.Environ())
+}
+
+// Inside prepares the private view of the system and keeps containerd running.
+func Inside(p Paths) error {
+	if os.Getuid() != 0 || os.Getpid() == 1 {
+		return errors.New("this command is started by the engine only")
+	}
+	if err := mounts(p); err != nil {
+		return err
+	}
+	syscall.Umask(0o022) // see ARCHITECTURE.md: 077 would break images
+
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer cancel()
+	wait := time.Second
+	for {
+		began := time.Now()
+		err := runDaemon(ctx, p)
+		if ctx.Err() != nil {
+			return nil
+		}
+		fmt.Fprintf(os.Stderr, "containerd ended (%v); starting it again\n", err)
+		if time.Since(began) > time.Minute {
+			wait = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 30*time.Second)
+	}
+}
+
+func runDaemon(ctx context.Context, p Paths) error {
+	log, err := openLog(p.EngineLog())
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	cmd := exec.CommandContext(ctx, filepath.Join(p.Bin, "containerd"), "--config", p.Config())
+	// Only our own runc and shim can be found, never the computer's.
+	cmd.Env = []string{"PATH=" + p.Bin, "HOME=" + p.Data, "TMPDIR=/run/containerd"}
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 10 * time.Second
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	os.WriteFile(p.PID(), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	defer os.Remove(p.PID())
+	return cmd.Wait()
+}
+
+func openLog(path string) (*os.File, error) {
+	if info, err := os.Lstat(path); err == nil && info.Size() > 8<<20 {
+		if err := os.Rename(path, path+".old"); err != nil {
+			return nil, err
+		}
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|unix.O_NOFOLLOW, 0o600)
+}
+
+func mounts(p Paths) error {
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		return fmt.Errorf("make mounts private: %w", err)
+	}
+	// A fresh /run hides every other engine's socket. Our own directory is
+	// opened first and put back through its descriptor.
+	fd, err := unix.Open(p.Runtime, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if err := unix.Mount("tmpfs", "/run", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=755,size=64m"); err != nil {
+		return fmt.Errorf("private /run: %w", err)
+	}
+	if err := os.MkdirAll("/run/containerd", 0o711); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(p.Runtime); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(p.Runtime, 0o700); err != nil {
+			return err
+		}
+		if err := unix.Mount(fmt.Sprintf("/proc/self/fd/%d", fd), p.Runtime, "", unix.MS_BIND, ""); err != nil {
+			return fmt.Errorf("private runtime directory: %w", err)
+		}
+	}
+	if err := unix.Mount("cgroup2", "/sys/fs/cgroup", "cgroup2", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return fmt.Errorf("private cgroup view: %w", err)
+	}
+	return nil
+}

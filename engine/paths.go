@@ -1,0 +1,116 @@
+// Package engine starts and supervises a private, rootless containerd.
+//
+// Nothing here talks to Docker, Podman or a system containerd. The engine has
+// its own socket, state and content, all owned by the person who started it.
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+// Unit is the systemd user unit that holds the engine and its containers.
+const Unit = "gccontainers-engine.service"
+
+// Paths are the places one person's engine uses.
+type Paths struct {
+	Runtime string // private, cleared at logout or reboot: socket and state
+	Data    string // private, kept: images, layers, logs
+	Bin     string // containerd, containerd-shim-runc-v2 and runc
+}
+
+func (p Paths) Socket() string    { return filepath.Join(p.Runtime, "engine.sock") }
+func (p Paths) Lock() string      { return filepath.Join(p.Runtime, "lock") }
+func (p Paths) PID() string       { return filepath.Join(p.Runtime, "containerd.pid") }
+func (p Paths) Config() string    { return filepath.Join(p.Runtime, "containerd.toml") }
+func (p Paths) EngineLog() string { return filepath.Join(p.Data, "engine.log") }
+func (p Paths) Log(name string) string {
+	return filepath.Join(p.Data, "logs", name+".log")
+}
+
+// FindPaths works out the directories without creating anything.
+func FindPaths(bin string) (Paths, error) {
+	run := os.Getenv("XDG_RUNTIME_DIR")
+	if run == "" {
+		run = fmt.Sprintf("/run/user/%d", os.Getuid())
+	}
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return Paths{}, err
+		}
+		data = filepath.Join(home, ".local", "share")
+	}
+	if bin == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return Paths{}, err
+		}
+		if exe, err = filepath.EvalSymlinks(exe); err != nil {
+			return Paths{}, err
+		}
+		bin = filepath.Join(filepath.Dir(filepath.Dir(exe)), "libexec", "gccontainers")
+	}
+	p := Paths{filepath.Join(run, "gccontainers"), filepath.Join(data, "gccontainers"), bin}
+	for _, d := range []string{p.Runtime, p.Data, p.Bin} {
+		if !filepath.IsAbs(d) {
+			return Paths{}, fmt.Errorf("%s is not a full path", d)
+		}
+	}
+	return p, nil
+}
+
+// Prepare creates the private directories, and refuses ones it cannot trust.
+func (p Paths) Prepare() error {
+	for _, d := range []string{p.Runtime, p.Data, filepath.Join(p.Data, "logs")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+		if err := checkOwned(d, os.ModeDir, 0o077, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkOwned refuses path if it is the wrong kind of file, has any forbidden
+// permission, or belongs to anyone but this user (or root, where allowed).
+func checkOwned(path string, kind, forbidden os.FileMode, rootMayOwn bool) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	switch {
+	case info.Mode().Type() != kind:
+		return fmt.Errorf("%s is not the expected kind of file", path)
+	case !ok || (st.Uid != uint32(os.Getuid()) && !(rootMayOwn && st.Uid == 0)):
+		return fmt.Errorf("%s belongs to someone else", path)
+	case info.Mode().Perm()&forbidden != 0:
+		return fmt.Errorf("%s can be reached or changed by other users (mode %o)", path, info.Mode().Perm())
+	}
+	return nil
+}
+
+// checkBinaries refuses engine programs that another user could replace.
+func (p Paths) checkBinaries() error {
+	if err := checkOwned(p.Bin, os.ModeDir, 0o022, true); err != nil {
+		return err
+	}
+	for _, b := range []string{"containerd", "containerd-shim-runc-v2", "runc"} {
+		f := filepath.Join(p.Bin, b)
+		if err := checkOwned(f, 0, 0o022, true); errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s is missing from %s", b, p.Bin)
+		} else if err != nil {
+			return err
+		}
+		if info, err := os.Stat(f); err != nil || info.Mode().Perm()&0o100 == 0 {
+			return fmt.Errorf("%s cannot be run", f)
+		}
+	}
+	return nil
+}

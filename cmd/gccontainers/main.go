@@ -1,0 +1,488 @@
+// Command gccontainers runs containers in a private, rootless engine.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/containerd/errdefs"
+	"github.com/containerd/log"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/GoreeCloud/containers/adapters/containerd/transport"
+	"github.com/GoreeCloud/containers/engine"
+	"github.com/GoreeCloud/containers/lifecycle"
+	"github.com/GoreeCloud/containers/workload"
+)
+
+const usage = `gccontainers runs containers without root, Docker or Podman.
+Development version: do not use it for anything you cannot lose.
+
+  gccontainers engine check             see whether this computer is ready
+  gccontainers engine start|status      start or look at your private engine
+  gccontainers engine stop [--force]    stop it; --force also stops containers
+  gccontainers image import ARCHIVE     add an image from an OCI or Docker archive
+  gccontainers image list
+  gccontainers plan FILE                show what run would do; changes nothing
+  gccontainers run FILE                 create and start the container in FILE
+  gccontainers list
+  gccontainers inspect NAME
+  gccontainers logs NAME
+  gccontainers stop NAME
+  gccontainers remove NAME              delete a stopped container and its files
+  gccontainers version
+
+FILE is a JSON description, or - for standard input.
+
+Options, before or after the command:
+  --json              print one JSON value
+  --engine-dir DIR    where containerd, its shim and runc are
+
+Exit codes: 0 done, 1 failed, 2 wrong usage, 3 the plan has problems.
+`
+
+const (
+	exitFailed   = 1
+	exitUsage    = 2
+	exitProblems = 3
+)
+
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e exitError) Error() string { return e.msg }
+
+func misuse(format string, a ...any) error {
+	return exitError{exitUsage, fmt.Sprintf(format, a...) + "; see: gccontainers help"}
+}
+
+type app struct {
+	json  bool
+	force bool
+	paths engine.Paths
+	out   io.Writer
+}
+
+func main() {
+	// The engine library reports to its own log; we return its errors instead.
+	log.L.Logger.SetOutput(io.Discard)
+	err := run(os.Args[1:], os.Stdout)
+	if err == nil {
+		return
+	}
+	code := exitFailed
+	var e exitError
+	if errors.As(err, &e) {
+		code = e.code
+	}
+	if err.Error() != "" {
+		fmt.Fprintln(os.Stderr, "gccontainers:", err)
+	}
+	os.Exit(code)
+}
+
+func run(args []string, out io.Writer) error {
+	a := app{out: out}
+	var dir string
+	// Options may come before, between or after the words of a command.
+	var words []string
+	for {
+		fs := flag.NewFlagSet("gccontainers", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		fs.BoolVar(&a.json, "json", a.json, "")
+		fs.BoolVar(&a.force, "force", a.force, "")
+		fs.StringVar(&dir, "engine-dir", dir, "")
+		if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+			words = []string{"help"}
+			break
+		} else if err != nil {
+			return misuse("%v", err)
+		}
+		if args = fs.Args(); len(args) == 0 {
+			break
+		}
+		words, args = append(words, args[0]), args[1:]
+	}
+	if len(words) == 0 || words[0] == "help" {
+		fmt.Fprint(out, usage)
+		return nil
+	}
+	var err error
+	if a.paths, err = engine.FindPaths(dir); err != nil {
+		return err
+	}
+	switch words[0] { // the engine's own steps; see engine/supervise.go
+	case engine.CmdSupervise:
+		return engine.Supervise(a.paths)
+	case engine.CmdWait:
+		return engine.Wait(a.paths)
+	case engine.CmdInside:
+		return engine.Inside(a.paths)
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	command, rest := words[0], words[1:]
+	if (command == "engine" || command == "image") && len(rest) > 0 {
+		command, rest = command+" "+rest[0], rest[1:]
+	}
+	want := map[string]int{
+		"engine check": 0, "engine start": 0, "engine status": 0, "engine stop": 0, "image list": 0, "list": 0, "version": 0,
+		"image import": 1, "plan": 1, "run": 1, "inspect": 1, "logs": 1, "stop": 1, "remove": 1,
+	}
+	n, ok := want[command]
+	if !ok {
+		return misuse("unknown command %q", command)
+	}
+	if len(rest) != n {
+		return misuse("%s takes %d argument(s), not %d", command, n, len(rest))
+	}
+	if a.force && command != "engine stop" {
+		return misuse("--force only applies to engine stop")
+	}
+	switch command {
+	case "inspect", "logs", "stop", "remove":
+		if !workload.ValidName(rest[0]) {
+			return misuse("%q is not a container name", rest[0])
+		}
+	}
+	switch command {
+	case "version":
+		return a.version()
+	case "engine check":
+		return a.check()
+	case "engine start":
+		return a.start(ctx)
+	case "engine status":
+		return a.status(ctx)
+	case "engine stop":
+		return a.stopEngine(ctx)
+	case "image import":
+		return a.importImage(ctx, rest[0])
+	case "plan":
+		return a.plan(ctx, rest[0])
+	case "run":
+		return a.runFile(ctx, rest[0])
+	case "logs":
+		return a.logs(rest[0])
+	}
+	return a.with(func(c *lifecycle.Client) error {
+		switch command {
+		case "image list":
+			list, err := c.Images(ctx)
+			return a.show(err, list, func() string {
+				var b strings.Builder
+				for _, i := range list {
+					fmt.Fprintf(&b, "%s  %s\n", i.Name, i.Digest)
+				}
+				return orNone(b.String(), "no images\n")
+			})
+		case "list":
+			list, err := c.List(ctx)
+			return a.show(err, list, func() string {
+				var b strings.Builder
+				for _, x := range list {
+					b.WriteString(line(x))
+				}
+				return orNone(b.String(), "no containers\n")
+			})
+		case "inspect":
+			x, err := c.Inspect(ctx, rest[0])
+			return a.show(err, x, func() string { return line(x) + "  log  " + x.Log + "\n" })
+		case "stop":
+			return a.changing(func() error {
+				x, err := c.Stop(ctx, rest[0])
+				return a.show(err, x, func() string { return line(x) })
+			})
+		default: // remove
+			return a.changing(func() error {
+				changed, err := c.Remove(ctx, rest[0])
+				return a.show(err, map[string]any{"name": rest[0], "changed": changed}, func() string {
+					if !changed {
+						return rest[0] + " was already gone\n"
+					}
+					return rest[0] + " removed\n"
+				})
+			})
+		}
+	})
+}
+
+func orNone(s, none string) string {
+	if s == "" {
+		return none
+	}
+	return s
+}
+
+func line(x lifecycle.Container) string {
+	s := fmt.Sprintf("%s  %s", x.Name, x.State)
+	if x.ExitCode != nil {
+		s += fmt.Sprintf(" (exit code %d)", *x.ExitCode)
+	}
+	if !x.Managed {
+		s += "  not created by gccontainers"
+	}
+	return s + "  " + x.Image + "\n"
+}
+
+func (a app) show(err error, v any, text func() string) error {
+	if err != nil {
+		return err
+	}
+	if a.json {
+		enc := json.NewEncoder(a.out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(v)
+	}
+	_, err = io.WriteString(a.out, text())
+	return err
+}
+
+func (a app) dial() (*grpc.ClientConn, *lifecycle.Client, error) {
+	conn, err := transport.Dial(a.paths.Socket(), uint32(os.Geteuid()))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, errors.New("the engine is not running; run: gccontainers engine start")
+	} else if err != nil {
+		return nil, nil, err
+	}
+	c, err := lifecycle.New(conn, a.paths.Log)
+	if err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	return conn, c, nil
+}
+
+func (a app) with(do func(*lifecycle.Client) error) error {
+	conn, c, err := a.dial()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	err = do(c)
+	if errors.Is(err, syscall.ECONNREFUSED) || status.Code(err) == codes.Unavailable || errdefs.IsUnavailable(err) {
+		return errors.New("the engine is not answering; if it just crashed it restarts by itself, otherwise run: gccontainers engine start")
+	}
+	return err
+}
+
+func (a app) changing(do func() error) error { return engine.WithLock(a.paths, do) }
+
+func (a app) ready(ctx context.Context) func() error {
+	return func() error {
+		return a.with(func(c *lifecycle.Client) error {
+			_, err := c.EngineVersion(ctx)
+			return err
+		})
+	}
+}
+
+func (a app) version() error {
+	v := "development"
+	if b, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range b.Settings {
+			if s.Key == "vcs.revision" {
+				v = "development " + s.Value
+			}
+		}
+	}
+	return a.show(nil, map[string]string{"version": v}, func() string { return "gccontainers " + v + "\n" })
+}
+
+func (a app) check() error {
+	cs := a.paths.Checks()
+	err := a.show(nil, map[string]any{"ready": engine.Ready(cs), "checks": cs}, func() string {
+		var b strings.Builder
+		for _, c := range cs {
+			mark := "ok     "
+			if !c.OK && c.Needed {
+				mark = "PROBLEM"
+			} else if !c.OK {
+				mark = "note   "
+			}
+			fmt.Fprintf(&b, "%s  %s: %s\n", mark, c.Name, c.Detail)
+			if c.Fix != "" {
+				fmt.Fprintf(&b, "         fix: %s\n", c.Fix)
+			}
+		}
+		return b.String()
+	})
+	if err == nil && !engine.Ready(cs) {
+		return exitError{code: exitProblems}
+	}
+	return err
+}
+
+func (a app) start(ctx context.Context) error {
+	if !engine.Active() {
+		if cs := a.paths.Checks(); !engine.Ready(cs) {
+			return errors.New("this computer is not ready; run: gccontainers engine check")
+		}
+	}
+	changed, err := engine.Start(a.paths, a.ready(ctx))
+	return a.show(err, map[string]any{"running": true, "changed": changed}, func() string {
+		if !changed {
+			return "the engine was already running\n"
+		}
+		return "the engine is running\n"
+	})
+}
+
+func (a app) status(ctx context.Context) error {
+	if !engine.Active() {
+		return a.show(nil, map[string]any{"running": false}, func() string { return "the engine is not running\n" })
+	}
+	return a.with(func(c *lifecycle.Client) error {
+		v, err := c.EngineVersion(ctx)
+		if err != nil {
+			return fmt.Errorf("the engine is running but does not answer: %w", err)
+		}
+		busy, err := c.Running(ctx)
+		return a.show(err, map[string]any{"running": true, "containerd": v, "active": len(busy)}, func() string {
+			return fmt.Sprintf("the engine is running: containerd %s, %d active container(s)\n", v, len(busy))
+		})
+	})
+}
+
+func (a app) stopEngine(ctx context.Context) error {
+	if engine.Active() && !a.force {
+		err := a.with(func(c *lifecycle.Client) error {
+			busy, err := c.Running(ctx)
+			if err != nil {
+				return fmt.Errorf("could not see what is running, so nothing was stopped: %w", err)
+			}
+			if len(busy) > 0 {
+				return fmt.Errorf("still running: %s; stop them first, or use --force", strings.Join(busy, ", "))
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	changed, err := engine.Stop()
+	return a.show(err, map[string]any{"running": false, "changed": changed}, func() string {
+		if !changed {
+			return "the engine was not running\n"
+		}
+		return "the engine is stopped; images and containers are kept\n"
+	})
+}
+
+func (a app) importImage(ctx context.Context, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return a.with(func(c *lifecycle.Client) error {
+		return a.changing(func() error {
+			list, err := c.Import(ctx, f)
+			return a.show(err, list, func() string {
+				var b strings.Builder
+				for _, i := range list {
+					fmt.Fprintf(&b, "%s  %s\n", i.Name, i.Digest)
+				}
+				return b.String()
+			})
+		})
+	})
+}
+
+func read(path string) (workload.Workload, []workload.Problem, error) {
+	if path == "-" {
+		return workload.Read(os.Stdin)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return workload.Workload{}, nil, err
+	}
+	defer f.Close()
+	w, p, err := workload.Read(f)
+	if err != nil {
+		err = fmt.Errorf("%s: %w", path, err)
+	}
+	return w, p, err
+}
+
+func (a app) plan(ctx context.Context, path string) error {
+	w, problems, err := read(path)
+	if err != nil {
+		return err
+	}
+	p := lifecycle.OfflinePlan(w, problems)
+	if engine.Active() {
+		err = a.with(func(c *lifecycle.Client) (err error) {
+			p, err = c.Plan(ctx, w, problems)
+			return err
+		})
+	}
+	return a.showPlan(p, err)
+}
+
+func (a app) showPlan(p lifecycle.Plan, err error) error {
+	if err = a.show(err, p, p.Text); err == nil && !p.Runnable() {
+		return exitError{code: exitProblems}
+	}
+	return err
+}
+
+func (a app) runFile(ctx context.Context, path string) error {
+	w, problems, err := read(path)
+	if err != nil {
+		return err
+	}
+	return a.with(func(c *lifecycle.Client) error {
+		return a.changing(func() error {
+			p, x, err := c.Run(ctx, w, problems)
+			if err != nil {
+				return err
+			}
+			if !p.Runnable() {
+				return a.showPlan(p, nil)
+			}
+			// A program that fails at once is worth knowing about now.
+			if x.State == "running" && x.Changed {
+				select {
+				case <-time.After(300 * time.Millisecond):
+				case <-ctx.Done():
+				}
+				if later, err := c.Inspect(ctx, w.Name); err == nil {
+					later.Changed = true
+					x = later
+				}
+			}
+			return a.show(nil, x, func() string { return line(x) })
+		})
+	})
+}
+
+func (a app) logs(name string) error {
+	f, err := os.OpenFile(a.paths.Log(name), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("there is no log for %s", name)
+	} else if err != nil {
+		return err
+	}
+	defer f.Close()
+	if a.json {
+		return misuse("logs prints the program's own output, so --json does not apply")
+	}
+	_, err = io.Copy(a.out, f)
+	return err
+}

@@ -8,11 +8,29 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "exit7" {
+	mode := ""
+	if len(os.Args) > 1 {
+		mode = os.Args[1]
+	}
+	switch mode {
+	case "exit7":
 		os.Exit(7)
+	case "eat": // more memory than any test allows
+		var held [][]byte
+		for {
+			b := make([]byte, 8<<20)
+			for i := 0; i < len(b); i += 4096 {
+				b[i] = 1
+			}
+			held = append(held, b)
+			if len(held) > 512 {
+				os.Exit(9) // the limit did not work
+			}
+		}
 	}
 	report := map[string]string{}
 	// Positive control: if the root itself is unreadable, every later probe
@@ -54,6 +72,18 @@ func main() {
 		}
 	}
 	probe("read_kcore", err)
+	probe("write_root", os.WriteFile("/written", nil, 0o600))
+	probe("write_tmp", os.WriteFile("/tmp/written", nil, 0o600))
+	nets, _ := os.ReadFile("/proc/net/dev")
+	var links []string
+	for _, line := range strings.Split(string(nets), "\n") {
+		if name, _, ok := strings.Cut(line, ":"); ok {
+			links = append(links, strings.TrimSpace(name))
+		}
+	}
+	report["links"] = strings.Join(links, ",")
+	group, _ := os.ReadFile("/proc/self/cgroup")
+	report["cgroup"] = strings.TrimSpace(string(group))
 	ents, _ := os.ReadDir("/")
 	var names []string
 	for _, e := range ents {
@@ -61,7 +91,14 @@ func main() {
 	}
 	report["root"] = strings.Join(names, ",")
 	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM)
+	if mode == "stubborn" {
+		signal.Ignore(syscall.SIGTERM)
+	} else {
+		signal.Notify(stop, syscall.SIGTERM)
+	}
 	json.NewEncoder(os.Stdout).Encode(report)
+	if mode == "stubborn" {
+		time.Sleep(time.Hour) // waiting on a channel nobody writes to would crash
+	}
 	<-stop
 }
