@@ -63,6 +63,7 @@ ok "a missing image is a named problem" '[ "$(code "$g" plan "$(file one)")" = 3
 ok "a good image imports" '[ "$("$g" image import "$top/good.tar" --json | jq -r ".[0].digest")" = "$(cat "$top/digest")" ]'
 ok "a damaged newer image does not replace a good one" '[ "$(code "$g" image import "$top/other.tar")" = 1 ] && [ "$("$g" image list --json | jq -r ".[0].digest")" = "$(cat "$top/digest")" ]'
 
+sleep 2 # long enough for the engine to clean up content that nothing uses
 small='{"memory":"64MiB","pids":40,"cpus":0.5}'
 "$g" plan "$(file one "$small")"
 ok "a plan changes nothing" '[ "$("$g" list)" = "no containers" ]'
@@ -74,7 +75,7 @@ ok "it is running" '[ "$(get one state)" = running ] && [ -d /proc/$P ]'
 ok "running it again changes nothing" '[ "$("$g" run "$top/one.json" --json | jq -c "[.changed,.pid]")" = "[false,$P]" ]'
 ok "different settings are refused" '[ "$(code "$g" run "$(file one "{\"memory\":\"80MiB\"}")")" = 3 ] && [ "$(get one pid)" = "$P" ]'
 file one "$small" >/dev/null
-waitfor '"$g" logs one | grep -q control'; R=$("$g" logs one | tail -1); echo "INFO observed $R"
+waitfor '"$g" logs one 2>/dev/null | grep -q control'; R=$("$g" logs one | tail -1); echo "INFO observed $R"
 r() { jq -r ".$1" <<<"$R"; }
 ok "positive control: the test program can read its own root" '[ "$(r control)" = ok ]'
 ok "pid 1, seccomp, no_new_privs, no capabilities as a normal user" '[ "$(r pid):$(r Seccomp):$(r NoNewPrivs):$(r CapEff)" = "1:2:1:0000000000000000" ]'
@@ -85,7 +86,7 @@ ok "its own cgroup view" '[ "$(r cgroup)" = "0::/" ]'
 ok "its user is a mapped ID, not a real account" '[ "$(stat -c %u /proc/$P)" -ge 65536 ]'
 ok "limits are set in the kernel" '[ "$(cat "$unit/containers/one/memory.max"):$(cat "$unit/containers/one/pids.max"):$(cat "$unit/containers/one/cpu.max")" = "67108864:40:50000 100000" ]'
 
-"$g" run "$(file rooted '{"user":"0"}')"; waitfor '"$g" logs rooted | grep -q control'; R=$("$g" logs rooted | tail -1); echo "INFO observed-root $R"
+"$g" run "$(file rooted '{"user":"0"}')"; waitfor '"$g" logs rooted 2>/dev/null | grep -q control'; R=$("$g" logs rooted | tail -1); echo "INFO observed-root $R"
 ok "root inside is this user outside" '[ "$(stat -c %u /proc/$(get rooted pid))" = "$(id -u)" ] && [ "$(r Uid | cut -f1)" = 0 ] && [ "$(r control)" = ok ]'
 ok "root inside has the reduced capabilities only" '[ "$(r CapBnd)" = 00000000800405fb ]'
 for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_root; do ok "root inside: $k denied" "[ \"\$(r $k)\" = denied ]"; done

@@ -97,6 +97,11 @@ var (
 // ValidName reports whether s can name a container.
 func ValidName(s string) bool { return nameRE.MatchString(s) }
 
+// ValidImage reports whether s can name an image.
+func ValidImage(s string) bool {
+	return len(s) <= 255 && imageRE.MatchString(s) && !strings.Contains(s, "//") && !strings.Contains(s, "..")
+}
+
 // Read decodes one description. An error means the file could not be
 // understood at all; problems mean it was understood but cannot run.
 func Read(r io.Reader) (Workload, []Problem, error) {
@@ -232,7 +237,7 @@ func normalize(in file) (Workload, []Problem) {
 	}
 	if in.Image == nil {
 		bad("image", "missing")
-	} else if w.Image = *in.Image; len(w.Image) > 255 || !imageRE.MatchString(w.Image) || strings.Contains(w.Image, "//") || strings.Contains(w.Image, "..") {
+	} else if w.Image = *in.Image; !ValidImage(w.Image) {
 		bad("image", "not a usable image name")
 	}
 	if in.Network != nil && *in.Network != "none" {

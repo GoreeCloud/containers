@@ -18,9 +18,11 @@ import (
 	containerd "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/content"
 	"github.com/containerd/containerd/v2/core/images"
+	"github.com/containerd/containerd/v2/core/images/archive"
 	"github.com/containerd/containerd/v2/pkg/cio"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
 	"github.com/containerd/errdefs"
+	"github.com/containerd/platforms"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"google.golang.org/grpc"
 
@@ -95,46 +97,71 @@ func (c *Client) Images(ctx context.Context) ([]Image, error) {
 	return out, nil
 }
 
-// Import reads an OCI or Docker image archive. If any part of it is damaged,
-// images that were there before are put back as they were.
-func (c *Client) Import(ctx context.Context, r io.Reader) (_ []Image, err error) {
+// Import reads an OCI or Docker image archive. A name is only pointed at the
+// new image once all of it has been checked and unpacked, so a damaged archive
+// cannot harm an image that is already there.
+func (c *Client) Import(ctx context.Context, r io.Reader) ([]Image, error) {
 	ctx, cancel := within(ctx)
 	defer cancel()
-	store := c.c.ImageService()
-	list, err := store.List(ctx)
+	// The lease keeps the engine from cleaning up content that has no name yet.
+	ctx, done, err := c.c.WithLease(ctx)
 	if err != nil {
 		return nil, err
 	}
-	before := map[string]images.Image{}
-	for _, i := range list {
-		before[i.Name] = i
-	}
-	got, err := c.c.Import(ctx, r)
+	defer done(context.WithoutCancel(ctx))
+
+	store := c.c.ContentStore()
+	desc, err := archive.ImportIndex(ctx, store, r)
 	if err != nil {
 		return nil, fmt.Errorf("the archive could not be read: %w", err)
 	}
-	defer func() {
-		if err == nil {
-			return
+	b, err := content.ReadBlob(ctx, store, desc)
+	if err != nil {
+		return nil, fmt.Errorf("the archive could not be read: %w", err)
+	}
+	var index ocispec.Index
+	if err := json.Unmarshal(b, &index); err != nil {
+		return nil, fmt.Errorf("the archive could not be read: %w", err)
+	}
+
+	platform := platforms.Default()
+	var ready []images.Image
+	for _, m := range index.Manifests {
+		name := m.Annotations[images.AnnotationImageName]
+		if name == "" {
+			name = m.Annotations[ocispec.AnnotationRefName]
 		}
-		for _, i := range got {
-			if old, ok := before[i.Name]; ok {
-				_, e := store.Update(ctx, old, "target")
-				err = errors.Join(err, e)
-			} else if e := store.Delete(ctx, i.Name); e != nil && !errdefs.IsNotFound(e) {
-				err = errors.Join(err, e)
-			}
+		if name == "" {
+			continue
 		}
-	}()
-	if len(got) == 0 {
+		if !workload.ValidImage(name) {
+			return nil, fmt.Errorf("the archive uses %q as an image name, which cannot be used", name)
+		}
+		// The labels tie each part to its parent, so all of it is kept.
+		parts := images.FilterPlatforms(images.SetChildrenLabels(store, images.ChildrenHandler(store)), platform)
+		if err := images.WalkNotEmpty(ctx, parts, m); err != nil {
+			return nil, fmt.Errorf("%s is damaged, incomplete or not for this computer: %w", name, err)
+		}
+		img := images.Image{Name: name, Target: m}
+		if err := containerd.NewImageWithPlatform(c.c, img, platform).Unpack(ctx, snapshotter); err != nil {
+			return nil, fmt.Errorf("%s is damaged or incomplete: %w", name, err)
+		}
+		ready = append(ready, img)
+	}
+	if len(ready) == 0 {
 		return nil, errors.New("the archive does not name its image")
 	}
+
 	out := []Image{}
-	for _, i := range got {
-		if e := containerd.NewImage(c.c, i).Unpack(ctx, snapshotter); e != nil {
-			return nil, fmt.Errorf("%s is damaged or incomplete: %w", i.Name, e)
+	for _, img := range ready {
+		_, err := c.c.ImageService().Update(ctx, img, "target")
+		if errdefs.IsNotFound(err) {
+			_, err = c.c.ImageService().Create(ctx, img)
 		}
-		out = append(out, Image{i.Name, i.Target.Digest.String()})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Image{img.Name, img.Target.Digest.String()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
