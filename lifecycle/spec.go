@@ -11,6 +11,7 @@ import (
 	"github.com/containerd/containerd/v2/pkg/oci"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 
+	"github.com/GoreeCloud/containers/internet"
 	"github.com/GoreeCloud/containers/network"
 )
 
@@ -22,7 +23,7 @@ var capabilities = []string{
 }
 
 // spec turns a plan into the exact settings runc applies.
-func spec(ctx context.Context, p Plan, source func(volume string) string, etc, attacher string) (*oci.Spec, error) {
+func spec(ctx context.Context, p Plan, source func(volume string) string, etc, attacher, out string) (*oci.Spec, error) {
 	w := p.Workload
 	s, err := oci.GenerateSpecWithPlatform(ctx, nil, "linux/amd64", &containers.Container{ID: w.Name},
 		oci.WithDefaultUnixDevices)
@@ -73,10 +74,16 @@ func spec(ctx context.Context, p Plan, source func(volume string) string, etc, a
 			Options: []string{"bind", "nosuid", "nodev", "noexec", "private", "ro"},
 		})
 	}
+	s.Annotations = map[string]string{}
 	if w.Networked() {
-		s.Annotations = map[string]string{network.Annotation: p.address.String()}
-		limit := 10
-		s.Hooks = &specs.Hooks{CreateRuntime: []specs.Hook{{Path: attacher, Args: []string{attacher}, Timeout: &limit}}}
+		s.Annotations[network.Annotation] = p.address.String()
+	}
+	if w.Internet {
+		s.Annotations[internet.Annotation] = "yes"
+	}
+	if len(s.Annotations) > 0 {
+		limit := 15
+		s.Hooks = &specs.Hooks{CreateRuntime: []specs.Hook{{Path: attacher, Args: []string{attacher, out}, Timeout: &limit}}}
 	}
 	s.Linux.Seccomp = seccomp.DefaultProfile(s) // depends on the capabilities above
 	return s, nil

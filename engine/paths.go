@@ -46,6 +46,11 @@ func (p Paths) Etc() string { return filepath.Join(p.Data, "etc") }
 // Ports is where the engine hears of containers and takes over their ports.
 func (p Paths) Ports() string { return filepath.Join(p.Runtime, "ports.sock") }
 
+// Out is where the engine hears of containers that may go out to the internet,
+// and Names where the programs that carry their traffic ask for containers.
+func (p Paths) Out() string   { return filepath.Join(p.Runtime, "out.sock") }
+func (p Paths) Names() string { return filepath.Join(p.Runtime, "names.sock") }
+
 // FindPaths works out the directories without creating anything.
 func FindPaths(bin string) (Paths, error) {
 	run := os.Getenv("XDG_RUNTIME_DIR")

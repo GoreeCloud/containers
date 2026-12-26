@@ -15,6 +15,7 @@ import (
 	"github.com/containerd/errdefs"
 
 	"github.com/GoreeCloud/containers/forward"
+	"github.com/GoreeCloud/containers/internet"
 	"github.com/GoreeCloud/containers/network"
 	"github.com/GoreeCloud/containers/workload"
 )
@@ -110,7 +111,7 @@ func (c *Client) giveAddress(ctx context.Context, p *Plan, labels map[string]str
 // its own /etc on a volume keeps that.
 func etcFiles(w workload.Workload) []string {
 	files := []string{"hosts"}
-	if w.Networked() {
+	if w.Networked() || w.Internet {
 		files = append(files, "resolv.conf")
 	}
 	return slices.DeleteFunc(files, func(f string) bool {
@@ -134,6 +135,9 @@ func (c *Client) writeEtc(ctx context.Context, x containerd.Container) error {
 		}
 		own = a.IP().String()
 		resolv = fmt.Sprintf("nameserver %s\noptions ndots:0 timeout:1 attempts:2\n", a.Server())
+	}
+	if l[labelOut] != "" {
+		resolv = fmt.Sprintf("nameserver %s\noptions ndots:0 timeout:5 attempts:2\n", internet.Server)
 	}
 	dir := c.etc(x.ID())
 	if err := os.MkdirAll(dir, 0o700); err != nil {

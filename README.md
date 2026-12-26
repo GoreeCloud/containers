@@ -4,7 +4,7 @@
 
 A self-hosted, local-first container platform in early development. The goal is one system for building images, running containers without root, and deploying applications, with no Docker or Podman installation required.
 
-**This is an early development version.** It can run one container at a time from a downloaded or imported image, without root. There is no installer or release, and containers cannot reach the internet yet. Do not use it for anything you cannot lose.
+**This is an early development version.** It can run one container at a time from a downloaded or imported image, without root. There is no installer or release, and it is not ready for everyday use. Do not use it for anything you cannot lose.
 
 ## What works today
 
@@ -78,6 +78,12 @@ To let containers reach each other by name, give them the same network. To use o
 
 Only your own computer can use that port. For other computers, add an address on purpose: `"address": "0.0.0.0"`.
 
+A container cannot reach the internet unless you say so. Even then, your computer and your home network stay out of its reach:
+
+```json
+"internet": true
+```
+
 To have a container start again after a crash, and with the computer:
 
 ```json
@@ -106,4 +112,4 @@ Original source is licensed under [Apache-2.0](LICENSE).
 
 ---
 
-Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
+Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.

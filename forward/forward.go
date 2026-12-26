@@ -23,6 +23,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/GoreeCloud/containers/handover"
 	"github.com/GoreeCloud/containers/network"
 )
 
@@ -31,10 +32,8 @@ const (
 	MaxPorts = 64
 	// maxOpen limits the connections to one container at a time, so that one
 	// busy port cannot use up what the engine needs.
-	maxOpen     = 1024
-	maxMessage  = 16 << 10
-	dialLimit   = 5 * time.Second
-	answerLimit = 10 * time.Second
+	maxOpen   = 1024
+	dialLimit = 5 * time.Second
 )
 
 type request struct {
@@ -81,27 +80,8 @@ func Publish(ctx context.Context, socket, name string, pid int, at network.Addre
 		defer f.Close()
 		fds = append(fds, int(f.Fd()))
 	}
-	b, err := json.Marshal(request{name, at.String(), ports})
-	if err != nil {
-		return err
-	}
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "unixpacket", socket)
-	if err != nil {
-		return fmt.Errorf("reach the engine: %w", err)
-	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(answerLimit))
-	if _, _, err := c.(*net.UnixConn).WriteMsgUnix(b, unix.UnixRights(fds...), nil); err != nil {
+	if _, err := handover.Send(ctx, socket, request{name, at.String(), ports}, fds...); err != nil {
 		return fmt.Errorf("tell the engine about the container: %w", err)
-	}
-	answer := make([]byte, maxMessage)
-	n, err := c.Read(answer)
-	if err != nil {
-		return fmt.Errorf("tell the engine about the container: %w", err)
-	}
-	if s := string(answer[:n]); s != "ok" {
-		return errors.New(s)
 	}
 	return nil
 }
@@ -109,74 +89,19 @@ func Publish(ctx context.Context, socket, name string, pid int, at network.Addre
 // Join makes a name known on a network until the returned function is called.
 type Join func(name string, at network.Address) (leave func(), err error)
 
-// Serve listens to the person's own commands until ctx ends. The socket's
-// folder keeps everyone else out; the check below is a second lock.
+// Serve listens to the person's own commands until ctx ends.
 func Serve(ctx context.Context, socket string, join Join) error {
-	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	l, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: socket, Net: "unixpacket"})
-	if err != nil {
-		return err
-	}
-	if err := os.Chmod(socket, 0o600); err != nil {
-		return err
-	}
-	context.AfterFunc(ctx, func() { l.Close() })
-	for {
-		c, err := l.AcceptUnix()
-		if ctx.Err() != nil {
-			return nil
-		} else if err != nil {
-			return err
+	return handover.Serve(ctx, socket, MaxPorts+1, func(b []byte, files []*os.File) ([]byte, error) {
+		if err := receive(ctx, b, files, join); err != nil {
+			return nil, fmt.Errorf("the engine refused the container: %w", err)
 		}
-		go func() {
-			defer c.Close()
-			c.SetDeadline(time.Now().Add(answerLimit))
-			answer := "ok"
-			if err := receive(ctx, c, join); err != nil {
-				answer = "the engine refused the container: " + err.Error()
-			}
-			c.Write([]byte(answer))
-		}()
-	}
+		return nil, nil
+	})
 }
 
-func receive(ctx context.Context, c *net.UnixConn, join Join) (err error) {
-	b := make([]byte, maxMessage)
-	oob := make([]byte, unix.CmsgSpace(4*(MaxPorts+1)))
-	n, oobn, flags, _, err := c.ReadMsgUnix(b, oob)
-	if err != nil {
-		return err
-	}
-	var files []*os.File
-	defer func() {
-		if err != nil {
-			closeAll(files)
-		}
-	}()
-	msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
-	if err != nil {
-		return err
-	}
-	for i := range msgs {
-		fds, err := unix.ParseUnixRights(&msgs[i])
-		if err != nil {
-			return err
-		}
-		for _, fd := range fds {
-			unix.CloseOnExec(fd)
-			files = append(files, os.NewFile(uintptr(fd), "port"))
-		}
-	}
-	if flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 {
-		return errors.New("the request is too long")
-	}
-	if err := ownPeer(c); err != nil {
-		return err
-	}
+func receive(ctx context.Context, b []byte, files []*os.File, join Join) error {
 	var r request
-	if err := json.Unmarshal(b[:n], &r); err != nil {
+	if err := json.Unmarshal(b, &r); err != nil {
 		return err
 	}
 	if len(files) != len(r.Ports)+1 || r.Name == "" {
@@ -202,36 +127,11 @@ func receive(ctx context.Context, c *net.UnixConn, join Join) (err error) {
 		}
 		return err
 	}
-	closeAll(files[1:]) // the listeners hold their own
+	handover.CloseAll(files[1:]) // the listeners hold their own
 	go func() {
 		defer leave()
 		serve(ctx, reach(at), r.Ports, listeners, files[0])
 	}()
-	return nil
-}
-
-func closeAll(files []*os.File) {
-	for _, f := range files {
-		f.Close()
-	}
-}
-
-// ownPeer accepts only the person who runs the engine.
-func ownPeer(c *net.UnixConn) error {
-	raw, err := c.SyscallConn()
-	if err != nil {
-		return err
-	}
-	var cred *unix.Ucred
-	var credErr error
-	if err := raw.Control(func(fd uintptr) {
-		cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-	}); err != nil || credErr != nil {
-		return errors.Join(err, credErr)
-	}
-	if int(cred.Uid) != os.Getuid() {
-		return errors.New("it came from another user")
-	}
 	return nil
 }
 
@@ -247,20 +147,9 @@ func serve(ctx context.Context, target netip.Addr, ports []uint16, listeners []n
 		to := net.JoinHostPort(target.String(), strconv.Itoa(int(ports[i])))
 		accepting.Go(func() { accept(ctx, l, to, free) })
 	}
-	ended(ctx, process)
+	handover.Ended(ctx, process)
 	cancel()
 	accepting.Wait()
-}
-
-// ended returns when the process has. A pidfd becomes readable then, and
-// unlike a number it can never come to mean another process.
-func ended(ctx context.Context, process *os.File) {
-	fds := []unix.PollFd{{Fd: int32(process.Fd()), Events: unix.POLLIN}}
-	for ctx.Err() == nil {
-		if n, err := unix.Poll(fds, 1000); n > 0 || err != nil && !errors.Is(err, unix.EINTR) {
-			return
-		}
-	}
 }
 
 func accept(ctx context.Context, l net.Listener, to string, free chan struct{}) {

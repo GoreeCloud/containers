@@ -11,6 +11,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 
+	"github.com/GoreeCloud/containers/internet"
 	"github.com/GoreeCloud/containers/network"
 	"github.com/GoreeCloud/containers/workload"
 )
@@ -55,7 +56,7 @@ func TestSpecIsConfined(t *testing.T) {
 	ctx := namespaces.WithNamespace(context.Background(), Namespace)
 	w := workload.Workload{Name: "web", MemoryBytes: 64 << 20, Pids: 20, MilliCPU: 250}
 	at := func(name string) string { return "/volumes/" + name + "/data" }
-	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000}, at, "/etc-of-it", "/net")
+	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000}, at, "/etc-of-it", "/net", "/run/out.sock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestSpecIsConfined(t *testing.T) {
 	}
 	w.WritableRoot = true
 	w.Volumes = []workload.Volume{{Name: "a", Path: "/a"}, {Name: "b", Path: "/b", ReadOnly: true}}
-	if s, err = spec(ctx, Plan{Workload: w, Process: []string{"/app"}}, at, "/etc-of-it", "/net"); err != nil || s.Root.Readonly {
+	if s, err = spec(ctx, Plan{Workload: w, Process: []string{"/app"}}, at, "/etc-of-it", "/net", "/run/out.sock"); err != nil || s.Root.Readonly {
 		t.Error("writableRoot was ignored", err)
 	}
 	files := func(s *specs.Spec) string {
@@ -113,11 +114,17 @@ func TestSpecIsConfined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, address: a}, at, "/etc-of-it", "/net")
+	joined, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, address: a}, at, "/etc-of-it", "/net", "/run/out.sock")
 	if err != nil || joined.Annotations[network.Annotation] != "10.88.0.2/24" || len(joined.Hooks.CreateRuntime) != 1 || joined.Hooks.CreateRuntime[0].Path != "/net" {
 		t.Errorf("network: %+v %v", joined, err)
 	} else if got := files(joined); got != "/etc/hosts /etc/resolv.conf" {
 		t.Errorf("settings files on a network: %s", got)
+	}
+	out, err := spec(ctx, Plan{Workload: workload.Workload{Name: "web", MemoryBytes: 64 << 20, Pids: 20, Internet: true}, Process: []string{"/app"}}, at, "/etc-of-it", "/net", "/run/out.sock")
+	if err != nil || len(out.Annotations) != 1 || out.Annotations[internet.Annotation] == "" || !slices.Equal(out.Hooks.CreateRuntime[0].Args, []string{"/net", "/run/out.sock"}) {
+		t.Errorf("internet: %+v %v", out, err)
+	} else if got := files(out); got != "/etc/hosts /etc/resolv.conf" {
+		t.Errorf("settings files with internet: %s", got)
 	}
 	if got := etcFiles(workload.Workload{Network: "web", Volumes: []workload.Volume{{Name: "a", Path: "/etc"}}}); len(got) != 0 {
 		t.Errorf("a volume at /etc is written over with %v", got)

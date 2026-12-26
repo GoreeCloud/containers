@@ -242,3 +242,23 @@ func TestRestart(t *testing.T) {
 		t.Error("a yes or no was accepted")
 	}
 }
+
+func TestInternet(t *testing.T) {
+	base := `{"apiVersion":"goreecloud.container/v1alpha1","name":"a","image":"b"`
+	plain, _, err := Read(strings.NewReader(base + `}`))
+	if err != nil || plain.Internet {
+		t.Fatal("not asked for:", plain.Internet, err)
+	}
+	for set, want := range map[string]bool{"true": true, "false": false} {
+		w, p, err := Read(strings.NewReader(base + `,"internet":` + set + `}`))
+		if err != nil || len(p) > 0 || w.Internet != want || (w.Digest("x") == plain.Digest("x")) == want {
+			t.Errorf("%s: %v %v %v", set, w.Internet, p, err)
+		}
+	}
+	if _, _, err := Read(strings.NewReader(base + `,"internet":"yes"}`)); err == nil {
+		t.Error("a word was accepted")
+	}
+	if _, p, _ := Read(strings.NewReader(base + `,"internet":true,"ports":[{"host":80,"container":80}]}`)); len(p) != 1 {
+		t.Error("ports without a network:", p)
+	}
+}

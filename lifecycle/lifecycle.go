@@ -40,6 +40,7 @@ const (
 	labelRestart = "goreecloud.containers/restart"  // when it starts again by itself
 	labelCount   = "goreecloud.containers/restarts" // how often it has done so
 	labelRests   = "goreecloud.containers/rests"    // why it does not, for now
+	labelOut     = "goreecloud.containers/internet" // whether it may go out
 	labelProblem = "goreecloud.containers/problem"  // why the last try failed
 	managedValue = "v1"
 
@@ -72,6 +73,7 @@ type Host struct {
 	Logger   string                   // the program that writes it
 	Attacher string                   // the program that joins networks
 	Ports    string                   // where the engine hears of containers
+	Out      string                   // and of those that go out to the internet
 	Etc      string                   // where each container's settings files go
 	Data     string                   // where images are kept
 	Volumes  Volumes
@@ -156,9 +158,15 @@ func (c *Client) Plan(ctx context.Context, w workload.Workload, problems []workl
 func (c *Client) plan(ctx context.Context, w workload.Workload, problems []workload.Problem) (Plan, error) {
 	p := OfflinePlan(w, problems)
 	p.Notes = []string{}
+	if w.Internet {
+		p.Notes = append(p.Notes, "it can reach the internet over IPv4; this computer and private addresses are out of reach")
+	}
 	switch {
+	case !w.Networked() && w.Internet:
 	case !w.Networked():
 		p.Notes = append(p.Notes, "the container has no network")
+	case workload.ValidName(w.Network) && w.Internet:
+		p.Notes = append(p.Notes, fmt.Sprintf("containers on network %s reach each other by name; other networks are out of reach", w.Network))
 	case workload.ValidName(w.Network):
 		p.Notes = append(p.Notes, fmt.Sprintf("containers on network %s reach each other by name; the internet, this computer and other networks are out of reach", w.Network))
 	}
@@ -294,6 +302,7 @@ type Container struct {
 	Created  time.Time       `json:"createdAt"`
 	Log      string          `json:"log"`
 	Network  string          `json:"network"`
+	Internet bool            `json:"internet"`
 	Address  string          `json:"address,omitempty"`
 	Ports    []workload.Port `json:"ports"`
 	Restart  string          `json:"restart"`
@@ -341,6 +350,7 @@ func (c *Client) look(ctx context.Context, x containerd.Container) (Container, e
 		Managed: info.Labels[labelManaged] == managedValue, Created: info.CreatedAt.UTC(), Log: c.log(info.ID),
 	}
 	out.Network, out.Address, out.Ports = "none", info.Labels[network.Annotation], []workload.Port{}
+	out.Internet = info.Labels[labelOut] != ""
 	if n := info.Labels[labelNetwork]; n != "" {
 		out.Network = n
 	}
@@ -477,10 +487,13 @@ func (c *Client) create(ctx context.Context, p Plan) (containerd.Container, erro
 	if p.Workload.Restart != "" {
 		labels[labelRestart] = p.Workload.Restart
 	}
+	if p.Workload.Internet {
+		labels[labelOut] = "yes"
+	}
 	if err := c.giveAddress(ctx, &p, labels); err != nil {
 		return nil, err
 	}
-	s, err := spec(ctx, p, c.volumes.Source, c.etc(p.Workload.Name), c.host.Attacher)
+	s, err := spec(ctx, p, c.volumes.Source, c.etc(p.Workload.Name), c.host.Attacher, c.host.Out)
 	if err != nil {
 		return nil, err
 	}
@@ -672,6 +685,9 @@ func (p Plan) Text() string {
 	}
 	if p.Workload.Networked() {
 		fmt.Fprintf(&b, "  network  %s\n", p.Workload.Network)
+	}
+	if p.Workload.Internet {
+		b.WriteString("  internet yes\n")
 	}
 	for _, x := range p.Workload.Ports {
 		fmt.Fprintf(&b, "  port     %s\n", x)

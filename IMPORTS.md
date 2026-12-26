@@ -1,6 +1,6 @@
 # Third-party components
 
-Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
+Internal document revision: rev.5. Last edited: 2026-12-26T10:16:47Z.
 
 No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
 
@@ -13,6 +13,8 @@ No third-party source is stored in this repository. Exact versions, commits and 
 | [libpathrs](https://github.com/cyphar/libpathrs) | 0.2.7 | MPL-2.0 or LGPL-3.0-or-later | Statically linked into the runc test build |
 | [gRPC-Go](https://github.com/grpc/grpc-go) | 1.86.0 | Apache-2.0 | Local engine connection |
 | [callscreen](https://github.com/containerd/callscreen) | 0.1.0 | Apache-2.0 | Decides which addresses a download may reach; part of the containerd project |
+| [gVisor](https://github.com/google/gvisor) | 22ccd9e212de, 19 December 2026 | Apache-2.0 | Its network code speaks TCP and UDP with containers that may go out. Only that part is used |
+| [btree](https://github.com/google/btree), [Go exp](https://cs.opensource.google/go/x/exp), [Go time](https://cs.opensource.google/go/x/time) | see `go.mod` | Apache-2.0, BSD-3-Clause | Used by gVisor's network code |
 | [netlink](https://github.com/vishvananda/netlink) | 1.3.1 | Apache-2.0 | Bridges and links for private networks |
 | [netns](https://github.com/vishvananda/netns) | 0.0.5 | Apache-2.0 | Used by netlink |
 | [Go net](https://cs.opensource.google/go/x/net) | 0.65.0 | BSD-3-Clause | Reads and writes name questions; also used by gRPC |

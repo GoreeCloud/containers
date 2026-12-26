@@ -43,7 +43,7 @@ file() { # name extra-json : prints the path of a description
 	jq -n --arg n "$1" --arg i "$img" --argjson x "${extra:-null}" '{apiVersion:"goreecloud.container/v1alpha1",name:$n,image:$i}+$x' >"$top/$1.json"
 	echo "$top/$1.json"
 }
-others() { docker ps -aq --no-trunc 2>/dev/null | sort; docker images -aq --no-trunc 2>/dev/null | sort; }
+others() { { docker ps -a --no-trunc --format 'container {{.ID}} {{.Names}}'; docker images -a --no-trunc --format 'image {{.ID}} {{.Repository}}:{{.Tag}}'; } 2>/dev/null | sort; }
 
 others_before=$(others)
 "$g" engine check
@@ -185,6 +185,25 @@ ok "a failed download changes nothing" 'before=$(stored; "$g" image list); [ "$(
 ok "a downloaded image runs, and finds others by name" '"$g" run "$(file musl "{\"image\":\"$alpine\",\"user\":\"65534\",\"network\":\"shop\",\"command\":[\"/bin/sh\"],\"args\":[\"-c\",\"echo who | nc -w 5 web 8080; nc -w 5 example.com 443 2>&1 || echo no internet; echo end; sleep 600\"]}")" && waitfor "\"$g\" logs musl | grep -q ^end"; "$g" logs musl; [ "$("$g" logs musl | head -1)" = web ] && "$g" logs musl | grep -q "no internet"'
 ok "an image in use is not removed" '[ "$(code "$g" image remove $alpine)" = 1 ] && grep -q "used by musl" "$top/err"'
 "$g" stop musl >/dev/null; "$g" remove musl >/dev/null
+
+# The internet, for a container that asks for it.
+"$g" plan "$(file outer "{\"args\":[\"serve\"],\"internet\":true,\"network\":\"shop\",\"ports\":[{\"host\":$C,\"container\":8080}]}")"
+"$g" remove stranger >/dev/null; "$g" run "$top/outer.json"
+ok "a container that may go out reaches the internet by name and by address" '[ "$(ask $C "dial example.com:443")" = reached ] && [ "$(ask $C "dial 1.1.1.1:443")" = reached ]'
+ok "it still finds its own network" '[ "$(ask $C "dial web:8080")" = reached ] && [ "$(ask $B "dial outer:8080")" = reached ] && [ "$(ask $C "find nobody")" = unknown ]'
+ok "its neighbours do not get out through it" 'closed $B "the internet" 1.1.1.1:443 && [ "$(ask $B "find example.com")" = unknown ] && closed $B "its way out" 10.87.0.2:8080'
+here=$(ss -Hltn | awk '$4 ~ /^(0\.0\.0\.0|\*|\[::\]):/ {sub(/.*:/, "", $4); print $4}' | while read -r p; do (exec 3<>"/dev/tcp/$lan/$p") 2>/dev/null && echo "$p" && break; done)
+ok "this computer stays out of reach, also at its outside address" '[ -n "$here" ] || echo "note: nothing here listens on every address"; closed $C "a service that this computer itself can reach" "$lan:${here:-22}" && closed $C "its own localhost" 127.0.0.1:$A && closed $C "the engine" "${W%.*}.1:$A" && closed $C "what answers names" 10.87.0.1:80'
+ok "private places stay out of reach" 'for a in 10.0.0.1 172.17.0.1 192.168.1.1 100.64.0.1 169.254.169.254 168.63.129.16 "$S"; do closed $C "a private address" "$a:80" || exit 1; done'
+ok "private names are not told" '[ "$(ask $C "find printer.local")" = unknown ] && [ "$(ask $C "find 1.1.168.192.in-addr.arpa")" = unknown ]'
+carriers() { pgrep -u "$(id -u)" -f "gccontainers engine-carry"; }
+ok "one program carries its traffic, and has given up all other rights" '[ "$(carriers | wc -l)" = 1 ] && grep -q "^NoNewPrivs:.1" "/proc/$(carriers)/status" && echo "INFO carrier-memory-kb $(awk "/VmRSS/{print \$2}" "/proc/$(carriers)/status")" && ! journalctl --user -u gccontainers-engine --since -15min --no-pager -o cat | grep "cannot keep files"'
+kill -9 "$(carriers)"
+ok "if that crashes, the connection comes back" 'waitfor "[ \"\$(ask $C \"dial 1.1.1.1:443\")\" = reached ]" && [ "$(get outer restarts)" = 0 ]'
+"$g" run "$(file fetch "{\"image\":\"$alpine\",\"internet\":true,\"command\":[\"/bin/sh\"],\"args\":[\"-c\",\"wget -T 15 -qO- https://example.com | grep -q 'Example Domain' && echo page; wget -T 15 -qO- https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/APKINDEX.tar.gz | wc -c; echo end; sleep 600\"]}")" >/dev/null
+ok "an ordinary program fetches a page and a file over an encrypted link" 'waitfor "\"$g\" logs fetch | grep -q ^end" || waitfor "\"$g\" logs fetch | grep -q ^end"; "$g" logs fetch; [ "$("$g" logs fetch | head -1)" = page ] && [ "$("$g" logs fetch | sed -n 2p)" -gt 100000 ]'
+for c in outer fetch; do "$g" stop $c >/dev/null; "$g" remove $c >/dev/null; done
+ok "nothing carries traffic after the containers have ended" 'waitfor "! carriers >/dev/null"'
 ok "a removed image leaves nothing behind, and again is harmless" '"$g" image remove $alpine && "$g" image remove $pause && [ "$("$g" image remove $pause --json | jq .changed)" = false ] && waitfor "[ \"\$(stored)\" = \"$kept\" ]"'
 
 kill -9 "$D"; ok "containers survive an engine crash, and a command says what happened" '[ "$(code "$g" list)" = 1 ] && grep -q "restarts by itself" "$top/err" && [ -d /proc/$P ]'
@@ -207,10 +226,11 @@ ok "a program that ignores the request is ended" '[ "$("$g" stop stubborn --json
 
 # Starting again by itself.
 crash() { "$top/bin/ctr" -a "$sock" -n gccontainers tasks kill -s SIGKILL "$1"; }
-web() { file web "{\"args\":[\"serve\"],\"restart\":\"always\",\"network\":\"shop\",\"ports\":[{\"host\":$A,\"container\":8080}]}"; }
+web() { file web "{\"args\":[\"serve\"],\"restart\":\"always\",\"internet\":true,\"network\":\"shop\",\"ports\":[{\"host\":$A,\"container\":8080}]}"; }
 "$g" run "$(web)"; "$g" run "$(file plain '{"args":["serve"]}')"; W=$(get web pid)
 crash web; crash plain
 ok "a container that should run comes back after a crash, on the same address and port" 'waitfor "[ \"\$(get web restarts)\" = 1 ]" && [ "$(get web pid)" != "$W" ] && waitfor "[ \"\$(ask $A who)\" = web ]"'
+ok "it can go out again too" '[ "$(ask $A "dial 1.1.1.1:443")" = reached ]'
 ok "one without that setting does not" '[ "$(get plain state)" = stopped ] && [ "$(get plain waiting)" = false ]'
 "$g" run "$(file failing '{"args":["exit7"],"restart":"on-failure"}')"; "$g" run "$(file job '{"args":["finish"],"restart":"on-failure"}')"
 sleep 8
@@ -242,7 +262,7 @@ main() { systemctl --user show -p MainPID --value gccontainers-engine.service; }
 keeper() { pgrep -u "$(id -u)" -f "gccontainers engine-keep"; }
 echo "INFO keeper-memory-kb $(awk '/VmRSS/{print $2}' "/proc/$(keeper)/status")"
 W=$(get web pid); M=$(main); kill -9 "$M"
-ok "after a crash of the whole engine it comes back with its containers" 'waitfor "[ ! -d /proc/$W ] && [ \"\$(get web state 2>/dev/null)\" = running ]" && [ "$(main)" != "$M" ] && waitfor "[ \"\$(ask $A who)\" = web ]"'
+ok "after a crash of the whole engine it comes back with its containers" 'waitfor "[ ! -d /proc/$W ] && [ \"\$(get web state 2>/dev/null)\" = running ]" && [ "$(main)" != "$M" ] && waitfor "[ \"\$(ask $A who)\" = web ]" && [ "$(ask $A "dial 1.1.1.1:443")" = reached ]'
 W=$(get web pid); kill -9 "$(keeper)"
 ok "a crash of the part that starts containers harms none, and it comes back too" '[ "$(get web pid)" = "$W" ] && waitfor "keeper >/dev/null" && crash web && waitfor "[ \"\$(get web pid)\" != \"$W\" ] && [ \"\$(get web state)\" = running ]"'
 ok "the engine can start by itself" '"$g" engine autostart on && [ -f "$auto" ] && [ "$("$g" engine status --json | jq .autostart)" = true ] && [ "$("$g" engine autostart on --json | jq .changed)" = false ] && systemd-analyze verify --user --man=no "$auto"'
@@ -259,5 +279,7 @@ for c in one rooted seven eat stubborn; do ok "remove $c" "[ \"\$(\"\$g\" remove
 ok "removing again is harmless" '[ "$("$g" remove one --json | jq .changed)" = false ]'
 ok "nothing is left behind" '[ "$("$g" list)" = "no containers" ] && [ -z "$(ls "$XDG_DATA_HOME/gccontainers/logs" "$XDG_DATA_HOME/gccontainers/etc" | grep -v :)" ] && ! "$top/bin/ctr" -a "$sock" -n gccontainers snapshots ls | grep -q Active && ! pgrep -u "$(id -u)" -f "containerd-shim-runc-v2|gccontainers-log" >/dev/null'
 ok "the engine stops cleanly" '"$g" engine stop && ! systemctl --user is-active --quiet gccontainers-engine.service'
-ok "Docker's containers and images are untouched" '[ "$others_before" = "$(others)" ]'
+# It fails for any change. The list tells whether other work on this computer
+# made it, because nothing here can reach Docker.
+ok "Docker's containers and images are untouched" 'now=$(others); [ "$others_before" = "$now" ] || { diff <(echo "$others_before") <(echo "$now") | grep "^[<>]" | sed "s/^</gone:/; s/^>/new: /"; exit 1; }'
 echo "RESULT pass=$pass fail=$fail"; [ $fail = 0 ]

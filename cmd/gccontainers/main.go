@@ -151,6 +151,10 @@ func run(args []string, out io.Writer) error {
 		return engine.Inside(a.paths)
 	case engine.CmdKeep:
 		return a.keep()
+	case engine.CmdOut:
+		return engine.Out(a.paths)
+	case engine.CmdCarry:
+		return engine.Carry(a.paths, words[len(words)-1])
 	case engine.CmdVolume:
 		return engine.VolumeStep(a.paths, words[1:])
 	}
@@ -343,7 +347,7 @@ func (a app) dial() (*grpc.ClientConn, *lifecycle.Client, error) {
 		return nil, nil, err
 	}
 	c, err := lifecycle.New(conn, lifecycle.Host{
-		Log: a.paths.Log, Logger: a.paths.Logger(), Attacher: a.paths.Attacher(), Ports: a.paths.Ports(), Etc: a.paths.Etc(), Data: a.paths.Data, Volumes: a.paths.Volumes(),
+		Log: a.paths.Log, Logger: a.paths.Logger(), Attacher: a.paths.Attacher(), Ports: a.paths.Ports(), Out: a.paths.Out(), Etc: a.paths.Etc(), Data: a.paths.Data, Volumes: a.paths.Volumes(),
 	})
 	if err != nil {
 		conn.Close()
