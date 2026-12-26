@@ -1,5 +1,7 @@
 # Third-party components
 
+Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+
 No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
 
 | Component | Version | Licence | Used for |
@@ -21,6 +23,6 @@ Test builds stay on the machine that made them. Publishing a binary would first 
 ## Updating a pin
 
 1. Read the upstream release notes and security advisories.
-2. Change `pins.env`. If a containerd build changes, record its new hash.
+2. Change `pins.env`. If a containerd or runc build changes, record its new checksum. runc also depends on the C library and compilers of the build image, which are listed there too.
 3. Run `qualify.sh all` and the advisory gate.
 4. Describe the result in the pull request.

@@ -74,3 +74,7 @@ This software never contacts GoreeCloud servers. When there is something to depl
 [Architecture](ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Objectives](docs/COMPETITIVE-OBJECTIVES.md) · [Third-party components](IMPORTS.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelogs](docs/CHANGELOGS.md) · [Integrations](docs/INTEGRATIONS.md)
 
 Original source is licensed under [Apache-2.0](LICENSE).
+
+---
+
+Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.

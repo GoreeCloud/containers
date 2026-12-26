@@ -1,5 +1,7 @@
 # Contributing
 
+Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+
 Open an issue before a large change. Then, for each pull request:
 
 1. Run `gofmt`, `go vet ./...` and `go test -race ./...`.

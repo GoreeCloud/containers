@@ -13,10 +13,12 @@ RUN echo "${GO_BINARY_SHA256}  /usr/local/go/bin/go" | sha256sum -c -
 # Build scripts come from the pinned runc checkout, which carries the expected
 # checksums for both libraries. They are not copied into this repository.
 COPY script /tmp/script
+# libseccomp is compiled in a folder with a random name, which its debug
+# information would carry into runc's build ID. Without -g there is none.
 ARG LIBSECCOMP_VERSION
 ARG LIBPATHRS_VERSION
 RUN mkdir -p /opt/native && cd /tmp \
- && bash /tmp/script/build-seccomp.sh ${LIBSECCOMP_VERSION} /opt/native \
+ && CFLAGS=-O2 bash /tmp/script/build-seccomp.sh ${LIBSECCOMP_VERSION} /opt/native \
  && bash /tmp/script/build-libpathrs.sh ${LIBPATHRS_VERSION} /opt/native
 # Upstream's tests link these dynamically and do not inherit LD_LIBRARY_PATH.
 RUN find /opt/native \( -name 'libpathrs.so*' -o -name 'libseccomp.so*' \) -printf '%h\n' | sort -u > /etc/ld.so.conf.d/native.conf \

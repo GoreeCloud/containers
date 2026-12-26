@@ -1,5 +1,7 @@
 # Security
 
+Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+
 ## Reporting a problem
 
 Please use [private vulnerability reporting](https://github.com/GoreeCloud/containers/security/advisories/new). Do not open a public issue.
