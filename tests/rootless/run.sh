@@ -63,7 +63,7 @@ ok "the engine sees no other engine's socket" '[ -d /proc/$D/root/run/containerd
 "$top/bin/mkimage" -binary "$top/bin/fixture" -name $img -corrupt -out "$top/bad.tar" >/dev/null
 "$top/bin/mkimage" -binary "$top/bin/mkimage" -name $img -corrupt -out "$top/other.tar" >/dev/null
 ok "a damaged image is refused" '[ "$(code "$g" image import "$top/bad.tar")" = 1 ] && grep -q "damaged or incomplete" "$top/err" && [ "$("$g" image list)" = "no images" ]'
-ok "a missing image is a named problem" '[ "$(code "$g" plan "$(file one)")" = 3 ] && grep -q "not imported" "$top/out"'
+ok "a missing image is a named problem" '[ "$(code "$g" plan "$(file one)")" = 3 ] && grep -q "not here yet; run: gccontainers image import" "$top/out"'
 ok "a good image imports" '[ "$("$g" image import "$top/good.tar" --json | jq -r ".[0].digest")" = "$(cat "$top/digest")" ]'
 ok "a damaged newer image does not replace a good one" '[ "$(code "$g" image import "$top/other.tar")" = 1 ] && [ "$("$g" image list --json | jq -r ".[0].digest")" = "$(cat "$top/digest")" ]'
 
