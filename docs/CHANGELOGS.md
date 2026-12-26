@@ -1,11 +1,12 @@
 # Changelogs
 
-Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
 
 ## Unreleased
 
 ### 25 December 2026
 
+- Private networks and published TCP ports, without root and without an outside helper. The engine folder needs one more program, `gccontainers-net`.
 - runc is now the same, byte for byte, on every machine that builds it with the same tools, and its checksum is checked. Until now each build image gave a slightly different file: libseccomp's debug information held the name of a random build folder. No program code differed.
 - Every document shows its revision and when it was last edited.
 

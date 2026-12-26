@@ -80,7 +80,7 @@ func TestPlanWorksWithoutAnEngine(t *testing.T) {
 	if v, c := plan(); c != 0 || v["action"] != "unknown" {
 		t.Fatalf("exit code %d, plan %v", c, v)
 	}
-	write(`{"apiVersion":"goreecloud.container/v1alpha1","name":"web","image":"localhost/a:v1","ports":[80]}`)
+	write(`{"apiVersion":"goreecloud.container/v1alpha1","name":"web","image":"localhost/a:v1","secrets":["x"]}`)
 	if v, c := plan(); c != exitProblems || len(v["problems"].([]any)) != 1 || v["action"] != "none" {
 		t.Fatalf("exit code %d, plan %v", c, v)
 	}

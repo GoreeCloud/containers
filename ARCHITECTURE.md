@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
 
 ## Layers
 
@@ -33,6 +33,18 @@ A volume is a private folder that holds one folder for the container and a small
 A new or restored volume is built under a temporary name and renamed once it is complete and on disk. An interrupted command never leaves half a volume behind.
 
 Each container has its own small program that writes its output, `gccontainers-log`. It outlives an engine crash, and it never makes a container wait or fail when the disk is full.
+
+## Networks and ports
+
+A private network is a Linux bridge inside the engine's own network space. It exists while containers use it. `gccontainers-net` connects a container after runc has made its network space and before its program starts. The container gets one address and no route beyond its network, so it cannot reach the internet, the computer or other networks.
+
+Addresses are read from the containers themselves, so no separate list can get out of step. Hardware addresses are derived from them. With Linux's random ones, neighbours kept sending to the old address after a restart: in a test, a restarted container answered the computer 5 times out of 12, and a neighbour never.
+
+The engine switches packet forwarding off, because Linux copies that setting from the computer, where Docker turns it on.
+
+For a published port, the person's own command opens the listening socket, so a taken port is reported before anything starts. The socket is handed to the engine, which can reach the container and passes connections on. It watches the container's process and closes the port when that ends, whatever ended it. The container sees the engine as the sender, not the original address.
+
+No outside program is involved. Internet access will need one; the candidate is [pasta](https://passt.top/).
 
 ## Decisions so far
 

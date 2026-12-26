@@ -18,7 +18,7 @@ func TestDefaultsAreFilledIn(t *testing.T) {
 }
 
 func TestEveryProblemIsNamedAtOnce(t *testing.T) {
-	_, p, err := Read(strings.NewReader(`{"apiVersion":"v9","name":"Web!","ports":[80],"colour":"red","network":"host",
+	_, p, err := Read(strings.NewReader(`{"apiVersion":"v9","name":"Web!","secrets":["x"],"colour":"red","network":"host",
 		"memory":"1MiB","pids":0,"cpus":0,"user":"nginx","workingDir":"app","env":{"A-B":"x"},"command":[""]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -27,12 +27,12 @@ func TestEveryProblemIsNamedAtOnce(t *testing.T) {
 	for _, x := range p {
 		got[x.Field] = x.Reason
 	}
-	for _, f := range []string{"apiVersion", "name", "image", "ports", "colour", "network", "memory", "pids", "cpus", "user", "workingDir", "env", "command"} {
+	for _, f := range []string{"apiVersion", "name", "image", "secrets", "colour", "network", "memory", "pids", "cpus", "user", "workingDir", "env", "command"} {
 		if got[f] == "" {
 			t.Errorf("no problem reported for %s", f)
 		}
 	}
-	if !strings.Contains(got["ports"], "not available yet") || got["colour"] != "unknown setting" {
+	if !strings.Contains(got["secrets"], "not available yet") || got["colour"] != "unknown setting" {
 		t.Errorf("unhelpful reasons: %v", got)
 	}
 }
@@ -168,5 +168,51 @@ func TestVolumes(t *testing.T) {
 	}
 	if a, b := w.Digest("x"), (Workload{}).Digest("x"); a == b {
 		t.Error("volumes do not count")
+	}
+}
+
+func TestNetworksAndPorts(t *testing.T) {
+	read := func(rest string) (Workload, string) {
+		t.Helper()
+		w, p, err := Read(strings.NewReader(`{"apiVersion":"` + APIVersion + `","name":"a","image":"b",` + rest + `}`))
+		if err != nil {
+			t.Fatalf("%s: %v", rest, err)
+		}
+		var out []string
+		for _, x := range p {
+			out = append(out, x.Field+": "+x.Reason)
+		}
+		return w, strings.Join(out, "\n")
+	}
+	w, p := read(`"network":"web","ports":[{"host":8080,"container":80},{"address":"0.0.0.0","host":8443,"container":443},{"address":"::1","host":8080,"container":80}]`)
+	if p != "" || w.Network != "web" || len(w.Ports) != 3 {
+		t.Fatalf("%+v %s", w, p)
+	}
+	// Leaving the address out must never mean every address.
+	if w.Ports[0].Address != "127.0.0.1" || !w.Ports[0].Local() || w.Ports[1].Local() || !w.Ports[2].Local() {
+		t.Fatalf("%+v", w.Ports)
+	}
+	net := `"network":"web","ports":`
+	for rest, want := range map[string]string{
+		`"ports":[{"host":8080,"container":80}]`:                            `ports: need a network`,
+		`"network":"host"`:                                                  `network: "host" has no meaning here`,
+		`"network":"My Net"`:                                                `network: use "none", or a name`,
+		net + `["8080:80"]`:                                                 `ports[0]: use an object`,
+		net + `[8080]`:                                                      `ports[0]: use an object`,
+		net + `[{"host":8080}]`:                                             `ports[0].container: must be a port`,
+		net + `[{"container":80}]`:                                          `ports[0].host: must be a port`,
+		net + `[{"host":70000,"container":80}]`:                             `ports[0]: `,
+		net + `[{"host":-1,"container":80}]`:                                `ports[0]: `,
+		net + `[{"host":53,"container":53,"protocol":"udp"}]`:               `ports[0].protocol: only TCP`,
+		net + `[{"host":80,"container":80,"address":""}]`:                   `ports[0].address: must be an address`,
+		net + `[{"host":80,"container":80,"address":"localhost"}]`:          `ports[0].address: must be an address`,
+		net + `[{"host":80,"container":80,"address":"::ffff:1.2.3.4"}]`:     `ports[0].address: must be an address`,
+		net + `[{"host":80,"container":80,"address":"fe80::1%eth0"}]`:       `ports[0].address: must be an address`,
+		net + `[{"host":80,"container":80,"ip":"0.0.0.0"}]`:                 `ports[0].ip: unknown setting`,
+		net + `[{"host":8080,"container":80},{"host":8080,"container":81}]`: `ports[1].host: 127.0.0.1:8080 is used twice`,
+	} {
+		if _, got := read(rest); !strings.Contains(got, want) {
+			t.Errorf("%s:\n got  %s\n want %s", rest, got, want)
+		}
 	}
 }

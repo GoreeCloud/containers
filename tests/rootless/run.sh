@@ -17,7 +17,7 @@ systemctl --user is-active --quiet gccontainers-engine.service && { echo "an eng
 # Only the engine's folder is set here, so the rest runs with this machine's setting.
 top=$(mktemp -d); install -d -m 0755 "$top/bin" "$top/libexec" "$top/libexec/gccontainers"
 install -m 0755 "$1/gccontainers" "$1/mkimage" "$1/fixture" "$1/ctr" "$top/bin/"
-install -m 0755 "$1/containerd" "$1/containerd-shim-runc-v2" "$1/runc" "$1/gccontainers-log" "$top/libexec/gccontainers/"
+install -m 0755 "$1/containerd" "$1/containerd-shim-runc-v2" "$1/runc" "$1/gccontainers-log" "$1/gccontainers-net" "$top/libexec/gccontainers/"
 export XDG_DATA_HOME=$top/data XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 g=$top/bin/gccontainers; sock=$XDG_RUNTIME_DIR/gccontainers/engine.sock
 unit=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/gccontainers-engine.service
@@ -71,7 +71,7 @@ sleep 2 # long enough for the engine to clean up content that nothing uses
 small='{"memory":"64MiB","pids":40,"cpus":0.5}'
 "$g" plan "$(file one "$small")"
 ok "a plan changes nothing" '[ "$("$g" list)" = "no containers" ]'
-ok "a plan and a run name every unsupported setting" 'f=$(file bad "{\"ports\":[80],\"secrets\":[],\"memory\":\"lots\"}"); for c in plan run; do [ "$(code "$g" $c "$f")" = 3 ] && [ "$(grep -c problem "$top/out")" = 3 ] || exit 1; done; [ "$("$g" list)" = "no containers" ]'
+ok "a plan and a run name every unsupported setting" 'f=$(file bad "{\"healthcheck\":[80],\"secrets\":[],\"memory\":\"lots\"}"); for c in plan run; do [ "$(code "$g" $c "$f")" = 3 ] && [ "$(grep -c problem "$top/out")" = 3 ] || exit 1; done; [ "$("$g" list)" = "no containers" ]'
 
 t0=$(date +%s%N); ok "a container runs" '"$g" run "$top/one.json"'; echo "INFO run-ms $((($(date +%s%N) - t0) / 1000000)) (includes a 300 ms check that it stays up)"
 P=$(get one pid)
@@ -135,8 +135,31 @@ ok "a container's log stays within its limit and keeps the end" '"$g" run "$(fil
 L=$(pgrep -u "$(id -u)" -f "gccontainers-log file .*/chatter.log"); echo "INFO log-writer-memory-kb $(awk '/VmRSS/{print $2}' "/proc/$L/status")"
 "$g" stop chatter >/dev/null; "$g" remove chatter >/dev/null
 
+# Networks and ports. "serve" answers on its port 8080 and can try to reach others.
+free() { for p in $(shuf -i 20000-32000 -n 50); do (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || { echo "$p"; return; }; done; }
+ask() { (exec 3<>"/dev/tcp/${3:-127.0.0.1}/$1" && echo "$2" >&3 && timeout 8 head -1 <&3) 2>/dev/null; }
+on() { file "$1" "{\"args\":[\"serve\"],\"network\":\"$2\",\"ports\":[{\"host\":$3,\"container\":8080}]}"; }
+A=$(free); B=$(free); C=$(free); lan=$(hostname -I | tr " " "\n" | grep -m1 -E "^[0-9.]+$")
+"$g" plan "$(on web shop "$A")"
+ok "a published port answers" '"$g" run "$top/web.json" && [ "$(ask $A who)" = web ]'
+ok "a port is only open on this computer unless asked otherwise" '[ -n "$lan" ] && [ -z "$(ask $A who "$lan")" ]'
+ok "a port that is taken is named before anything starts" '[ "$(code "$g" run "$(on other shop "$A")")" = 3 ] && grep -q "127.0.0.1:$A is already in use" "$top/out" && [ "$(code "$g" inspect other)" = 1 ]'
+ok "4 MiB arrive unchanged both ways" 'head -c 4194304 /dev/urandom >"$top/big"; { echo echo; cat "$top/big"; } | python3 -c "import socket,sys; s=socket.create_connection((\"127.0.0.1\",$A)); s.sendall(sys.stdin.buffer.read()); s.shutdown(1); [sys.stdout.buffer.write(b) for b in iter(lambda: s.recv(65536), b\"\")]" | cmp - "$top/big"'
+"$g" run "$(on db shop "$B")"; "$g" run "$(on stranger apart "$C")"
+W=$(get web address); W=${W%/*}; S=$(get stranger address); S=${S%/*}
+ok "containers on one network reach each other" '[ "$(ask $B "dial $W:8080")" = reached ]'
+ok "another network cannot be reached" 'ask $C "dial $W:8080" | grep refused && ask $A "dial $S:8080" | grep refused'
+ok "this computer cannot be reached" 'for t in 127.0.0.1:$A "$lan:22" "$lan:$A" "${W%.*}.1:$A" "${S%.*}.1:$A" "${W%.*}.1:22"; do r=$(ask $A "dial $t"); echo "$t: $r"; [ "${r%%:*}" = refused ] || exit 1; done'
+ok "the internet cannot be reached" 'for t in 1.1.1.1:443 "[2606:4700:4700::1111]:443" 169.254.169.254:80; do r=$(ask $A "dial $t"); echo "$t: $r"; [ "${r%%:*}" = refused ] || exit 1; done; (exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null && echo "this computer itself can" || echo "this computer cannot either, so this proves little"'
+ok "a stopped container lets go of its port" '"$g" stop web && waitfor "[ -z \"\$(ask $A who)\" ]"'
+ok "started again, it is reached at once on the same address and port" 'for i in 1 2 3 4; do "$g" stop web >/dev/null; "$g" run "$top/web.json" >/dev/null; [ "$(ask $A who)" = web ] && [ "$(ask $B "dial $W:8080")" = reached ] && [ "$(get web address)" = "$W/24" ] || exit 1; done'
+"$top/bin/ctr" -a "$sock" -n gccontainers tasks kill -s SIGKILL stranger; ok "a container that dies lets go of its port too" 'waitfor "[ -z \"\$(ask $C who)\" ]" && waitfor "[ \"\$(get stranger state)\" = stopped ]"'
+
 kill -9 "$D"; ok "containers survive an engine crash, and a command says what happened" '[ "$(code "$g" list)" = 1 ] && grep -q "restarts by itself" "$top/err" && [ -d /proc/$P ]'
 ok "the engine comes back and finds the same process" 'waitfor "[ \"\$(get one pid 2>/dev/null)\" = \"$P\" ]" && [ "$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")" != "$D" ] && pgrep -u "$(id -u)" -f "gccontainers-log file .*/one.log" >/dev/null'
+
+ok "ports keep working over an engine crash" '[ "$(ask $A who)" = web ] && [ "$(ask $B "dial $W:8080")" = reached ]'
+for c in web db stranger; do "$g" stop $c >/dev/null; "$g" remove $c >/dev/null; done
 
 echo '{"ociVersion":"1.1.0","process":{"args":["/x"],"cwd":"/","user":{"uid":0,"gid":0}},"root":{"path":"rootfs"},"linux":{}}' >"$top/spec.json"
 ok "someone else's container can be made for the next test" '"$top/bin/ctr" -a "$sock" -n gccontainers containers create --config "$top/spec.json" foreign'

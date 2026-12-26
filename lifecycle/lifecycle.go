@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/GoreeCloud/containers/logfile"
+	"github.com/GoreeCloud/containers/network"
 	"github.com/GoreeCloud/containers/volume"
 	"github.com/GoreeCloud/containers/workload"
 )
@@ -35,6 +37,8 @@ const (
 	Namespace    = "gccontainers"
 	labelManaged = "goreecloud.containers/managed"
 	labelDigest  = "goreecloud.containers/digest"
+	labelNetwork = "goreecloud.containers/network"
+	labelPorts   = "goreecloud.containers/ports"
 	managedValue = "v1"
 
 	planSchema      = "goreecloud.containers.plan/v1alpha1"
@@ -60,22 +64,30 @@ type Volumes interface {
 	Restore(ctx context.Context, name string, r io.Reader) (volume.Summary, error)
 }
 
+// Host is what the engine's surroundings provide.
+type Host struct {
+	Log      func(name string) string // where a container's output goes
+	Logger   string                   // the program that writes it
+	Attacher string                   // the program that joins networks
+	Ports    string                   // where the engine takes over ports
+	Volumes  Volumes
+}
+
 // Client works with one private engine.
 type Client struct {
 	c       *containerd.Client
+	host    Host
 	log     func(name string) string
-	logger  string
 	volumes Volumes
 }
 
-// New wraps an already checked connection. logger is the program that writes
-// what containers print to the path that logPath names.
-func New(conn *grpc.ClientConn, logPath func(string) string, logger string, v Volumes) (*Client, error) {
+// New wraps an already checked connection.
+func New(conn *grpc.ClientConn, h Host) (*Client, error) {
 	c, err := containerd.NewWithConn(conn, containerd.WithDefaultNamespace(Namespace), containerd.WithDefaultRuntime("io.containerd.runc.v2"))
 	if err != nil {
 		return nil, err
 	}
-	return &Client{c, logPath, logger, v}, nil
+	return &Client{c, h, h.Log, h.Volumes}, nil
 }
 
 func within(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -197,11 +209,12 @@ type Plan struct {
 	Problems []workload.Problem `json:"problems"`
 	Notes    []string           `json:"notes"`
 
-	create []string // volumes that do not exist yet
-	image  containerd.Image
-	config ocispec.ImageConfig
-	uid    uint32
-	gid    uint32
+	create  []string // volumes that do not exist yet
+	address network.Address
+	image   containerd.Image
+	config  ocispec.ImageConfig
+	uid     uint32
+	gid     uint32
 }
 
 // Runnable reports whether nothing stands in the way.
@@ -230,7 +243,13 @@ func (c *Client) Plan(ctx context.Context, w workload.Workload, problems []workl
 
 func (c *Client) plan(ctx context.Context, w workload.Workload, problems []workload.Problem) (Plan, error) {
 	p := OfflinePlan(w, problems)
-	p.Notes = []string{"the container has no network"}
+	p.Notes = []string{}
+	switch {
+	case !w.Networked():
+		p.Notes = append(p.Notes, "the container has no network")
+	case workload.ValidName(w.Network):
+		p.Notes = append(p.Notes, fmt.Sprintf("only containers on network %s can reach each other; the internet, this computer and other networks are out of reach", w.Network))
+	}
 	p.Action = "none"
 	bad := func(field, reason string) {
 		p.Problems = append(p.Problems, workload.Problem{Field: field, Reason: reason})
@@ -276,6 +295,12 @@ func (c *Client) plan(ctx context.Context, w workload.Workload, problems []workl
 	if err := c.planVolumes(ctx, &p, bad); err != nil {
 		return p, err
 	}
+	planPorts(p, bad)
+	for _, x := range w.Ports {
+		if !x.Local() {
+			p.Notes = append(p.Notes, fmt.Sprintf("port %d at %s can be used from other computers", x.Host, x.Address))
+		}
+	}
 	if !p.Runnable() {
 		p.Action = "none"
 	}
@@ -318,8 +343,11 @@ func (c *Client) resolve(ctx context.Context, p *Plan, bad func(string, string))
 			p.Notes = append(p.Notes, fmt.Sprintf("the image expects a volume at %s; without one, those files are lost when the container is removed", path))
 		}
 	}
-	if len(img.Config.ExposedPorts) > 0 {
-		p.Notes = append(p.Notes, "the image declares ports; they are not reachable")
+	for _, port := range slices.Sorted(maps.Keys(img.Config.ExposedPorts)) {
+		number, _, _ := strings.Cut(port, "/")
+		if !slices.ContainsFunc(p.Workload.Ports, func(x workload.Port) bool { return strconv.Itoa(int(x.Container)) == number }) {
+			p.Notes = append(p.Notes, fmt.Sprintf("the image offers port %s; this computer cannot reach it without ports", port))
+		}
 	}
 	if !p.Workload.WritableRoot {
 		p.Notes = append(p.Notes, "files are read-only except in /tmp, /run, /dev/shm and volumes; set writableRoot to change that")
@@ -342,18 +370,21 @@ func process(w workload.Workload, c ocispec.ImageConfig) []string {
 
 // Container is what the engine says about one container.
 type Container struct {
-	Schema   string     `json:"schema"`
-	Name     string     `json:"name"`
-	Image    string     `json:"image"`
-	Digest   string     `json:"digest,omitempty"`
-	Managed  bool       `json:"managed"`
-	State    string     `json:"state"`
-	PID      uint32     `json:"pid,omitempty"`
-	ExitCode *uint32    `json:"exitCode,omitempty"`
-	ExitedAt *time.Time `json:"exitedAt,omitempty"`
-	Created  time.Time  `json:"createdAt"`
-	Log      string     `json:"log"`
-	Changed  bool       `json:"changed"`
+	Schema   string          `json:"schema"`
+	Name     string          `json:"name"`
+	Image    string          `json:"image"`
+	Digest   string          `json:"digest,omitempty"`
+	Managed  bool            `json:"managed"`
+	State    string          `json:"state"`
+	PID      uint32          `json:"pid,omitempty"`
+	ExitCode *uint32         `json:"exitCode,omitempty"`
+	ExitedAt *time.Time      `json:"exitedAt,omitempty"`
+	Created  time.Time       `json:"createdAt"`
+	Log      string          `json:"log"`
+	Network  string          `json:"network"`
+	Address  string          `json:"address,omitempty"`
+	Ports    []workload.Port `json:"ports"`
+	Changed  bool            `json:"changed"`
 }
 
 type loaded struct {
@@ -385,6 +416,15 @@ func (c *Client) state(ctx context.Context, x containerd.Container) (Container, 
 	out := Container{
 		Schema: containerSchema, Name: info.ID, Image: info.Image, Digest: info.Labels[labelDigest],
 		Managed: info.Labels[labelManaged] == managedValue, Created: info.CreatedAt.UTC(), Log: c.log(info.ID),
+	}
+	out.Network, out.Address, out.Ports = "none", info.Labels[network.Annotation], []workload.Port{}
+	if n := info.Labels[labelNetwork]; n != "" {
+		out.Network = n
+	}
+	if s := info.Labels[labelPorts]; s != "" {
+		if err := json.Unmarshal([]byte(s), &out.Ports); err != nil {
+			return out, fmt.Errorf("read the ports of %s: %w", info.ID, err)
+		}
 	}
 	t, err := x.Task(ctx, nil)
 	if errdefs.IsNotFound(err) {
@@ -479,12 +519,13 @@ func (c *Client) Run(ctx context.Context, w workload.Workload, problems []worklo
 	} else if err := discard(ctx, x); err != nil {
 		return p, Container{}, err
 	}
-	if err := c.start(ctx, x); err != nil {
+	if err := c.start(ctx, x, w.Ports); err != nil {
+		// Leave nothing half made. The first error is the useful one.
+		clean, done := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer done()
+		err = errors.Join(err, discard(clean, x))
 		if fresh {
-			// Leave nothing half made. The first error is the useful one.
-			clean, done := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-			defer done()
-			err = errors.Join(err, discard(clean, x), x.Delete(clean, containerd.WithSnapshotCleanup))
+			err = errors.Join(err, x.Delete(clean, containerd.WithSnapshotCleanup))
 		}
 		return p, Container{}, err
 	}
@@ -494,7 +535,11 @@ func (c *Client) Run(ctx context.Context, w workload.Workload, problems []worklo
 }
 
 func (c *Client) create(ctx context.Context, p Plan) (containerd.Container, error) {
-	s, err := spec(ctx, p, c.volumes.Source)
+	labels := map[string]string{labelManaged: managedValue, labelDigest: p.Digest}
+	if err := c.giveAddress(ctx, &p, labels); err != nil {
+		return nil, err
+	}
+	s, err := spec(ctx, p, c.volumes.Source, c.host.Attacher)
 	if err != nil {
 		return nil, err
 	}
@@ -506,20 +551,29 @@ func (c *Client) create(ctx context.Context, p Plan) (containerd.Container, erro
 		containerd.WithImage(p.image),
 		containerd.WithSnapshotter(snapshotter),
 		containerd.WithNewSnapshot(p.Workload.Name, p.image),
-		containerd.WithContainerLabels(map[string]string{labelManaged: managedValue, labelDigest: p.Digest}),
+		containerd.WithContainerLabels(labels),
 		containerd.WithSpec(s),
 	)
 }
 
-func (c *Client) start(ctx context.Context, x containerd.Container) error {
+func (c *Client) start(ctx context.Context, x containerd.Container, ports []workload.Port) error {
+	// Opened first, so that a port that is taken stops everything else.
+	open, err := listen(ports)
+	defer closeAll(open)
+	if err != nil {
+		return err
+	}
 	log := c.log(x.ID())
-	uri, err := cio.LogURIGenerator("binary-v2", c.logger, map[string]string{"file": log})
+	uri, err := cio.LogURIGenerator("binary-v2", c.host.Logger, map[string]string{"file": log})
 	if err != nil {
 		return err
 	}
 	t, err := x.NewTask(ctx, cio.LogURI(uri))
 	if err != nil {
 		return fmt.Errorf("prepare the container: %w", err)
+	}
+	if err := c.publish(ctx, x, t, ports, open); err != nil {
+		return err
 	}
 	if err := t.Start(ctx); err != nil {
 		return fmt.Errorf("start the program: %w", err)
@@ -656,6 +710,12 @@ func (p Plan) Text() string {
 			access = ", read-only"
 		}
 		fmt.Fprintf(&b, "  volume   %s at %s%s\n", v.Name, v.Path, access)
+	}
+	if p.Workload.Networked() {
+		fmt.Fprintf(&b, "  network  %s\n", p.Workload.Network)
+	}
+	for _, x := range p.Workload.Ports {
+		fmt.Fprintf(&b, "  port     %s\n", x)
 	}
 	fmt.Fprintf(&b, "  action   %s\n", p.Action)
 	for _, x := range p.Problems {

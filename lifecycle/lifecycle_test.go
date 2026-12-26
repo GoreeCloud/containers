@@ -10,6 +10,7 @@ import (
 	"github.com/containerd/containerd/v2/pkg/namespaces"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
+	"github.com/GoreeCloud/containers/network"
 	"github.com/GoreeCloud/containers/workload"
 )
 
@@ -53,7 +54,7 @@ func TestSpecIsConfined(t *testing.T) {
 	ctx := namespaces.WithNamespace(context.Background(), Namespace)
 	w := workload.Workload{Name: "web", MemoryBytes: 64 << 20, Pids: 20, MilliCPU: 250}
 	at := func(name string) string { return "/volumes/" + name + "/data" }
-	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000}, at)
+	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000}, at, "/net")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,8 +86,20 @@ func TestSpecIsConfined(t *testing.T) {
 	}
 	w.WritableRoot = true
 	w.Volumes = []workload.Volume{{Name: "a", Path: "/a"}, {Name: "b", Path: "/b", ReadOnly: true}}
-	if s, err = spec(ctx, Plan{Workload: w, Process: []string{"/app"}}, at); err != nil || s.Root.Readonly {
+	if s, err = spec(ctx, Plan{Workload: w, Process: []string{"/app"}}, at, "/net"); err != nil || s.Root.Readonly {
 		t.Error("writableRoot was ignored", err)
+	}
+	if s.Hooks != nil || len(s.Annotations) != 0 {
+		t.Error("a container without a network is told to join one")
+	}
+	w.Network = "web"
+	a, err := network.Parse("10.88.0.2/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, address: a}, at, "/net")
+	if err != nil || joined.Annotations[network.Annotation] != "10.88.0.2/24" || len(joined.Hooks.CreateRuntime) != 1 || joined.Hooks.CreateRuntime[0].Path != "/net" {
+		t.Errorf("network: %+v %v", joined, err)
 	}
 	var got []string
 	for _, m := range s.Mounts {

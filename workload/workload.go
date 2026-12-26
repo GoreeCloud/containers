@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
+	"net/netip"
 	"path"
 	"regexp"
 	"slices"
@@ -31,6 +33,7 @@ const (
 	minMemory     = 6 << 20 // runc needs about this much to start anything
 	maxItems      = 256
 	maxVolumes    = 32
+	maxPorts      = 64
 	maxPath       = 4096
 	maxString     = 32 << 10
 )
@@ -51,6 +54,28 @@ type Workload struct {
 	WritableRoot bool              `json:"writableRoot"`
 	Network      string            `json:"network"`
 	Volumes      []Volume          `json:"volumes,omitempty"`
+	Ports        []Port            `json:"ports,omitempty"`
+}
+
+// Networked reports whether the container joins a private network.
+func (w Workload) Networked() bool { return w.Network != "" && w.Network != "none" }
+
+// Port makes one TCP port of the container reachable at an address of this
+// computer.
+type Port struct {
+	Address   string `json:"address"`
+	Host      uint16 `json:"host"`
+	Container uint16 `json:"container"`
+}
+
+func (p Port) String() string {
+	return fmt.Sprintf("%s to port %d", net.JoinHostPort(p.Address, strconv.Itoa(int(p.Host))), p.Container)
+}
+
+// Local reports whether only this computer can use it.
+func (p Port) Local() bool {
+	a, err := netip.ParseAddr(p.Address)
+	return err == nil && a.IsLoopback()
 }
 
 // Volume is a named place for files that outlive the container.
@@ -81,13 +106,13 @@ type file struct {
 	WritableRoot bool              `json:"writableRoot"`
 	Network      *string           `json:"network"`
 	Volumes      []json.RawMessage `json:"volumes"`
+	Ports        []json.RawMessage `json:"ports"`
 }
 
-var known = []string{"apiVersion", "name", "image", "command", "args", "env", "workingDir", "user", "memory", "pids", "cpus", "writableRoot", "network", "volumes"}
+var known = []string{"apiVersion", "name", "image", "command", "args", "env", "workingDir", "user", "memory", "pids", "cpus", "writableRoot", "network", "volumes", "ports"}
 
 // Settings people will reasonably expect from other tools.
 var later = map[string]string{
-	"ports":       "publishing ports is not available yet; containers have no network",
 	"secrets":     "secrets are not available yet; do not put them in env, where anyone who can inspect the container can read them",
 	"healthcheck": "health checks are not available yet",
 	"restart":     "automatic restart is not available yet",
@@ -250,8 +275,16 @@ func normalize(in file) (Workload, []Problem) {
 	} else if w.Image = *in.Image; !ValidImage(w.Image) {
 		bad("image", "not a usable image name")
 	}
-	if in.Network != nil && *in.Network != "none" {
-		bad("network", "only \"none\" is available yet")
+	if in.Network != nil {
+		switch w.Network = *in.Network; {
+		case slices.Contains([]string{"host", "bridge", "default", "container"}, w.Network):
+			bad("network", "%q has no meaning here; use \"none\" or a name of your own for a private network", w.Network)
+		case !nameRE.MatchString(w.Network):
+			bad("network", "use \"none\", or a name of 1 to 63 lowercase letters, digits or hyphens for a private network")
+		}
+	}
+	if w.Ports = ports(in.Ports, bad); len(in.Ports) > 0 && w.Network == "none" {
+		bad("ports", "need a network; add for example \"network\": \"private\"")
 	}
 	for field, list := range map[string][]string{"command": in.Command, "args": in.Args} {
 		if len(list) > maxItems {
@@ -359,6 +392,52 @@ func volumes(raw []json.RawMessage, bad func(field, format string, a ...any)) []
 			}
 		}
 		out = append(out, v)
+	}
+	return out
+}
+
+func ports(raw []json.RawMessage, bad func(field, format string, a ...any)) []Port {
+	if len(raw) > maxPorts {
+		bad("ports", "has more than %d entries", maxPorts)
+		return nil
+	}
+	var out []Port
+	for i, r := range raw {
+		field := fmt.Sprintf("ports[%d]", i)
+		var parts map[string]json.RawMessage
+		if err := json.Unmarshal(r, &parts); err != nil || parts == nil {
+			bad(field, `use an object such as {"host": 8080, "container": 80}`)
+			continue
+		}
+		for k := range parts {
+			switch k {
+			case "address", "host", "container":
+			case "protocol":
+				bad(field+"."+k, "only TCP is available, so leave this out")
+			default:
+				bad(field+"."+k, "unknown setting")
+			}
+		}
+		p := Port{Address: "127.0.0.1"}
+		if err := json.Unmarshal(r, &p); err != nil {
+			bad(field, "%v", friendly(err))
+			continue
+		}
+		if p.Host == 0 {
+			bad(field+".host", "must be a port from 1 to 65535 on this computer")
+		}
+		if p.Container == 0 {
+			bad(field+".container", "must be a port from 1 to 65535 in the container")
+		}
+		if a, err := netip.ParseAddr(p.Address); err != nil || a.Zone() != "" || a.Is4In6() || a.String() != p.Address {
+			bad(field+".address", "must be an address of this computer, such as 127.0.0.1")
+		}
+		for _, o := range out {
+			if o.Host == p.Host && o.Address == p.Address {
+				bad(field+".host", "%s is used twice", net.JoinHostPort(p.Address, strconv.Itoa(int(p.Host))))
+			}
+		}
+		out = append(out, p)
 	}
 	return out
 }
