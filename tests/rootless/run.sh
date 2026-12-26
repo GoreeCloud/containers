@@ -273,7 +273,8 @@ ok "the engine can start by itself" '"$g" engine autostart on && [ -f "$auto" ] 
 byes() { grep -c "^bye" "$XDG_DATA_HOME/gccontainers/logs/web.log"; }
 n=$(byes); systemctl --user stop gccontainers-engine.service # what a shutdown does
 ok "when the computer shuts down, programs are asked to end" '[ "$(byes)" = $((n + 1)) ]'
-ok "starting by itself brings the right containers back" 'systemctl --user start gccontainers-autostart.service && waitfor "[ \"\$(ask $A who)\" = web ]" && [ "$(get plain state)" = stopped ]'
+ok "starting by itself brings the right containers back" 'systemctl --user start gccontainers-autostart.service && waitfor "[ \"\$(ask $A who)\" = web ]" && [ "$(get plain state)" = stopped ] && exit 0
+	journalctl --user --no-pager -o cat -n 30 -u gccontainers-autostart.service -u gccontainers-engine.service; exit 1'
 ok "that can be turned off again, and leaves no file" '"$g" engine autostart off && [ ! -e "$auto" ] && [ "$("$g" engine autostart off --json | jq .changed)" = false ] && [ "$(get web state)" = running ]'
 "$g" stop web >/dev/null; for c in web plain failing job; do "$g" remove $c >/dev/null; done
 ok "they run again" '[ "$("$g" run "$top/one.json" --json | jq -r .state)" = running ]'
