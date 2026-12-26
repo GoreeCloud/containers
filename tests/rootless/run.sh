@@ -137,11 +137,11 @@ head -c -1 "$top/data.age" >"$top/cut.age"; { cat "$top/data.age"; echo; } >"$to
 { head -c -200 "$top/data.age"; head -c 1 /dev/zero; tail -c 199 "$top/data.age"; } >"$top/changed.age"
 files() { tar --full-time -tvf "$top/$1.tar" | grep -v goreecloud-volume; } # all but the two records about the backup
 before=$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")
-refuse() { [ "$(code "$g" volume restore other "$@")" = 1 ] && grep -q "$says" "$top/err" && ! grep -q SECRET "$top/err" && [ "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" = "$before" ]; }
-ok "another key, no key or the public key opens nothing" 'says="does not open" refuse "$top/data.age" --key "$top/other" && says="is encrypted" refuse "$top/data.age" && says="cannot open" refuse "$top/data.age" --key "$top/key.pub"'
-ok "a damaged encrypted backup changes nothing" 'for f in cut more changed; do says="nothing was restored: the backup is damaged" refuse "$top/$f.age" --key "$top/key" || exit 1; done'
-ok "an ordinary backup in its place is noticed" 'says="is not encrypted" refuse "$top/data.tar" --key "$top/key"'
-ok "a refused backup does not wait for more input" 'mkfifo "$top/slow" && { { cat "$top/data.age"; sleep 20; } >"$top/slow" & } && at=$SECONDS && says="does not open" refuse - --key "$top/other" <"$top/slow" && [ $((SECONDS - at)) -lt 10 ]'
+refuse() { local says=$1; shift; [ "$(code "$g" volume restore other "$@")" = 1 ] && grep -q "$says" "$top/err" && ! grep -q SECRET "$top/err" && [ "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" = "$before" ]; }
+ok "another key, no key or the public key opens nothing" 'refuse "does not open" "$top/data.age" --key "$top/other" && refuse "is encrypted" "$top/data.age" && refuse "cannot open" "$top/data.age" --key "$top/key.pub"'
+ok "a damaged encrypted backup changes nothing" 'for f in cut more changed; do refuse "nothing was restored: the backup is damaged" "$top/$f.age" --key "$top/key" || exit 1; done'
+ok "an ordinary backup in its place is noticed" 'refuse "is not encrypted" "$top/data.tar" --key "$top/key"'
+ok "a refused backup does not wait for more input" 'mkfifo "$top/slow" && { { cat "$top/data.age"; sleep 20; } >"$top/slow" & } && at=$SECONDS && refuse "does not open" - --key "$top/other" <"$top/slow" && [ $((SECONDS - at)) -lt 10 ]'
 ok "an encrypted backup restores the same files" '"$g" volume restore sealed "$top/data.age" --key "$top/key" && "$g" volume backup sealed "$top/sealed.tar" && [ -n "$(files data)" ] && [ "$(files data)" = "$(files sealed)" ] && [ "$(tar -xOf "$top/sealed.tar" data/private/file)" = "only mine" ]'
 ok "it also works through a pipe" '"$g" volume backup data - --to "$top/key.pub" | "$g" volume restore piped - --key "$top/key" && [ "$("$g" volume list --json | jq length)" = 4 ] && "$g" volume remove sealed && "$g" volume remove piped'
 
