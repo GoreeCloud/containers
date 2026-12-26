@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/GoreeCloud/containers/forward"
 )
 
 // The engine starts in three steps, each a separate run of this program,
@@ -202,10 +204,19 @@ func Inside(p Paths) error {
 	if err := mounts(p); err != nil {
 		return err
 	}
+	if err := isolateNetwork(); err != nil {
+		return err
+	}
 	syscall.Umask(0o022) // see ARCHITECTURE.md: 077 would break images
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	go func() {
+		if err := forward.Serve(ctx, p.Ports()); err != nil {
+			fmt.Fprintf(os.Stderr, "ports of containers cannot be offered: %v\n", err)
+			os.Exit(1) // systemd ends the unit; half an engine would mislead
+		}
+	}()
 	wait := time.Second
 	for {
 		began := time.Now()
@@ -224,6 +235,21 @@ func Inside(p Paths) error {
 		}
 		wait = min(wait*2, 30*time.Second)
 	}
+}
+
+// isolateNetwork keeps the private networks apart. Linux starts a new network
+// space with the computer's own IPv4 settings, and those pass packets on
+// between networks as soon as, for example, Docker is installed.
+func isolateNetwork() error {
+	for _, f := range []string{"/proc/sys/net/ipv4/ip_forward", "/proc/sys/net/ipv6/conf/all/forwarding"} {
+		if err := os.WriteFile(f, []byte("0"), 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("keep networks apart: %w", err)
+		}
+		if b, err := os.ReadFile(f); err == nil && strings.TrimSpace(string(b)) != "0" {
+			return fmt.Errorf("keep networks apart: %s did not change", f)
+		}
+	}
+	return nil
 }
 
 func runDaemon(ctx context.Context, p Paths) error {

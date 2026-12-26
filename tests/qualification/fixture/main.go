@@ -3,7 +3,10 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -25,6 +28,39 @@ func add(dir string) string {
 	os.Mkdir(dir+"/closed", 0)
 	b, _ := os.ReadFile(dir + "/starts")
 	return string(b)
+}
+
+// serve answers one line for each connection. "dial" tries to reach another
+// place from here, which shows what this container can and cannot reach.
+func serve(l net.Listener) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer c.Close()
+			in := bufio.NewReader(c)
+			line, _ := in.ReadString('\n')
+			word, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+			switch word {
+			case "who":
+				name, _ := os.Hostname()
+				io.WriteString(c, name+"\n")
+			case "echo":
+				b, _ := io.ReadAll(in)
+				c.Write(b)
+			case "dial":
+				answer := "reached\n"
+				if d, err := net.DialTimeout("tcp", rest, 2*time.Second); err != nil {
+					answer = "refused: " + err.Error() + "\n"
+				} else {
+					d.Close()
+				}
+				io.WriteString(c, answer)
+			}
+		}()
+	}
 }
 
 func main() {
@@ -116,6 +152,13 @@ func main() {
 		names = append(names, e.Name())
 	}
 	report["root"] = strings.Join(names, ",")
+	if mode == "serve" {
+		l, err := net.Listen("tcp4", ":8080")
+		if err != nil {
+			os.Exit(8)
+		}
+		go serve(l)
+	}
 	stop := make(chan os.Signal, 1)
 	if mode == "stubborn" {
 		signal.Ignore(syscall.SIGTERM)

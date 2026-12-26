@@ -19,7 +19,7 @@ const Unit = "gccontainers-engine.service"
 type Paths struct {
 	Runtime string // private, cleared at logout or reboot: socket and state
 	Data    string // private, kept: images, layers, logs
-	Bin     string // containerd, containerd-shim-runc-v2, runc and gccontainers-log
+	Bin     string // containerd, containerd-shim-runc-v2, runc and the gccontainers helpers
 }
 
 func (p Paths) Socket() string    { return filepath.Join(p.Runtime, "engine.sock") }
@@ -34,7 +34,14 @@ func (p Paths) Log(name string) string {
 // LogProgram writes what containers print; see cmd/gccontainers-log.
 const LogProgram = "gccontainers-log"
 
-func (p Paths) Logger() string { return filepath.Join(p.Bin, LogProgram) }
+// NetProgram joins containers to private networks; see cmd/gccontainers-net.
+const NetProgram = "gccontainers-net"
+
+func (p Paths) Logger() string   { return filepath.Join(p.Bin, LogProgram) }
+func (p Paths) Attacher() string { return filepath.Join(p.Bin, NetProgram) }
+
+// Ports is where the engine takes over listening sockets.
+func (p Paths) Ports() string { return filepath.Join(p.Runtime, "ports.sock") }
 
 // FindPaths works out the directories without creating anything.
 func FindPaths(bin string) (Paths, error) {
@@ -124,7 +131,7 @@ func (p Paths) checkBinaries() error {
 	if err := checkOwned(p.Bin, os.ModeDir, 0o022, true); err != nil {
 		return err
 	}
-	for _, b := range []string{"containerd", "containerd-shim-runc-v2", "runc", LogProgram} {
+	for _, b := range []string{"containerd", "containerd-shim-runc-v2", "runc", LogProgram, NetProgram} {
 		f := filepath.Join(p.Bin, b)
 		if err := checkOwned(f, 0, 0o022, true); errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%s is missing from %s", b, p.Bin)

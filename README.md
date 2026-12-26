@@ -4,13 +4,13 @@
 
 A self-hosted, local-first container platform in early development. The goal is one system for building images, running containers without root, and deploying applications, with no Docker or Podman installation required.
 
-**This is an early development version.** It can run one container at a time from an imported image, without root. There is no installer or release, and containers have no network yet. Do not use it for anything you cannot lose.
+**This is an early development version.** It can run one container at a time from an imported image, without root. There is no installer or release, and containers cannot reach the internet yet. Do not use it for anything you cannot lose.
 
 ## What works today
 
 | Part | What it does |
 | --- | --- |
-| [`gccontainers`](cmd/gccontainers) | Checks your computer, starts a private engine, and plans, runs, inspects, stops and removes containers. Keeps, backs up and restores their volumes. |
+| [`gccontainers`](cmd/gccontainers) | Checks your computer, starts a private engine, and plans, runs, inspects, stops and removes containers. Keeps, backs up and restores their volumes. Joins them to private networks and offers their ports on your computer. |
 | [Inventory adapter](adapters/containerd/inventory) | Reads containers and images from containerd. It has no write operations. |
 | [Local transport](adapters/containerd/transport) | Connects only to a private local socket served by the expected user, and limits reply sizes. |
 | [Engine qualification](tests/qualification) | Builds hardened runc and containerd from pinned source, then runs real containers through start, crash, recovery and removal. |
@@ -61,6 +61,15 @@ gccontainers volume backup data data.tar
 gccontainers volume restore data-copy data.tar
 ```
 
+To let containers reach each other, give them the same network. To use one from your computer, publish a port:
+
+```json
+"network": "web",
+"ports": [{"host": 8080, "container": 80}]
+```
+
+Only your own computer can use that port. For other computers, add an address on purpose: `"address": "0.0.0.0"`.
+
 A backup is not encrypted. To encrypt it on the way out, write it to standard output: `gccontainers volume backup data - | age -r KEY > data.tar.age`.
 
 `gccontainers help` lists everything. To repeat all engine tests and the vulnerability check, run `tests/qualification/qualify.sh all` and `python3 tools/advisories.py .qualification/evidence/packages-*.tsv`. The kit runs in throwaway containers and does not touch containers you already have.
@@ -77,4 +86,4 @@ Original source is licensed under [Apache-2.0](LICENSE).
 
 ---
 
-Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.

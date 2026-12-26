@@ -1,6 +1,6 @@
 # Competitive objectives
 
-Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
 
 1. Run containers natively, with no Docker or Podman installed.
 2. Work offline and on one machine first. Clusters are optional.
@@ -14,7 +14,8 @@ Docker and Podman do far more than this project does now. Neither has been bench
 
 | Area | Docker, Podman | Here |
 | --- | --- | --- |
-| Networks, builds, registries, Compose | Yes | Not yet |
+| Builds, registries, Compose, internet access | Yes | Not yet |
+| Address of a published port | Docker: every address, unless one is given | This computer only, unless one is given |
 | Volume backup | Docker needs a helper container or its desktop app; Podman exports a tar file | Built in, with a checksum, and read back before it counts |
 | Unsupported settings | Handling varies by field and tool | Every one is named, and nothing starts |
 | Rootless problems | Often appear as low-level errors | Checked first, with a fix for each |

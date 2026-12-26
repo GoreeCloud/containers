@@ -1,6 +1,6 @@
 # Third-party components
 
-Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
 
 No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
 
@@ -12,6 +12,8 @@ No third-party source is stored in this repository. Exact versions, commits and 
 | [libseccomp](https://github.com/seccomp/libseccomp) | 2.6.2 | LGPL-2.1 | Statically linked into the runc test build |
 | [libpathrs](https://github.com/cyphar/libpathrs) | 0.2.7 | MPL-2.0 or LGPL-3.0-or-later | Statically linked into the runc test build |
 | [gRPC-Go](https://github.com/grpc/grpc-go) | 1.86.0 | Apache-2.0 | Local engine connection |
+| [netlink](https://github.com/vishvananda/netlink) | 1.3.1 | Apache-2.0 | Bridges and links for private networks |
+| [netns](https://github.com/vishvananda/netns) | 0.0.5 | Apache-2.0 | Used by netlink |
 | [Go protobuf](https://github.com/protocolbuffers/protobuf-go) | 1.36.12 | BSD-3-Clause | Engine messages |
 
 The containerd build uses upstream's source unchanged, with `cilium/ebpf` and several `golang.org/x` modules raised to versions without known advisories. The manifests are in [`tests/qualification/containerd`](tests/qualification/containerd).
