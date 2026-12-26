@@ -216,3 +216,29 @@ func TestNetworksAndPorts(t *testing.T) {
 		}
 	}
 }
+
+func TestRestart(t *testing.T) {
+	base := `{"apiVersion":"goreecloud.container/v1alpha1","name":"a","image":"b"`
+	plain, _, err := Read(strings.NewReader(base + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for set, want := range map[string]string{`"no"`: "", `"always"`: RestartAlways, `"on-failure"`: RestartOnFailure} {
+		w, p, err := Read(strings.NewReader(base + `,"restart":` + set + `}`))
+		if err != nil || len(p) > 0 || w.Restart != want {
+			t.Errorf("%s: %q %v %v", set, w.Restart, p, err)
+		}
+		if same := w.Digest("x") == plain.Digest("x"); same != (want == "") {
+			t.Errorf("%s: is it the same container? %v", set, same)
+		}
+	}
+	for set, say := range map[string]string{`"unless-stopped"`: "stays stopped", `"Always"`: "use", `""`: "use"} {
+		w, p, err := Read(strings.NewReader(base + `,"restart":` + set + `}`))
+		if err != nil || len(p) != 1 || p[0].Field != "restart" || !strings.Contains(p[0].Reason, say) || w.Restart != "" {
+			t.Errorf("%s: %q %v %v", set, w.Restart, p, err)
+		}
+	}
+	if _, _, err := Read(strings.NewReader(base + `,"restart":true}`)); err == nil {
+		t.Error("a yes or no was accepted")
+	}
+}

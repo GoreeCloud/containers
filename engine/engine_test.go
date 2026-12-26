@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fake is a computer on which everything is ready.
@@ -146,5 +148,62 @@ func TestCgroupIsOnlyEverOurOwn(t *testing.T) {
 	// The test does not run inside the engine's unit, so this must refuse.
 	if _, err := ownCgroup(); err == nil {
 		t.Fatal("accepted a cgroup that is not the engine's unit")
+	}
+}
+
+func TestAutostartFile(t *testing.T) {
+	text, err := autoText(`/home/a b/%h "x"\$y/gccontainers`, "/opt/engine", "/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		autoMark, "ExecStart=:\"/home/a b/%%h \\\"x\\\"\\\\$y/gccontainers\" engine start --engine-dir \"/opt/engine\"\n",
+		"Environment=\"XDG_DATA_HOME=/data\"\n", "WantedBy=default.target\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+	if text, _ = autoText("/a", "/b", ""); strings.Contains(text, "Environment") {
+		t.Error("an empty data folder was written")
+	}
+	for _, bad := range []string{"/a\nExecStart=/bin/evil", "/a\x00"} {
+		if _, err := autoText(bad, "/b", ""); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+func TestAutostartLeavesOtherFilesAlone(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	file, err := autoFile()
+	if err != nil || file != filepath.Join(dir, "systemd/user", AutoUnit) {
+		t.Fatal(file, err)
+	}
+	if changed, err := SetAutostart(Paths{}, false); changed || err != nil {
+		t.Error("nothing was there:", changed, err)
+	}
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, []byte("[Unit]\n"), 0o600)
+	for _, on := range []bool{true, false} {
+		if _, err := SetAutostart(Paths{}, on); err == nil || !strings.Contains(err.Error(), "left alone") {
+			t.Error(on, err)
+		}
+	}
+	if b, _ := os.ReadFile(file); string(b) != "[Unit]\n" {
+		t.Errorf("%q", b)
+	}
+}
+
+func TestLockGivesUp(t *testing.T) {
+	p := Paths{Runtime: t.TempDir()}
+	ctx, cancel := context.WithCancel(context.Background())
+	err := WithLock(context.Background(), p, func() error {
+		time.AfterFunc(50*time.Millisecond, cancel)
+		return WithLock(ctx, p, func() error { t.Error("two at a time"); return nil })
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Error(err)
 	}
 }

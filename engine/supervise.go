@@ -27,10 +27,13 @@ import (
 //	supervise  outside, in its own systemd unit; creates the namespaces
 //	wait       inside, but with no IDs mapped yet; waits, then replaces itself
 //	inside     root of the user namespace only; mounts, then runs containerd
+//
+// Next to them, outside, keep starts containers again; see lifecycle/restart.go.
 const (
 	CmdSupervise = "engine-supervise"
 	CmdWait      = "engine-wait"
 	CmdInside    = "engine-inside"
+	CmdKeep      = "engine-keep"
 )
 
 // containerd's own default would also load /etc/containerd/conf.d, so imports
@@ -89,12 +92,41 @@ func Supervise(p Paths) error {
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	kept := make(chan struct{})
+	go func() { defer close(kept); keep(ctx, exe, p) }()
 	select {
 	case err := <-done:
 		return fmt.Errorf("the engine ended by itself: %v", err)
 	case <-stop:
+		// Programs in containers are asked to end while the engine still can.
+		cancel()
+		<-kept
 		cmd.Process.Signal(syscall.SIGTERM)
 		return <-done
+	}
+}
+
+// keep runs the keeper as a program of its own, so that a fault in it cannot
+// take the engine and every container down. When ctx ends it gets time to end
+// all containers properly.
+func keep(ctx context.Context, exe string, p Paths) {
+	runtime.LockOSThread() // see Supervise
+	for ctx.Err() == nil {
+		cmd := exec.CommandContext(ctx, exe, CmdKeep, "--engine-dir", p.Bin)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = 20 * time.Second
+		err := cmd.Run()
+		if ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "the keeper ended (%v); starting it again\n", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
 	}
 }
 

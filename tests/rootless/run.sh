@@ -12,6 +12,8 @@ set -uo pipefail
 if [ $# != 1 ] || [ ! -x "$1/gccontainers" ]; then sed -n '4,8p' "$0"; exit 2; fi
 [ "$(id -u)" != 0 ] || { echo "run this as an ordinary user"; exit 2; }
 systemctl --user is-active --quiet gccontainers-engine.service && { echo "an engine is already running; nothing was changed"; exit 2; }
+auto=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/gccontainers-autostart.service
+[ ! -e "$auto" ] || { echo "the engine already starts by itself here; nothing was changed"; exit 2; }
 
 # Debian lets a user's group write to new folders by default; Ubuntu may not.
 # Only the engine's folder is set here, so the rest runs with this machine's setting.
@@ -24,6 +26,7 @@ unit=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.sli
 pass=0; fail=0; img=localhost/fixture:v1
 
 cleanup() {
+	"$g" engine autostart off >/dev/null 2>&1
 	"$g" engine stop --force >/dev/null 2>&1
 	systemctl --user is-active --quiet gccontainers-engine.service || rm -rf "$XDG_RUNTIME_DIR/gccontainers"
 	# Files made by containers belong to mapped IDs; remove them as mapped root.
@@ -202,6 +205,29 @@ ok "a stopped container starts again" '[ "$("$g" run "$top/one.json" --json | jq
 "$g" run "$(file stubborn '{"args":["stubborn"]}')"; t0=$(date +%s)
 ok "a program that ignores the request is ended" '[ "$("$g" stop stubborn --json | jq .exitCode)" = 137 ] && [ $(($(date +%s) - t0)) -ge 9 ]'
 
+# Starting again by itself.
+crash() { "$top/bin/ctr" -a "$sock" -n gccontainers tasks kill -s SIGKILL "$1"; }
+web() { file web "{\"args\":[\"serve\"],\"restart\":\"always\",\"network\":\"shop\",\"ports\":[{\"host\":$A,\"container\":8080}]}"; }
+"$g" run "$(web)"; "$g" run "$(file plain '{"args":["serve"]}')"; W=$(get web pid)
+crash web; crash plain
+ok "a container that should run comes back after a crash, on the same address and port" 'waitfor "[ \"\$(get web restarts)\" = 1 ]" && [ "$(get web pid)" != "$W" ] && waitfor "[ \"\$(ask $A who)\" = web ]"'
+ok "one without that setting does not" '[ "$(get plain state)" = stopped ] && [ "$(get plain waiting)" = false ]'
+"$g" run "$(file failing '{"args":["exit7"],"restart":"on-failure"}')"; "$g" run "$(file job '{"args":["finish"],"restart":"on-failure"}')"
+sleep 8
+ok "a program that keeps failing is tried less and less often" 'n=$(get failing restarts); echo "tried again $n times in 8 seconds"; [ "$n" -ge 2 ] && [ "$n" -le 4 ] && "$g" list | grep "^failing" | grep -q "starts again by itself"'
+ok "a job that ended well is not run again" '[ "$("$g" logs job)" = "did it" ] && [ "$(get job rests)" = finished ]'
+"$g" stop web >/dev/null; "$g" stop failing >/dev/null; n=$(get failing restarts); sleep 3
+ok "a container that a person stops stays stopped" '[ "$(get web state)" = stopped ] && [ "$(get web waiting)" = false ] && [ "$(get failing restarts)" = "$n" ]'
+"$g" run "$top/web.json" >/dev/null; crash web
+python3 -c 'import socket,sys,time
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+for _ in range(200):
+    try: s.bind(("127.0.0.1",int(sys.argv[1]))); break
+    except OSError: time.sleep(.005)
+s.listen(); time.sleep(5)' "$A" &
+ok "a port that is taken meanwhile is named, and tried again" 'waitfor "\"$g\" list | grep ^web | grep -q \"cannot: .*$A is already in use\"" && waitfor "[ \"\$(get web state)\" = running ]" && [ "$(get web problem)" = null ]'
+wait $!
+
 ok "the engine will not stop under running containers" '[ "$(code "$g" engine stop)" = 1 ] && grep -q "one" "$top/err" && [ "$(get one state)" = running ]'
 P=$(get one pid); D=$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")
 echo "INFO engine-memory-kb containerd $(awk '/VmRSS/{print $2}' "/proc/$D/status")"
@@ -211,6 +237,21 @@ ok "--force stops everything" '"$g" engine stop --force || exit 1
 	find "$unit" -name cgroup.procs 2>/dev/null | while read -r f; do echo "$f: $(tr "\n" " " <"$f")"; done; exit 1'
 ok "the program was asked first and ended properly" '[ "$(tail -1 "$XDG_DATA_HOME/gccontainers/logs/one.log")" = bye ]'
 ok "images and containers are kept" '"$g" engine start && [ "$(get one state)" = stopped ] && [ "$("$g" image list --json | jq length)" = 1 ]'
+ok "with the engine, the right ones start again" 'waitfor "[ \"\$(ask $A who)\" = web ]" && for c in plain failing job; do [ "$(get $c state)" = stopped ] || exit 1; done; [ "$("$g" logs job)" = "did it" ]'
+main() { systemctl --user show -p MainPID --value gccontainers-engine.service; }
+keeper() { pgrep -u "$(id -u)" -f "gccontainers engine-keep"; }
+echo "INFO keeper-memory-kb $(awk '/VmRSS/{print $2}' "/proc/$(keeper)/status")"
+W=$(get web pid); M=$(main); kill -9 "$M"
+ok "after a crash of the whole engine it comes back with its containers" 'waitfor "[ ! -d /proc/$W ] && [ \"\$(get web state 2>/dev/null)\" = running ]" && [ "$(main)" != "$M" ] && waitfor "[ \"\$(ask $A who)\" = web ]"'
+W=$(get web pid); kill -9 "$(keeper)"
+ok "a crash of the part that starts containers harms none, and it comes back too" '[ "$(get web pid)" = "$W" ] && waitfor "keeper >/dev/null" && crash web && waitfor "[ \"\$(get web pid)\" != \"$W\" ] && [ \"\$(get web state)\" = running ]"'
+ok "the engine can start by itself" '"$g" engine autostart on && [ -f "$auto" ] && [ "$("$g" engine status --json | jq .autostart)" = true ] && [ "$("$g" engine autostart on --json | jq .changed)" = false ] && systemd-analyze verify --user --man=no "$auto"'
+byes() { grep -c "^bye" "$XDG_DATA_HOME/gccontainers/logs/web.log"; }
+n=$(byes); systemctl --user stop gccontainers-engine.service # what a shutdown does
+ok "when the computer shuts down, programs are asked to end" '[ "$(byes)" = $((n + 1)) ]'
+ok "starting by itself brings the right containers back" 'systemctl --user start gccontainers-autostart.service && waitfor "[ \"\$(ask $A who)\" = web ]" && [ "$(get plain state)" = stopped ]'
+ok "that can be turned off again, and leaves no file" '"$g" engine autostart off && [ ! -e "$auto" ] && [ "$("$g" engine autostart off --json | jq .changed)" = false ] && [ "$(get web state)" = running ]'
+"$g" stop web >/dev/null; for c in web plain failing job; do "$g" remove $c >/dev/null; done
 ok "they run again" '[ "$("$g" run "$top/one.json" --json | jq -r .state)" = running ]'
 
 "$g" stop one >/dev/null; "$g" stop rooted >/dev/null
