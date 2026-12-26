@@ -238,13 +238,17 @@ ok "a program that keeps failing is tried less and less often" 'n=$(get failing 
 ok "a job that ended well is not run again" '[ "$("$g" logs job)" = "did it" ] && [ "$(get job rests)" = finished ]'
 "$g" stop web >/dev/null; "$g" stop failing >/dev/null; n=$(get failing restarts); sleep 3
 ok "a container that a person stops stays stopped" '[ "$(get web state)" = stopped ] && [ "$(get web waiting)" = false ] && [ "$(get failing restarts)" = "$n" ]'
-"$g" run "$top/web.json" >/dev/null; crash web
+"$g" run "$top/web.json" >/dev/null
+# It waits for the port before the crash. Started after it, it can come too late on a slow computer.
 python3 -c 'import socket,sys,time
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-for _ in range(200):
+open(sys.argv[2],"w").close()
+for _ in range(30000):
     try: s.bind(("127.0.0.1",int(sys.argv[1]))); break
-    except OSError: time.sleep(.005)
-s.listen(); time.sleep(5)' "$A" &
+    except OSError: time.sleep(.001)
+else: sys.exit("the port was never free")
+s.listen(); time.sleep(5)' "$A" "$top/waiting" &
+waitfor "[ -e $top/waiting ]"; crash web
 ok "a port that is taken meanwhile is named, and tried again" 'waitfor "\"$g\" list | grep ^web | grep -q \"cannot: .*$A is already in use\"" && waitfor "[ \"\$(get web state)\" = running ]" && [ "$(get web problem)" = null ]'
 wait $!
 
