@@ -1,10 +1,10 @@
 # Integrations
 
-Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+Internal document revision: rev.2. Last edited: 2026-12-26T18:17:32Z.
 
 ## GoreeCloud platform
 
-None is integrated yet. No release is possible until each one is done or recorded as not applicable.
+None is integrated yet. No release is possible until each one is done or recorded as not applicable. The first Stable release needs sign-in with GoreeCloud Identity in any case.
 
 | System | Intended use |
 | --- | --- |
