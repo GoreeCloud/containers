@@ -1,11 +1,14 @@
 # Changelogs
 
-Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
+Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
 
 ## Unreleased
 
 ### 26 December 2026
 
+- `internet` in a container's description lets it reach the internet over IPv4. This computer, private networks and cloud data services stay out of reach.
+- Containers no longer pass packets on between networks, whatever this computer's setting is.
+- The live test names what changed in Docker when that check fails.
 - `restart` in a container's description starts it again after a crash, and after a restart of the engine or computer. A container that you stop stays stopped.
 - `engine autostart on` starts the engine at login, or with the computer.
 - Programs are now asked to end when the computer shuts down. Until now they were ended at once.

@@ -222,7 +222,7 @@ func TestBadRequests(t *testing.T) {
 			t.Errorf("accepted %s", what)
 		}
 	}
-	for _, body := range []string{"", "x", "{}", `{"name":"x","ports":[1],"address":"10.88.0.2/24"}`, `{"name":"x","address":"127.0.0.1/24"}`, strings.Repeat("x", maxMessage)} {
+	for _, body := range []string{"", "x", "{}", `{"name":"x","ports":[1],"address":"10.88.0.2/24"}`, `{"name":"x","address":"127.0.0.1/24"}`, strings.Repeat("x", 16<<10)} {
 		c, err := net.Dial("unixpacket", socket)
 		if err != nil {
 			t.Fatal(err)
@@ -230,7 +230,7 @@ func TestBadRequests(t *testing.T) {
 		c.SetDeadline(time.Now().Add(5 * time.Second))
 		c.Write([]byte(body))
 		b := make([]byte, 1024)
-		if n, _ := c.Read(b); string(b[:n]) == "ok" {
+		if n, _ := c.Read(b); !strings.Contains(string(b[:n]), `"error":`) {
 			t.Errorf("accepted %.20q", body)
 		}
 		c.Close()

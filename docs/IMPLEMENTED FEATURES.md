@@ -1,6 +1,6 @@
 # Implemented features
 
-Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
+Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
 
 Tested on Linux amd64 only. This is a development version with no release.
 
@@ -23,6 +23,7 @@ Tested on Linux amd64 only. This is a development version with no release.
 | Named volumes keep files after a container is removed; a volume in use cannot be removed | Live test |
 | Backs up a volume to one tar file and restores it to a new volume; refuses damaged files | Live test restores a backup and starts a container on it; unit tests with damaged and hostile files |
 | Private networks: containers on one network reach each other by name, and nothing else | Live test tries other networks, the computer and the internet from inside |
+| Internet access for a container that asks for it, over IPv4. This computer, private addresses and names that lead there stay out of reach | Live test with real places and an ordinary program; unit tests with random packets and hostile answers |
 | Publishes TCP ports, on this computer only unless an address is given; names a taken port before starting | Live test, including 4 MiB both ways, restarts, a killed container and an engine crash |
 | Keeps at most 16 MiB of each container's output, always the newest | Live test prints 40 MiB |
 | JSON output and distinct exit codes | Unit and live tests |
@@ -33,7 +34,9 @@ Defaults are strict: no network unless asked for, read-only files except `/tmp`,
 
 - A container must be stopped before its volumes can be backed up.
 - A program's normal output and its errors are kept in one log, but lines written at nearly the same moment may swap places.
-- Containers cannot reach the internet. Every name outside their network is answered with "no such name".
+- Internet access has no IPv6 and no ping, and carries at most 512 connections and 256 UDP exchanges at a time for each container.
+- If the manager of internet connections crashes, containers that are running have no internet until they are started again.
+- Without internet access, every name outside a container's network is answered with "no such name".
 - Names are answered for IPv4 over UDP. Tested with the resolvers of Go, glibc and musl.
 - Images come from public registries only, without a login, and signatures are not checked. A proxy set in the environment is not used.
 - Nothing limits how large an image becomes when it is unpacked.

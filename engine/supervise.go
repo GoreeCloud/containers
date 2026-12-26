@@ -29,11 +29,15 @@ import (
 //	inside     root of the user namespace only; mounts, then runs containerd
 //
 // Next to them, outside, keep starts containers again; see lifecycle/restart.go.
+// out runs one more program for each container that may go out to the
+// internet; see the package internet.
 const (
 	CmdSupervise = "engine-supervise"
 	CmdWait      = "engine-wait"
 	CmdInside    = "engine-inside"
 	CmdKeep      = "engine-keep"
+	CmdOut       = "engine-out"
+	CmdCarry     = "engine-carry"
 )
 
 // containerd's own default would also load /etc/containerd/conf.d, so imports
@@ -95,7 +99,10 @@ func Supervise(p Paths) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	kept := make(chan struct{})
-	go func() { defer close(kept); keep(ctx, exe, p) }()
+	go func() { defer close(kept); helper(ctx, exe, p, CmdKeep) }()
+	still, end := context.WithCancel(context.Background())
+	defer end()
+	go helper(still, exe, p, CmdOut) // until every container has ended
 	select {
 	case err := <-done:
 		return fmt.Errorf("the engine ended by itself: %v", err)
@@ -108,20 +115,20 @@ func Supervise(p Paths) error {
 	}
 }
 
-// keep runs the keeper as a program of its own, so that a fault in it cannot
-// take the engine and every container down. When ctx ends it gets time to end
-// all containers properly.
-func keep(ctx context.Context, exe string, p Paths) {
+// helper runs a part of the engine as a program of its own, so that a fault in
+// it cannot take the engine and every container down. When ctx ends it gets
+// time to finish; the keeper ends all containers properly then.
+func helper(ctx context.Context, exe string, p Paths, name string) {
 	runtime.LockOSThread() // see Supervise
 	for ctx.Err() == nil {
-		cmd := exec.CommandContext(ctx, exe, CmdKeep, "--engine-dir", p.Bin)
+		cmd := exec.CommandContext(ctx, exe, name, "--engine-dir", p.Bin)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 		cmd.WaitDelay = 20 * time.Second
 		err := cmd.Run()
 		if ctx.Err() == nil {
-			fmt.Fprintf(os.Stderr, "the keeper ended (%v); starting it again\n", err)
+			fmt.Fprintf(os.Stderr, "%s ended (%v); starting it again\n", name, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -244,8 +251,15 @@ func Inside(p Paths) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	known := names.New(ctx)
 	go func() {
-		if err := forward.Serve(ctx, p.Ports(), names.New(ctx).Add); err != nil {
+		if err := serveNames(ctx, p.Names(), known); err != nil {
+			fmt.Fprintf(os.Stderr, "names of containers cannot be told: %v\n", err)
+			os.Exit(1) // as below
+		}
+	}()
+	go func() {
+		if err := forward.Serve(ctx, p.Ports(), known.Add); err != nil {
 			fmt.Fprintf(os.Stderr, "networks of containers cannot be served: %v\n", err)
 			os.Exit(1) // systemd ends the unit; half an engine would mislead
 		}

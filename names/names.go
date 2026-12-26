@@ -88,6 +88,15 @@ func (s *Server) Add(name string, at network.Address) (func(), error) {
 	}, nil
 }
 
+// Ask answers one question for a container that does not ask this server
+// itself, because it can also reach the internet. at is its place.
+func (s *Server) Ask(at network.Address, query []byte) []byte {
+	s.mu.Lock()
+	z := s.networks[at.Server()]
+	s.mu.Unlock()
+	return s.answer(z, query)
+}
+
 func (s *Server) serve(z *zone) {
 	b := make([]byte, maxQuery)
 	for {
@@ -106,6 +115,9 @@ func (s *Server) serve(z *zone) {
 func (s *Server) lookup(z *zone, name string) (netip.Addr, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if z == nil {
+		return netip.Addr{}, false
+	}
 	if ip := z.hosts[name]; ip != nil {
 		return *ip, true
 	}

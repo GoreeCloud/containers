@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
+Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
 
 ## Layers
 
@@ -60,7 +60,7 @@ When the engine ends, for example because the computer shuts down, the keeper fi
 
 ## Networks and ports
 
-A private network is a Linux bridge inside the engine's own network space. It exists while containers use it. `gccontainers-net` connects a container after runc has made its network space and before its program starts. The container gets one address and no route beyond its network, so it cannot reach the internet, the computer or other networks.
+A private network is a Linux bridge inside the engine's own network space. It exists while containers use it. `gccontainers-net` connects a container after runc has made its network space and before its program starts. The container gets one address and no route beyond its network, so it cannot reach the internet, the computer or other networks. One that asks for the internet gets a second way out, described below.
 
 Addresses are read from the containers themselves, so no separate list can get out of step. Hardware addresses are derived from them. With Linux's random ones, neighbours kept sending to the old address after a restart: in a test, a restarted container answered the computer 5 times out of 12, and a neighbour never.
 
@@ -72,7 +72,17 @@ Each container gets its own read-only `/etc/hosts` and, on a network, `/etc/reso
 
 For a published port, the person's own command opens the listening socket, so a taken port is reported before anything starts. The socket is handed to the engine, which can reach the container and passes connections on. It watches the container's process and closes the port when that ends, whatever ended it. The container sees the engine as the sender, not the original address.
 
-No outside program is involved. Internet access will need one; the candidate is [pasta](https://passt.top/).
+## The internet
+
+A container reaches the internet only if its description says so. It then gets one more network device, and everything that is not for its private network goes there. The packets come out in a small program of its own, outside the engine. That program speaks TCP and UDP with the container and opens an ordinary connection for each one, so it can decide about every single connection:
+
+- Only public addresses are allowed, by the same check as for downloads. Private networks and cloud data services are refused at once.
+- An address of this computer is refused too, also its public one. A service here may be kept from the outside by a firewall that does not see what comes from within.
+- Names without a dot are containers'. All others go to the name servers that this computer uses, so a filter set up there counts for containers too. Answers that lead to a private address are taken out, and names that only mean something at home are not asked.
+
+The program gives up all rights, and cannot open files or start programs. It serves one container, so a fault in it harms only the container that caused it, and it is started again. A manager that never looks at traffic keeps these programs running. The engine itself still has no way out, and the packets of one container never pass another.
+
+It uses the network code of [gVisor](https://gvisor.dev), a library in Go. The first plan was [pasta](https://passt.top/), a separate program that also carries IPv6. But it has no setting that refuses places, so containers could have reached the home network and this computer's own services. In a test, one connection carried 728 MB per second with 22 MB of memory.
 
 ## Decisions so far
 
@@ -98,6 +108,7 @@ GoreeCloud wants its own code, and engines that can be rewritten, in [Codi](http
 | --- | --- | --- |
 | containerd | Yes, later | Storing images and following processes needs nothing that Codi could not have. It would need Codi to speak containerd's protocol first, so that both can run side by side |
 | runc | Yes, last | It needs direct system calls and full control over threads before a program starts. A mistake here lets a container escape, so it needs the most evidence |
+| gVisor's network code | Yes, later | It turns packets into connections and needs nothing special, but it is a lot of code that must stand up to hostile input |
 | libseccomp, libpathrs | Yes, with runc | They build system call filters and open paths safely. Neither is cryptography |
 
 Our own code moves in parts. Reading descriptions, volumes and the log writer need no engine protocol, so they can go first.

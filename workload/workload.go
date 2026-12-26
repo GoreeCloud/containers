@@ -57,6 +57,7 @@ type Workload struct {
 	MilliCPU     int64             `json:"milliCpu,omitempty"`
 	WritableRoot bool              `json:"writableRoot"`
 	Network      string            `json:"network"`
+	Internet     bool              `json:"internet,omitempty"`
 	Volumes      []Volume          `json:"volumes,omitempty"`
 	Ports        []Port            `json:"ports,omitempty"`
 	Restart      string            `json:"restart,omitempty"`
@@ -110,12 +111,13 @@ type file struct {
 	CPUs         *float64          `json:"cpus"`
 	WritableRoot bool              `json:"writableRoot"`
 	Network      *string           `json:"network"`
+	Internet     bool              `json:"internet"`
 	Volumes      []json.RawMessage `json:"volumes"`
 	Ports        []json.RawMessage `json:"ports"`
 	Restart      *string           `json:"restart"`
 }
 
-var known = []string{"apiVersion", "name", "image", "command", "args", "env", "workingDir", "user", "memory", "pids", "cpus", "writableRoot", "network", "volumes", "ports", "restart"}
+var known = []string{"apiVersion", "name", "image", "command", "args", "env", "workingDir", "user", "memory", "pids", "cpus", "writableRoot", "network", "internet", "volumes", "ports", "restart"}
 
 // Settings people will reasonably expect from other tools.
 var later = map[string]string{
@@ -262,7 +264,7 @@ func normalize(in file) (Workload, []Problem) {
 	w := Workload{
 		APIVersion: APIVersion, Command: in.Command, Args: in.Args, Env: in.Env,
 		WorkingDir: in.WorkingDir, User: in.User, WritableRoot: in.WritableRoot,
-		MemoryBytes: DefaultMemory, Pids: DefaultPids, Network: "none",
+		MemoryBytes: DefaultMemory, Pids: DefaultPids, Network: "none", Internet: in.Internet,
 	}
 	switch {
 	case in.APIVersion == nil:
