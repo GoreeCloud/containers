@@ -12,6 +12,13 @@ for n in 1 2; do
 	strip --strip-unneeded runc
 done
 cmp /tmp/runc1/runc /tmp/runc2/runc; echo "runc: two clean builds are identical"
+# Two builds here share one set of libraries, so only a fixed checksum shows
+# that another machine, or another day, gives the same program.
+echo "$RUNC_SHA256  /tmp/runc1/runc" | sha256sum -c - || {
+	echo "runc is $(sha256sum </tmp/runc1/runc | cut -d' ' -f1), not what pins.env expects. Differences in the tools:"
+	diff <(tr , '\n' <<<"$RUNC_TOOLS") <(dpkg-query -W -f '${Package}=${Version}\n' binutils gcc-14 libc6-dev rustc) || true
+	exit 1
+}
 install -m0755 /tmp/runc1/runc $out/runc
 $out/runc features | jq -e '.linux.seccomp.enabled and .annotations["com.cyphar.pathrs.libpathrs.version"]==env.LIBPATHRS_VERSION and .annotations["io.github.seccomp.libseccomp.version"]==env.LIBSECCOMP_VERSION' >/dev/null
 echo "runc: seccomp and libpathrs hardening are compiled in"

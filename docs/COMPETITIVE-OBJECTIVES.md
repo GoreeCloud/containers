@@ -1,5 +1,7 @@
 # Competitive objectives
 
+Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+
 1. Run containers natively, with no Docker or Podman installed.
 2. Work offline and on one machine first. Clusters are optional.
 3. Say what will not work before starting, not after.

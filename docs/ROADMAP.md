@@ -1,5 +1,7 @@
 # Roadmap
 
+Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+
 Order matters here; there are no dates.
 
 1. **Foundation (done).** Pinned engines, live lifecycle evidence, guarded read-only access.

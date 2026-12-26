@@ -1,5 +1,7 @@
 # Planned features
 
+Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+
 None of this works yet. Order follows the [roadmap](ROADMAP.md).
 
 | Feature | Needed before it counts as done |

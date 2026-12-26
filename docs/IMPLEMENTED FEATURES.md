@@ -1,5 +1,7 @@
 # Implemented features
 
+Internal document revision: rev.1. Last edited: 2026-12-26T01:15:42Z.
+
 Tested on Linux amd64 only. This is a development version with no release.
 
 ## `gccontainers`
