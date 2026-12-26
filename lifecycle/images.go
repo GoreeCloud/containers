@@ -127,10 +127,13 @@ func (c *Client) Import(ctx context.Context, r io.Reader) ([]Image, error) {
 	return out, nil
 }
 
-// parts walks through an image's parts for this kind of computer. The labels
-// tie each part to its parent, so all of it is kept.
+// parts walks through an image's parts for this kind of computer. Of several
+// versions that would run here, only the best counts. The labels tie each part
+// to its parent, so all of it is kept.
 func parts(store content.Store) images.HandlerFunc {
-	return images.FilterPlatforms(images.SetChildrenLabels(store, images.ChildrenHandler(store)), platforms.Default())
+	here := platforms.Default()
+	all := images.SetChildrenLabels(store, images.ChildrenHandler(store))
+	return images.LimitManifests(images.FilterPlatforms(all, here), here, 1)
 }
 
 // unpack checks that all of an image is there and undamaged, and unpacks it.
@@ -264,7 +267,11 @@ func download(ctx context.Context, store content.Store, dir string, received fun
 		if _, err := fetch(ctx, d); err != nil {
 			return nil, err
 		}
-		return children(ctx, d)
+		next, err := children(ctx, d)
+		if errdefs.IsNotFound(err) {
+			err = errors.New("the image has no version for this kind of computer")
+		}
+		return next, err
 	}), target)
 	if err != nil {
 		return err

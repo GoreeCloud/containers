@@ -175,6 +175,7 @@ ok "a description says how to get an image that is missing" '[ "$(code "$g" plan
 ok "a download that leads to this computer or a private network is refused" 'for h in "127.0.0.1:$A" "localhost:$A" 169.254.169.254 10.0.0.1 192.168.1.1 100.64.0.1; do [ "$(code "$g" image pull "$h/app@$none")" = 1 ] && grep -q "not public" "$top/err" || { cat "$top/err"; exit 1; }; done; [ "$(stored)" = "$kept" ]'
 t0=$(date +%s%N); ok "an image is downloaded, checked and unpacked" '"$g" image pull $alpine --json | tee "$top/pull.json" | jq -c "[.changed,.downloadedBytes]"; [ "$(jq .changed "$top/pull.json")" = true ] && "$g" image list | grep -q "$alpine"'
 echo "INFO pull-ms $((($(date +%s%N) - t0) / 1000000))"
+ok "only the version for this kind of computer is downloaded" '[ "$(jq .downloadedBytes "$top/pull.json")" -lt 4500000 ]'
 ok "downloading it again changes nothing" '[ "$("$g" image pull $alpine --json | jq -c "[.changed,.downloadedBytes]")" = "[false,0]" ]'
 ok "a registry may pass on to another public one" '"$g" image pull $pause'
 ok "a failed download changes nothing" 'before=$(stored; "$g" image list); [ "$(code "$g" image pull "docker.io/library/alpine:3@$none")" = 1 ] && grep -q "does not have" "$top/err" && [ "$(stored; "$g" image list)" = "$before" ]'

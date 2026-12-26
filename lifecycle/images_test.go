@@ -114,8 +114,9 @@ func newShop(t *testing.T) (*shop, func(ocispec.Descriptor) error, content.Store
 func TestDownloadTakesOnlyThisComputersPart(t *testing.T) {
 	s, download, store := newShop(t)
 	here, other := platforms.DefaultSpec(), ocispec.Platform{OS: "linux", Architecture: "s390x"}
+	older := ocispec.Platform{OS: "linux", Architecture: "386"} // amd64 can run it too, but needs only one
 	mine, theirs := s.add(ocispec.MediaTypeImageLayer, []byte("mine")), s.add(ocispec.MediaTypeImageLayer, []byte("theirs"))
-	index := s.json(ocispec.MediaTypeImageIndex, ocispec.Index{MediaType: ocispec.MediaTypeImageIndex, Manifests: []ocispec.Descriptor{s.image(other, theirs), s.image(here, mine, mine)}})
+	index := s.json(ocispec.MediaTypeImageIndex, ocispec.Index{MediaType: ocispec.MediaTypeImageIndex, Manifests: []ocispec.Descriptor{s.image(other, theirs), s.image(older, theirs), s.image(here, mine, mine)}})
 	if err := download(index); err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +135,8 @@ func TestDownloadTakesOnlyThisComputersPart(t *testing.T) {
 	}
 
 	only := s.json(ocispec.MediaTypeImageIndex, ocispec.Index{MediaType: ocispec.MediaTypeImageIndex, Manifests: []ocispec.Descriptor{s.image(other, theirs)}})
-	if err := download(only); err == nil {
-		t.Error("an image for other computers was accepted")
+	if err := download(only); err == nil || !strings.Contains(err.Error(), "this kind of computer") {
+		t.Error("an image for other computers:", err)
 	}
 }
 
