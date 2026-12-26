@@ -19,12 +19,9 @@ import (
 
 	containerd "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/content"
-	"github.com/containerd/containerd/v2/core/images"
-	"github.com/containerd/containerd/v2/core/images/archive"
 	"github.com/containerd/containerd/v2/pkg/cio"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
 	"github.com/containerd/errdefs"
-	"github.com/containerd/platforms"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"google.golang.org/grpc"
 
@@ -72,6 +69,7 @@ type Host struct {
 	Attacher string                   // the program that joins networks
 	Ports    string                   // where the engine hears of containers
 	Etc      string                   // where each container's settings files go
+	Data     string                   // where images are kept
 	Volumes  Volumes
 }
 
@@ -105,98 +103,6 @@ func (c *Client) EngineVersion(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return v.Version, nil
-}
-
-// Image is one imported image.
-type Image struct {
-	Name   string `json:"name"`
-	Digest string `json:"digest"`
-}
-
-// Images lists imported images by name.
-func (c *Client) Images(ctx context.Context) ([]Image, error) {
-	ctx, cancel := within(ctx)
-	defer cancel()
-	list, err := c.c.ImageService().List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := []Image{}
-	for _, i := range list {
-		out = append(out, Image{i.Name, i.Target.Digest.String()})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
-}
-
-// Import reads an OCI or Docker image archive. A name is only pointed at the
-// new image once all of it has been checked and unpacked, so a damaged archive
-// cannot harm an image that is already there.
-func (c *Client) Import(ctx context.Context, r io.Reader) ([]Image, error) {
-	ctx, cancel := within(ctx)
-	defer cancel()
-	// The lease keeps the engine from cleaning up content that has no name yet.
-	ctx, done, err := c.c.WithLease(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer done(context.WithoutCancel(ctx))
-
-	store := c.c.ContentStore()
-	desc, err := archive.ImportIndex(ctx, store, r)
-	if err != nil {
-		return nil, fmt.Errorf("the archive could not be read: %w", err)
-	}
-	b, err := content.ReadBlob(ctx, store, desc)
-	if err != nil {
-		return nil, fmt.Errorf("the archive could not be read: %w", err)
-	}
-	var index ocispec.Index
-	if err := json.Unmarshal(b, &index); err != nil {
-		return nil, fmt.Errorf("the archive could not be read: %w", err)
-	}
-
-	platform := platforms.Default()
-	var ready []images.Image
-	for _, m := range index.Manifests {
-		name := m.Annotations[images.AnnotationImageName]
-		if name == "" {
-			name = m.Annotations[ocispec.AnnotationRefName]
-		}
-		if name == "" {
-			continue
-		}
-		if !workload.ValidImage(name) {
-			return nil, fmt.Errorf("the archive uses %q as an image name, which cannot be used", name)
-		}
-		// The labels tie each part to its parent, so all of it is kept.
-		parts := images.FilterPlatforms(images.SetChildrenLabels(store, images.ChildrenHandler(store)), platform)
-		if err := images.WalkNotEmpty(ctx, parts, m); err != nil {
-			return nil, fmt.Errorf("%s is damaged, incomplete or not for this computer: %w", name, err)
-		}
-		img := images.Image{Name: name, Target: m}
-		if err := containerd.NewImageWithPlatform(c.c, img, platform).Unpack(ctx, snapshotter); err != nil {
-			return nil, fmt.Errorf("%s is damaged or incomplete: %w", name, err)
-		}
-		ready = append(ready, img)
-	}
-	if len(ready) == 0 {
-		return nil, errors.New("the archive does not name its image")
-	}
-
-	out := []Image{}
-	for _, img := range ready {
-		_, err := c.c.ImageService().Update(ctx, img, "target")
-		if errdefs.IsNotFound(err) {
-			_, err = c.c.ImageService().Create(ctx, img)
-		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, Image{img.Name, img.Target.Digest.String()})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
 }
 
 // Plan is what a run would do, worked out without doing it.
@@ -261,7 +167,7 @@ func (c *Client) plan(ctx context.Context, w workload.Workload, problems []workl
 	}
 	img, err := c.c.GetImage(ctx, w.Image)
 	if errdefs.IsNotFound(err) {
-		bad("image", "not imported yet; run: gccontainers image import ARCHIVE")
+		bad("image", missing(w.Image))
 		return p, nil
 	} else if err != nil {
 		return p, err

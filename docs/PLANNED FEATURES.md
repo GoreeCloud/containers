@@ -1,6 +1,6 @@
 # Planned features
 
-Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
+Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
 
 None of this works yet. Order follows the [roadmap](ROADMAP.md).
 
@@ -8,7 +8,7 @@ None of this works yet. Order follows the [roadmap](ROADMAP.md).
 | --- | --- |
 | Internet access when asked for, UDP ports | Works without root; containers reach only what they should |
 | Volume size limits, backups while running, scheduled backups | A restore that has been tested, not just a backup |
-| Pulling images | Digest checks and no access to private addresses |
+| Image signatures, registries that need a login | Verified with a real publisher's key; a login never reaches another server |
 | Building images | BuildKit qualified without root |
 | Automatic restart and start at login | Survives a real restart of the computer |
 | Health checks | Live tests |

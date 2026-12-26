@@ -1,6 +1,6 @@
 # Implemented features
 
-Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
+Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
 
 Tested on Linux amd64 only. This is a development version with no release.
 
@@ -12,6 +12,8 @@ Tested on Linux amd64 only. This is a development version with no release.
 | Runs its own engine as an ordinary user, in its own systemd unit | [Live test](../tests/rootless/run.sh) on Ubuntu 24.04 and Debian 13 |
 | Plans a run without changing anything, and names every unsupported setting at once | Unit and live tests |
 | Imports OCI and Docker archives; refuses damaged ones and keeps the good copy | Live test with OCI archives; Docker archives are untested |
+| Downloads images from public registries by digest, over encrypted links to public addresses only | Live test with Docker Hub and registry.k8s.io; unit tests with a hostile registry |
+| Removes images that no container uses, with everything only they needed | Live test |
 | Runs, lists, inspects, stops and removes containers; repeating a command is harmless | Live test |
 | Limits memory, processes and CPU | Live test reads the limits from the kernel and exceeds the memory one |
 | Containers survive an engine crash and are found again | Live test kills the engine |
@@ -30,7 +32,9 @@ Defaults are strict: no network unless asked for, read-only files except `/tmp`,
 - A container must be stopped before its volumes can be backed up.
 - A program's normal output and its errors are kept in one log, but lines written at nearly the same moment may swap places.
 - Containers cannot reach the internet. Every name outside their network is answered with "no such name".
-- Names are answered for IPv4 over UDP. Tested with the resolvers of Go and glibc; musl is untested.
+- Names are answered for IPv4 over UDP. Tested with the resolvers of Go, glibc and musl.
+- Images come from public registries only, without a login, and signatures are not checked. A proxy set in the environment is not used.
+- Nothing limits how large an image becomes when it is unpacked.
 - Only TCP ports can be published. The container sees the engine as the sender.
 - Backups are not encrypted. They leave out extended attributes and access lists, and say so.
 - Folders of the computer itself cannot be shared with a container.

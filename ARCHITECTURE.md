@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
+Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
 
 ## Layers
 
@@ -25,6 +25,14 @@ Each workload has exactly one controller. Standalone use must not need a cluster
 containerd finds only the shim and runc from this project's folder, and `imports` is set to empty because it would otherwise read `/etc/containerd`.
 
 A container belongs to `gccontainers` only if it carries its label. Everything else in the engine can be seen but not changed.
+
+## Images
+
+An image is imported from an archive or downloaded. Both end in the same check: every part is stored under its digest, all parts for this kind of computer must be there and unpack, and only then is the name given. A failure at any point leaves earlier images as they were.
+
+The person's own command downloads, because the engine has no way out to the internet. It uses containerd's registry client and [callscreen](https://github.com/containerd/callscreen), which looks at every address just before connecting to it. That covers the registry, redirects, login services and links inside an image. Only encrypted links to public addresses are followed. A proxy set in the environment is ignored, because it would connect in our place, where the address cannot be checked.
+
+A name must end in a digest. A tag can point to something else tomorrow, so with only a tag the command shows today's digest and stops. The lists of parts are read first; the parts follow only if they fit on the disk. A download does not take turns with other commands, so it never keeps anyone from stopping a container.
 
 ## Volumes and output
 

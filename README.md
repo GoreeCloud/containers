@@ -4,7 +4,7 @@
 
 A self-hosted, local-first container platform in early development. The goal is one system for building images, running containers without root, and deploying applications, with no Docker or Podman installation required.
 
-**This is an early development version.** It can run one container at a time from an imported image, without root. There is no installer or release, and containers cannot reach the internet yet. Do not use it for anything you cannot lose.
+**This is an early development version.** It can run one container at a time from a downloaded or imported image, without root. There is no installer or release, and containers cannot reach the internet yet. Do not use it for anything you cannot lose.
 
 ## What works today
 
@@ -28,13 +28,21 @@ alias gccontainers="$PWD/.qualification/out/gccontainers --engine-dir $PWD/.qual
 gccontainers engine check
 ```
 
-If the check finds a problem, it tells you how to fix it. Then import an image archive and describe a container in `web.json`:
+If the check finds a problem, it tells you how to fix it. Then get an image and describe a container in `web.json`:
 
 ```
 gccontainers engine start
 gccontainers image import app.tar
 gccontainers image list
 ```
+
+To download an image instead, use its full name. Without a digest, the command tells you the current one:
+
+```
+gccontainers image pull docker.io/library/alpine:3
+gccontainers image pull docker.io/library/alpine:3@sha256:...
+```
+
 
 ```json
 {
@@ -86,4 +94,4 @@ Original source is licensed under [Apache-2.0](LICENSE).
 
 ---
 
-Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
+Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
