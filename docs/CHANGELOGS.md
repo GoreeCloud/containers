@@ -1,11 +1,16 @@
 # Changelogs
 
-Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
+Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
 
 ## Unreleased
 
 ### 25 December 2026
 
+- `image pull` downloads an image by digest from a public registry. It follows only encrypted links to public addresses, and a failed or damaged download changes nothing.
+- `image remove` deletes an image that no container uses.
+- An archive can no longer claim a name with a digest that its content does not have.
+- Importing a large archive may take up to 30 minutes instead of 2.
+- The engine appears as "Containers engine" in the list of services.
 - Containers on one network find each other by name. Every container gets its own `/etc/hosts`, so programs can look up `localhost` and their own name. Containers made before this need to be removed and run again to get it.
 - The live test no longer prints addresses of the computer it runs on.
 - Private networks and published TCP ports, without root and without an outside helper. The engine folder needs one more program, `gccontainers-net`.

@@ -27,6 +27,7 @@ import (
 	"github.com/GoreeCloud/containers/engine"
 	"github.com/GoreeCloud/containers/lifecycle"
 	"github.com/GoreeCloud/containers/logfile"
+	"github.com/GoreeCloud/containers/registry"
 	"github.com/GoreeCloud/containers/volume"
 	"github.com/GoreeCloud/containers/workload"
 )
@@ -37,8 +38,10 @@ Development version: do not use it for anything you cannot lose.
   gccontainers engine check             see whether this computer is ready
   gccontainers engine start|status      start or look at your private engine
   gccontainers engine stop [--force]    stop it; --force also stops containers
+  gccontainers image pull NAME          download an image; NAME ends in a digest
   gccontainers image import ARCHIVE     add an image from an OCI or Docker archive
   gccontainers image list
+  gccontainers image remove NAME        delete an image that no container uses
   gccontainers plan FILE                show what run would do; changes nothing
   gccontainers run FILE                 create and start the container in FILE
   gccontainers list
@@ -153,7 +156,7 @@ func run(args []string, out io.Writer) error {
 	}
 	want := map[string]int{
 		"engine check": 0, "engine start": 0, "engine status": 0, "engine stop": 0, "image list": 0, "list": 0, "version": 0,
-		"image import": 1, "plan": 1, "run": 1, "inspect": 1, "logs": 1, "stop": 1, "remove": 1,
+		"image pull": 1, "image import": 1, "image remove": 1, "plan": 1, "run": 1, "inspect": 1, "logs": 1, "stop": 1, "remove": 1,
 		"volume list": 0, "volume remove": 1, "volume backup": 2, "volume restore": 2,
 	}
 	n, ok := want[command]
@@ -175,6 +178,14 @@ func run(args []string, out io.Writer) error {
 		if !workload.ValidName(rest[0]) {
 			return misuse("%q is not a volume name", rest[0])
 		}
+	case "image pull":
+		if _, err := registry.Parse(rest[0]); err != nil {
+			return misuse("%v", err)
+		}
+	case "image remove":
+		if !workload.ValidImage(rest[0]) {
+			return misuse("%q is not an image name", rest[0])
+		}
 	}
 	switch command {
 	case "version":
@@ -187,6 +198,8 @@ func run(args []string, out io.Writer) error {
 		return a.status(ctx)
 	case "engine stop":
 		return a.stopEngine(ctx)
+	case "image pull":
+		return a.pull(ctx, rest[0])
 	case "image import":
 		return a.importImage(ctx, rest[0])
 	case "plan":
@@ -210,6 +223,16 @@ func run(args []string, out io.Writer) error {
 					fmt.Fprintf(&b, "%s  %s\n", i.Name, i.Digest)
 				}
 				return orNone(b.String(), "no images\n")
+			})
+		case "image remove":
+			return a.changing(func() error {
+				changed, err := c.RemoveImage(ctx, rest[0])
+				return a.show(err, map[string]any{"name": rest[0], "changed": changed}, func() string {
+					if !changed {
+						return "image " + rest[0] + " was already gone\n"
+					}
+					return "image " + rest[0] + " removed\n"
+				})
 			})
 		case "list":
 			list, err := c.List(ctx)
@@ -300,7 +323,7 @@ func (a app) dial() (*grpc.ClientConn, *lifecycle.Client, error) {
 		return nil, nil, err
 	}
 	c, err := lifecycle.New(conn, lifecycle.Host{
-		Log: a.paths.Log, Logger: a.paths.Logger(), Attacher: a.paths.Attacher(), Ports: a.paths.Ports(), Etc: a.paths.Etc(), Volumes: a.paths.Volumes(),
+		Log: a.paths.Log, Logger: a.paths.Logger(), Attacher: a.paths.Attacher(), Ports: a.paths.Ports(), Etc: a.paths.Etc(), Data: a.paths.Data, Volumes: a.paths.Volumes(),
 	})
 	if err != nil {
 		conn.Close()
@@ -431,6 +454,40 @@ func (a app) stopEngine(ctx context.Context) error {
 		return "the engine is stopped; images and containers are kept\n"
 	})
 }
+
+// pull does not hold the lock that changes take turns with, because a download
+// can take long and must not keep anyone from stopping a container.
+func (a app) pull(ctx context.Context, name string) error {
+	from, err := registry.New()
+	if err != nil {
+		return err
+	}
+	live := false
+	if info, err := os.Stderr.Stat(); err == nil {
+		live = info.Mode()&os.ModeCharDevice != 0 && !a.json
+	}
+	return a.with(func(c *lifecycle.Client) error {
+		got, err := c.Pull(ctx, from, name, func(p lifecycle.Progress) {
+			if live {
+				fmt.Fprintf(os.Stderr, "\r%s of %s  ", mib(p.Done), mib(p.Total))
+			}
+		})
+		if live {
+			fmt.Fprint(os.Stderr, "\r\x1b[K")
+		}
+		if errors.Is(err, context.Canceled) {
+			err = errors.New("stopped; nothing was changed")
+		}
+		return a.show(err, got, func() string {
+			if !got.Changed {
+				return got.Name + "\n  already here\n"
+			}
+			return got.Name + "\n  downloaded " + mib(got.Bytes) + ", checked and unpacked\n"
+		})
+	})
+}
+
+func mib(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
 
 func (a app) importImage(ctx context.Context, path string) error {
 	f, err := os.Open(path)

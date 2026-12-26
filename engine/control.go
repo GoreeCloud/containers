@@ -31,7 +31,7 @@ func Start(p Paths, ready func() error) (bool, error) {
 	}
 	exec.Command("systemctl", "--user", "reset-failed", "--quiet", Unit).Run()
 	args := []string{"--user", "--quiet", "--collect", "--unit=" + Unit,
-		"--description=GoreeCloud Containers engine",
+		"--description=Containers engine",
 		"-p", "Type=exec", "-p", "Delegate=yes", "-p", "KillMode=mixed", "-p", "TimeoutStopSec=30",
 		// One container running out of memory must not take the rest with it.
 		"-p", "OOMPolicy=continue",

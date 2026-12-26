@@ -63,9 +63,13 @@ ok "the engine sees no other engine's socket" '[ -d /proc/$D/root/run/containerd
 "$top/bin/mkimage" -binary "$top/bin/fixture" -name $img -corrupt -out "$top/bad.tar" >/dev/null
 "$top/bin/mkimage" -binary "$top/bin/mkimage" -name $img -corrupt -out "$top/other.tar" >/dev/null
 ok "a damaged image is refused" '[ "$(code "$g" image import "$top/bad.tar")" = 1 ] && grep -q "damaged or incomplete" "$top/err" && [ "$("$g" image list)" = "no images" ]'
-ok "a missing image is a named problem" '[ "$(code "$g" plan "$(file one)")" = 3 ] && grep -q "not imported" "$top/out"'
+ok "a missing image is a named problem" '[ "$(code "$g" plan "$(file one)")" = 3 ] && grep -q "not here yet; run: gccontainers image import" "$top/out"'
 ok "a good image imports" '[ "$("$g" image import "$top/good.tar" --json | jq -r ".[0].digest")" = "$(cat "$top/digest")" ]'
 ok "a damaged newer image does not replace a good one" '[ "$(code "$g" image import "$top/other.tar")" = 1 ] && [ "$("$g" image list --json | jq -r ".[0].digest")" = "$(cat "$top/digest")" ]'
+
+none=sha256:$(printf %064d 0)
+"$top/bin/mkimage" -binary "$top/bin/fixture" -name "localhost/fixture@$none" -out "$top/liar.tar" >/dev/null
+ok "an archive cannot claim a digest that it does not have" '[ "$(code "$g" image import "$top/liar.tar")" = 1 ] && grep -q "its content has another" "$top/err" && [ "$("$g" image list --json | jq length)" = 1 ]'
 
 sleep 2 # long enough for the engine to clean up content that nothing uses
 small='{"memory":"64MiB","pids":40,"cpus":0.5}'
@@ -159,6 +163,26 @@ ok "the internet cannot be reached" 'closed $A "the internet" 1.1.1.1:443 && clo
 ok "a stopped container lets go of its port and name" '"$g" stop web && waitfor "[ -z \"\$(ask $A who)\" ]" && waitfor "[ \"\$(ask $B \"find web\")\" = unknown ]"'
 ok "started again, it is reached at once on the same address and port" 'for i in 1 2 3 4; do "$g" stop web >/dev/null; "$g" run "$top/web.json" >/dev/null; [ "$(ask $A who)" = web ] && [ "$(ask $B "dial web:8080")" = reached ] && [ "$(get web address)" = "$W/24" ] || exit 1; done'
 "$top/bin/ctr" -a "$sock" -n gccontainers tasks kill -s SIGKILL stranger; ok "a container that dies lets go of its port too" 'waitfor "[ -z \"\$(ask $C who)\" ]" && waitfor "[ \"\$(get stranger state)\" = stopped ]"'
+
+# Downloads. This part needs the internet: a small image whose programs use
+# another C library than ours, and one from a registry that passes on to a third.
+alpine=docker.io/library/alpine:3@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+pause=registry.k8s.io/pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
+stored() { local c=("$top/bin/ctr" -a "$sock" -n gccontainers); { "${c[@]}" content ls -q; "${c[@]}" snapshots ls | grep Committed; } | sort; }
+kept=$(stored)
+ok "a name without a digest is not downloaded, but its digest is told" '[ "$(code "$g" image pull docker.io/library/alpine:3)" = 1 ] && grep -q "docker.io/library/alpine:3@sha256:" "$top/err" && [ "$(stored)" = "$kept" ]'
+ok "a description says how to get an image that is missing" '[ "$(code "$g" plan "$(file musl "{\"image\":\"$alpine\"}")")" = 3 ] && grep -q "image pull $alpine" "$top/out"'
+ok "a download that leads to this computer or a private network is refused" 'for h in "127.0.0.1:$A" "localhost:$A" 169.254.169.254 10.0.0.1 192.168.1.1 100.64.0.1; do [ "$(code "$g" image pull "$h/app@$none")" = 1 ] && grep -q "not public" "$top/err" || { cat "$top/err"; exit 1; }; done; [ "$(stored)" = "$kept" ]'
+t0=$(date +%s%N); ok "an image is downloaded, checked and unpacked" '"$g" image pull $alpine --json | tee "$top/pull.json" | jq -c "[.changed,.downloadedBytes]"; [ "$(jq .changed "$top/pull.json")" = true ] && "$g" image list | grep -q "$alpine"'
+echo "INFO pull-ms $((($(date +%s%N) - t0) / 1000000))"
+ok "only the version for this kind of computer is downloaded" '[ "$(jq .downloadedBytes "$top/pull.json")" -lt 4500000 ]'
+ok "downloading it again changes nothing" '[ "$("$g" image pull $alpine --json | jq -c "[.changed,.downloadedBytes]")" = "[false,0]" ]'
+ok "a registry may pass on to another public one" '"$g" image pull $pause'
+ok "a failed download changes nothing" 'before=$(stored; "$g" image list); [ "$(code "$g" image pull "docker.io/library/alpine:3@$none")" = 1 ] && grep -q "does not have" "$top/err" && [ "$(stored; "$g" image list)" = "$before" ]'
+ok "a downloaded image runs, and finds others by name" '"$g" run "$(file musl "{\"image\":\"$alpine\",\"user\":\"65534\",\"network\":\"shop\",\"command\":[\"/bin/sh\"],\"args\":[\"-c\",\"echo who | nc -w 5 web 8080; nc -w 5 example.com 443 2>&1 || echo no internet; echo end; sleep 600\"]}")" && waitfor "\"$g\" logs musl | grep -q ^end"; "$g" logs musl; [ "$("$g" logs musl | head -1)" = web ] && "$g" logs musl | grep -q "no internet"'
+ok "an image in use is not removed" '[ "$(code "$g" image remove $alpine)" = 1 ] && grep -q "used by musl" "$top/err"'
+"$g" stop musl >/dev/null; "$g" remove musl >/dev/null
+ok "a removed image leaves nothing behind, and again is harmless" '"$g" image remove $alpine && "$g" image remove $pause && [ "$("$g" image remove $pause --json | jq .changed)" = false ] && waitfor "[ \"\$(stored)\" = \"$kept\" ]"'
 
 kill -9 "$D"; ok "containers survive an engine crash, and a command says what happened" '[ "$(code "$g" list)" = 1 ] && grep -q "restarts by itself" "$top/err" && [ -d /proc/$P ]'
 ok "the engine comes back and finds the same process" 'waitfor "[ \"\$(get one pid 2>/dev/null)\" = \"$P\" ]" && [ "$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")" != "$D" ] && pgrep -u "$(id -u)" -f "gccontainers-log file .*/one.log" >/dev/null'
