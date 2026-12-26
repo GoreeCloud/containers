@@ -64,7 +64,7 @@ type Volumes interface {
 	Create(ctx context.Context, name string, uid, gid uint32) error
 	Remove(ctx context.Context, name string) error
 	Backup(ctx context.Context, name string, w io.Writer) (volume.Summary, error)
-	Restore(ctx context.Context, name string, r io.Reader) (volume.Summary, error)
+	Restore(ctx context.Context, name string, r io.Reader, private []byte) (volume.Summary, error)
 }
 
 // Host is what the engine's surroundings provide.

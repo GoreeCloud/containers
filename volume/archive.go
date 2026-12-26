@@ -218,7 +218,9 @@ func read(r io.Reader, t *target) (Summary, error) {
 	in, h := tar.NewReader(r), sha256.New()
 	next := func() (*tar.Header, error) {
 		x, err := in.Next()
-		if err != nil {
+		if errors.Is(err, errDamaged) {
+			return nil, err
+		} else if err != nil {
 			return nil, damaged("%v", err)
 		}
 		return x, nil
@@ -229,7 +231,9 @@ func read(r io.Reader, t *target) (Summary, error) {
 		}
 		note(h, x)
 		b, err := io.ReadAll(io.TeeReader(in, h))
-		if err != nil {
+		if errors.Is(err, errDamaged) {
+			return err
+		} else if err != nil {
 			return damaged("%v", err)
 		}
 		d := json.NewDecoder(bytes.NewReader(b))
@@ -241,7 +245,9 @@ func read(r io.Reader, t *target) (Summary, error) {
 	}
 
 	x, err := in.Next()
-	if err != nil || x.Name != headName {
+	if errors.Is(err, errDamaged) {
+		return Summary{}, err
+	} else if err != nil || x.Name != headName {
 		return Summary{}, errors.New("this is not a backup made by gccontainers")
 	}
 	var first head
@@ -294,7 +300,18 @@ func read(r io.Reader, t *target) (Summary, error) {
 	if kinds[dataDir] != tar.TypeDir {
 		return got, damaged("it holds no volume")
 	}
-	if _, err := in.Next(); err != io.EOF {
+	if _, err := in.Next(); errors.Is(err, errDamaged) {
+		return got, err
+	} else if err != io.EOF {
+		return got, damaged("something follows its end")
+	}
+	// An encrypted backup shows only at its very end that nothing was cut off
+	// or added, so the end has to be read as well.
+	if n, err := io.Copy(io.Discard, io.LimitReader(r, 1)); errors.Is(err, errDamaged) {
+		return got, err
+	} else if err != nil {
+		return got, damaged("%v", err)
+	} else if n > 0 {
 		return got, damaged("something follows its end")
 	}
 	return got, nil

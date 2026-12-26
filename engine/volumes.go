@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/GoreeCloud/containers/volume"
 )
@@ -76,9 +79,31 @@ func (v Volumes) Backup(ctx context.Context, name string, w io.Writer) (volume.S
 	return v.mapped(ctx, nil, w, "backup", name)
 }
 
-// Restore makes a new volume from what Backup wrote.
-func (v Volumes) Restore(ctx context.Context, name string, r io.Reader) (volume.Summary, error) {
-	return v.mapped(ctx, r, nil, "restore", name)
+// Restore makes a new volume from a backup. private is the text of the key
+// for an encrypted one. The step inside does the decrypting, so that a file
+// that turns out to be damaged at its very end still leaves nothing behind.
+// The key goes ahead of the backup on standard input: other programs could see
+// it as an argument.
+func (v Volumes) Restore(ctx context.Context, name string, r io.Reader, private []byte) (volume.Summary, error) {
+	if len(private) == 0 {
+		return v.mapped(ctx, r, nil, "restore", name)
+	}
+	size := binary.BigEndian.AppendUint32(nil, uint32(len(private)))
+	return v.mapped(ctx, io.MultiReader(bytes.NewReader(size), bytes.NewReader(private), r), nil, "restore", name, "key")
+}
+
+// keyAhead reads what Restore puts ahead of a backup.
+func keyAhead(r io.Reader) ([]byte, error) {
+	var size [4]byte
+	if _, err := io.ReadFull(r, size[:]); err != nil {
+		return nil, err
+	}
+	n := int64(binary.BigEndian.Uint32(size[:]))
+	b, err := io.ReadAll(io.LimitReader(r, n))
+	if err == nil && (n == 0 || int64(len(b)) != n) {
+		err = io.ErrUnexpectedEOF
+	}
+	return b, err
 }
 
 type volumeResult struct {
@@ -96,6 +121,9 @@ func (v Volumes) mapped(ctx context.Context, in io.Reader, out io.Writer, args .
 	cmd := exec.CommandContext(ctx, exe, append([]string{"--engine-dir", v.paths.Bin, CmdWait, CmdVolume}, args...)...)
 	var result strings.Builder
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &result
+	if in != nil {
+		cmd.WaitDelay = 2 * time.Second // when a refused backup still waits for more input
+	}
 	if err := startMapped(cmd, 0, func(int) error { return nil }); err != nil {
 		return volume.Summary{}, err
 	}
@@ -134,8 +162,18 @@ func VolumeStep(p Paths, args []string) error {
 		err = s.Remove(args[1])
 	case len(args) == 2 && args[0] == "backup":
 		r.Summary, err = s.Backup(args[1], os.Stdout)
-	case len(args) == 2 && args[0] == "restore":
-		r.Summary, err = s.Restore(args[1], os.Stdin)
+	case (len(args) == 2 || len(args) == 3 && args[2] == "key") && args[0] == "restore":
+		var private []byte
+		if len(args) == 3 {
+			private, err = keyAhead(os.Stdin)
+		}
+		var in io.Reader
+		if err == nil {
+			in, err = volume.Open(os.Stdin, private)
+		}
+		if err == nil {
+			r.Summary, err = s.Restore(args[1], in)
+		}
 	default:
 		err = errors.New("unknown volume task")
 	}

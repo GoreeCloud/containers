@@ -1,6 +1,6 @@
 # Implemented features
 
-Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.7. Last edited: 2026-12-26T12:02:54Z.
 
 Tested on Linux amd64 only. This is a development version with no release.
 
@@ -22,6 +22,7 @@ Tested on Linux amd64 only. This is a development version with no release.
 | Leaves containers it did not create alone | Live test |
 | Named volumes keep files after a container is removed; a volume in use cannot be removed | Live test |
 | Backs up a volume to one tar file and restores it to a new volume; refuses damaged files | Live test restores a backup and starts a container on it; unit tests with damaged and hostile files |
+| Encrypts backups for a public key and restores them with the private one; a wrong key or a damaged file changes nothing | Live test; unit tests cut, change and extend the file; opened with the age program, and the other way round |
 | Private networks: containers on one network reach each other by name, and nothing else | Live test tries other networks, the computer and the internet from inside |
 | Internet access for a container that asks for it, over IPv4. This computer, private addresses and names that lead there stay out of reach | Live test with real places and an ordinary program; unit tests with random packets and hostile answers |
 | Publishes TCP ports, on this computer only unless an address is given; names a taken port before starting | Live test, including 4 MiB both ways, restarts, a killed container and an engine crash |
@@ -41,7 +42,8 @@ Defaults are strict: no network unless asked for, read-only files except `/tmp`,
 - Images come from public registries only, without a login, and signatures are not checked. A proxy set in the environment is not used.
 - Nothing limits how large an image becomes when it is unpacked.
 - Only TCP ports can be published. The container sees the engine as the sender.
-- Backups are not encrypted. They leave out extended attributes and access lists, and say so.
+- Key files for encrypted backups have no password of their own, and keys from SSH or security sticks do not work.
+- Backups leave out extended attributes and access lists, and say so.
 - Folders of the computer itself cannot be shared with a container.
 - A volume has no size limit of its own.
 - Users must be given as numbers.

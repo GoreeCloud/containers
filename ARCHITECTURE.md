@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.7. Last edited: 2026-12-26T12:02:54Z.
 
 ## Layers
 
@@ -39,6 +39,14 @@ A name must end in a digest. A tag can point to something else tomorrow, so with
 A volume is a private folder that holds one folder for the container and a small record. The container writes under IDs that only exist in the person's reserved range, so that person cannot read or delete the files directly. Creating, removing, backing up and restoring therefore happen in a short-lived step of `gccontainers` that has the same IDs and no network. It needs no engine and no root.
 
 A new or restored volume is built under a temporary name and renamed once it is complete and on disk. An interrupted command never leaves half a volume behind.
+
+### Encrypted backups
+
+The encryption is [age](https://age-encryption.org/v1), used as a library and unchanged; nothing about it is our own design. Only its newest kind of key is taken for making backups, which is meant to withstand quantum computers, because a backup may be kept for decades. No other program is started, and age's add-on programs are not supported.
+
+A backup is encrypted for a public key, so the computer that makes backups cannot open older ones. That computer must still be able to check the finished file. Each backup is therefore also encrypted for a second key that exists only in the memory of that one command and is gone when it ends.
+
+A restore decrypts in the same closed-off step that writes the volume. age proves only at the very end that nothing was cut off or added, so the step reads to the end, and the volume gets its name after that. The key reaches the step through its standard input, since other users could see it in a list of processes. An ordinary backup is refused when a key was named: someone could have put it in the place of the encrypted one.
 
 Each container has its own small program that writes its output, `gccontainers-log`. It outlives an engine crash, and it never makes a container wait or fail when the disk is full.
 
@@ -107,6 +115,7 @@ GoreeCloud wants its own code, and engines that can be rewritten, in [Codi](http
 | Engine | Answer | Reason |
 | --- | --- | --- |
 | containerd | Yes, later | Storing images and following processes needs nothing that Codi could not have. It would need Codi to speak containerd's protocol first, so that both can run side by side |
+| age, for encrypted backups | Not for now | Encryption is never invented or rewritten here without experts to check it. Its file format is an open standard with several programs, so a backup does not depend on this library |
 | runc | Yes, last | It needs direct system calls and full control over threads before a program starts. A mistake here lets a container escape, so it needs the most evidence |
 | gVisor's network code | Yes, later | It turns packets into connections and needs nothing special, but it is a lot of code that must stand up to hostile input |
 | libseccomp, libpathrs | Yes, with runc | They build system call filters and open paths safely. Neither is cryptography |

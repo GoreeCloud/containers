@@ -32,30 +32,77 @@ func code(err error) int {
 func TestUsage(t *testing.T) {
 	isolate(t)
 	for args, want := range map[string]int{
-		"":                          0,
-		"help":                      0,
-		"--help":                    0,
-		"version --json":            0,
-		"dance":                     exitUsage,
-		"engine":                    exitUsage,
-		"engine dance":              exitUsage,
-		"run":                       exitUsage,
-		"run a b":                   exitUsage,
-		"list extra":                exitUsage,
-		"--colour list":             exitUsage,
-		"remove --force web":        exitUsage,
-		"inspect ../etc":            exitUsage,
-		"logs /etc/passwd":          exitUsage,
-		"list":                      exitFailed, // no engine here
-		"stop web":                  exitFailed,
-		"image import /nonexistent": exitFailed,
-		"plan /nonexistent":         exitFailed,
+		"":                                      0,
+		"help":                                  0,
+		"--help":                                0,
+		"version --json":                        0,
+		"dance":                                 exitUsage,
+		"engine":                                exitUsage,
+		"engine dance":                          exitUsage,
+		"run":                                   exitUsage,
+		"run a b":                               exitUsage,
+		"list extra":                            exitUsage,
+		"--colour list":                         exitUsage,
+		"remove --force web":                    exitUsage,
+		"inspect ../etc":                        exitUsage,
+		"logs /etc/passwd":                      exitUsage,
+		"list":                                  exitFailed, // no engine here
+		"stop web":                              exitFailed,
+		"image import /nonexistent":             exitFailed,
+		"plan /nonexistent":                     exitFailed,
+		"volume key":                            exitUsage,
+		"volume key /nonexistent/k":             exitFailed,
+		"list --key k":                          exitUsage,
+		"volume list --to k":                    exitUsage,
+		"volume backup v f --key k":             exitUsage, // easily mixed up
+		"volume restore v f --to k":             exitUsage,
+		"volume backup v f --to /nonexistent":   exitFailed,
+		"volume restore v f --key /nonexistent": exitFailed,
 	} {
 		t.Run(args, func(t *testing.T) {
 			if got := code(run(strings.Fields(args), &bytes.Buffer{})); got != want {
 				t.Fatalf("exit code %d, want %d", got, want)
 			}
 		})
+	}
+}
+
+func TestNewKeyNeverReplacesOne(t *testing.T) {
+	isolate(t)
+	k := filepath.Join(t.TempDir(), "k")
+	var b bytes.Buffer
+	if err := run([]string{"volume", "key", k, "--json"}, &b); err != nil {
+		t.Fatal(err)
+	}
+	private, err := os.ReadFile(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i, _ := os.Stat(k); i.Mode() != 0o600 {
+		t.Fatalf("the private key has mode %v", i.Mode())
+	}
+	if strings.Contains(b.String(), "SECRET") || !strings.Contains(string(private), "\nAGE-SECRET-KEY-PQ-1") {
+		t.Fatalf("shown: %s", b.String())
+	}
+	if code(run([]string{"volume", "key", k}, &b)) != exitFailed {
+		t.Fatal("replaced a key")
+	}
+	os.Remove(k + ".pub")
+	if code(run([]string{"volume", "key", k}, &b)) != exitFailed {
+		t.Fatal("replaced a private key")
+	}
+	if _, err := os.Stat(k + ".pub"); err == nil {
+		t.Fatal("made a public key that does not belong to the private one")
+	}
+	if now, _ := os.ReadFile(k); !bytes.Equal(now, private) {
+		t.Fatal("the private key changed")
+	}
+	os.Rename(k, k+".pub")
+	if code(run([]string{"volume", "key", k}, &b)) != exitFailed {
+		t.Fatal("replaced a file in the place of the public key")
+	}
+	if _, err := os.Stat(k); err == nil {
+		t.Fatal("left a private key without its public one")
 	}
 }
 

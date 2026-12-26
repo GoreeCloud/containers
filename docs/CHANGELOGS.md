@@ -1,11 +1,13 @@
 # Changelogs
 
-Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.7. Last edited: 2026-12-26T12:02:54Z.
 
 ## Unreleased
 
 ### 26 December 2026
 
+- Volume backups can be encrypted. `volume key` makes a key, `volume backup --to` encrypts and `volume restore --key` opens. The file is an ordinary age file.
+- A backup with something added after its end is now always refused.
 - `internet` in a container's description lets it reach the internet over IPv4. This computer, private networks and cloud data services stay out of reach.
 - Containers no longer pass packets on between networks, whatever this computer's setting is.
 - The live test names what changed in Docker when that check fails.

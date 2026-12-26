@@ -129,6 +129,22 @@ ok "damaged and unfinished backups are refused" 'for f in hurt short; do [ "$(co
 ok "a restored volume works in a new container" '"$g" volume restore again "$top/data.tar" && "$g" run "$(file second "{\"args\":[\"keep\",\"/data\"],\"volumes\":[{\"name\":\"again\",\"path\":\"/data\"}]}")" && [ "$(said second)" = xxxx ]'
 "$g" stop second >/dev/null
 ok "the restored files are the same" '"$g" volume backup again "$top/again.tar" && "$g" volume backup data - >"$top/pipe.tar" && [ "$(tar -xOf "$top/pipe.tar" data/private/file)" = "only mine" ] && diff <(tar --full-time -tvf "$top/data.tar" | grep "private\|closed\|link") <(tar --full-time -tvf "$top/again.tar" | grep "private\|closed\|link")'
+# Encrypted backups.
+ok "a key for encrypted backups is made once and is private" '"$g" volume key "$top/key" && [ "$(stat -c %a "$top/key")" = 600 ] && ! grep -q SECRET "$top/key.pub" && [ "$(code "$g" volume key "$top/key")" = 1 ] && grep -q "already exists" "$top/err" && "$g" volume key "$top/other" >/dev/null'
+ok "an encrypted backup is made with only the public key" 'mv "$top/key" "$top/away" && "$g" volume backup data "$top/data.age" --to "$top/key.pub" --json | jq -e .encrypted && mv "$top/away" "$top/key" && [ "$(stat -c %a "$top/data.age")" = 600 ] && [ -z "$(ls -A "$top" | grep unfinished)" ]'
+ok "nothing in it can be read" 'head -1 "$top/data.age" | grep -qx "age-encryption.org/v1" && ! grep -aqE "only mine|private/file|goreecloud" "$top/data.age"'
+head -c -1 "$top/data.age" >"$top/cut.age"; { cat "$top/data.age"; echo; } >"$top/more.age"
+{ head -c -200 "$top/data.age"; head -c 1 /dev/zero; tail -c 199 "$top/data.age"; } >"$top/changed.age"
+files() { tar --full-time -tvf "$top/$1.tar" | grep -v goreecloud-volume; } # all but the two records about the backup
+before=$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")
+refuse() { [ "$(code "$g" volume restore other "$@")" = 1 ] && grep -q "$says" "$top/err" && ! grep -q SECRET "$top/err" && [ "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" = "$before" ]; }
+ok "another key, no key or the public key opens nothing" 'says="does not open" refuse "$top/data.age" --key "$top/other" && says="is encrypted" refuse "$top/data.age" && says="cannot open" refuse "$top/data.age" --key "$top/key.pub"'
+ok "a damaged encrypted backup changes nothing" 'for f in cut more changed; do says="nothing was restored: the backup is damaged" refuse "$top/$f.age" --key "$top/key" || exit 1; done'
+ok "an ordinary backup in its place is noticed" 'says="is not encrypted" refuse "$top/data.tar" --key "$top/key"'
+ok "a refused backup does not wait for more input" 'mkfifo "$top/slow" && { { cat "$top/data.age"; sleep 20; } >"$top/slow" & } && at=$SECONDS && says="does not open" refuse - --key "$top/other" <"$top/slow" && [ $((SECONDS - at)) -lt 10 ]'
+ok "an encrypted backup restores the same files" '"$g" volume restore sealed "$top/data.age" --key "$top/key" && "$g" volume backup sealed "$top/sealed.tar" && [ -n "$(files data)" ] && [ "$(files data)" = "$(files sealed)" ] && [ "$(tar -xOf "$top/sealed.tar" data/private/file)" = "only mine" ]'
+ok "it also works through a pipe" '"$g" volume backup data - --to "$top/key.pub" | "$g" volume restore piped - --key "$top/key" && [ "$("$g" volume list --json | jq length)" = 4 ] && "$g" volume remove sealed && "$g" volume remove piped'
+
 ok "a read-only volume cannot be changed" '"$g" run "$(file reader "{\"args\":[\"keep\",\"/data\"],\"volumes\":[{\"name\":\"data\",\"path\":\"/data\",\"readOnly\":true}]}")" && [ "$(said reader)" = denied ]'
 "$g" stop reader >/dev/null; for c in keep second reader; do "$g" remove $c >/dev/null; done
 ok "removing a volume deletes files of every user, and again is harmless" '[ "$("$g" volume remove data --json | jq .changed)" = true ] && [ "$("$g" volume remove data --json | jq .changed)" = false ] && "$g" volume remove again && [ -z "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" ]'
