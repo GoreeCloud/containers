@@ -1,6 +1,6 @@
 # Security
 
-Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
+Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
 
 ## Reporting a problem
 
@@ -15,6 +15,7 @@ There is no supported release yet, so fixes go to `main` only.
 - Damaged image content is refused, from an archive or a registry.
 - Where a download may lead: a registry, redirect, login service or link inside an image that points to this computer, a private network or a cloud provider's data service is refused, and so is an unencrypted link. Answers that never end or never arrive are cut off.
 - What a container on a network can reach: other networks, the computer and the internet are refused. It cannot learn names from other networks either.
+- Starting by itself is refused if other users could replace the program or the engine folder. A start file that somebody else wrote is left alone.
 - Volume backups from an unknown source: names that leave the volume, writing through links, device files and wrong checksums are refused. The checksum finds damage; it does not prove who made the file.
 
 ## Not covered yet

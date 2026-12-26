@@ -1,6 +1,6 @@
 # Implemented features
 
-Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
+Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
 
 Tested on Linux amd64 only. This is a development version with no release.
 
@@ -17,6 +17,8 @@ Tested on Linux amd64 only. This is a development version with no release.
 | Runs, lists, inspects, stops and removes containers; repeating a command is harmless | Live test |
 | Limits memory, processes and CPU | Live test reads the limits from the kernel and exceeds the memory one |
 | Containers survive an engine crash and are found again | Live test kills the engine |
+| Starts containers again after a crash of the program, the engine or the computer, when asked to; waits longer while they keep failing | Live test for each; a restart of the computer is [copied](../tests/rootless/reboot.sh) on a throwaway machine by ending the user's whole session |
+| Asks every program to end before the engine does, also when the computer shuts down | Live test |
 | Leaves containers it did not create alone | Live test |
 | Named volumes keep files after a container is removed; a volume in use cannot be removed | Live test |
 | Backs up a volume to one tar file and restores it to a new volume; refuses damaged files | Live test restores a backup and starts a container on it; unit tests with damaged and hostile files |
@@ -40,7 +42,9 @@ Defaults are strict: no network unless asked for, read-only files except `/tmp`,
 - Folders of the computer itself cannot be shared with a container.
 - A volume has no size limit of its own.
 - Users must be given as numbers.
-- `engine stop` and a restart of the computer end containers. They do not start again by themselves.
+- One long command at a time: while a volume is backed up or restored, no container starts again.
+- Containers start again in no particular order, and nothing checks whether a running program still works.
+- A real restart of a whole computer is untested; the test ends and starts everything of one user.
 - After an engine crash, the exit codes of containers that had already stopped are lost.
 - Restarting a container keeps the files it wrote. Removing it deletes them.
 

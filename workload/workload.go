@@ -36,6 +36,10 @@ const (
 	maxPorts      = 64
 	maxPath       = 4096
 	maxString     = 32 << 10
+
+	// When a container starts again by itself. Without a value it never does.
+	RestartOnFailure = "on-failure"
+	RestartAlways    = "always"
 )
 
 // Workload is one container with every default filled in.
@@ -55,6 +59,7 @@ type Workload struct {
 	Network      string            `json:"network"`
 	Volumes      []Volume          `json:"volumes,omitempty"`
 	Ports        []Port            `json:"ports,omitempty"`
+	Restart      string            `json:"restart,omitempty"`
 }
 
 // Networked reports whether the container joins a private network.
@@ -107,15 +112,15 @@ type file struct {
 	Network      *string           `json:"network"`
 	Volumes      []json.RawMessage `json:"volumes"`
 	Ports        []json.RawMessage `json:"ports"`
+	Restart      *string           `json:"restart"`
 }
 
-var known = []string{"apiVersion", "name", "image", "command", "args", "env", "workingDir", "user", "memory", "pids", "cpus", "writableRoot", "network", "volumes", "ports"}
+var known = []string{"apiVersion", "name", "image", "command", "args", "env", "workingDir", "user", "memory", "pids", "cpus", "writableRoot", "network", "volumes", "ports", "restart"}
 
 // Settings people will reasonably expect from other tools.
 var later = map[string]string{
 	"secrets":     "secrets are not available yet; do not put them in env, where anyone who can inspect the container can read them",
 	"healthcheck": "health checks are not available yet",
-	"restart":     "automatic restart is not available yet",
 	"build":       "building images is not available yet; import a finished image",
 	"privileged":  "privileged containers are not supported",
 	"services":    "this version runs one container per file",
@@ -281,6 +286,17 @@ func normalize(in file) (Workload, []Problem) {
 			bad("network", "%q has no meaning here; use \"none\" or a name of your own for a private network", w.Network)
 		case !nameRE.MatchString(w.Network):
 			bad("network", "use \"none\", or a name of 1 to 63 lowercase letters, digits or hyphens for a private network")
+		}
+	}
+	if in.Restart != nil {
+		switch *in.Restart {
+		case "no":
+		case RestartOnFailure, RestartAlways:
+			w.Restart = *in.Restart
+		case "unless-stopped":
+			bad("restart", "use \"always\"; a container that you stop stays stopped")
+		default:
+			bad("restart", "use \"no\", \"on-failure\" or \"always\"")
 		}
 	}
 	if w.Ports = ports(in.Ports, bad); len(in.Ports) > 0 && w.Network == "none" {

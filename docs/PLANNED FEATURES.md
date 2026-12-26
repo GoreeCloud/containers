@@ -1,6 +1,6 @@
 # Planned features
 
-Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
+Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
 
 None of this works yet. Order follows the [roadmap](ROADMAP.md).
 
@@ -10,8 +10,7 @@ None of this works yet. Order follows the [roadmap](ROADMAP.md).
 | Volume size limits, backups while running, scheduled backups | A restore that has been tested, not just a backup |
 | Image signatures, registries that need a login | Verified with a real publisher's key; a login never reaches another server |
 | Building images | BuildKit qualified without root |
-| Automatic restart and start at login | Survives a real restart of the computer |
-| Health checks | Live tests |
+| Health checks and an order of starting | A program that hangs is noticed; a database is ready before what needs it |
 | User names, secrets | Read safely from the image; never visible in `inspect` |
 | Several containers per application, Compose files | Unsupported fields are named, never ignored |
 | `clusters`, remote agent, private registry | Separate qualification |

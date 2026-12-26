@@ -37,6 +37,10 @@ const (
 	labelDigest  = "goreecloud.containers/digest"
 	labelNetwork = "goreecloud.containers/network"
 	labelPorts   = "goreecloud.containers/ports"
+	labelRestart = "goreecloud.containers/restart"  // when it starts again by itself
+	labelCount   = "goreecloud.containers/restarts" // how often it has done so
+	labelRests   = "goreecloud.containers/rests"    // why it does not, for now
+	labelProblem = "goreecloud.containers/problem"  // why the last try failed
 	managedValue = "v1"
 
 	planSchema      = "goreecloud.containers.plan/v1alpha1"
@@ -292,6 +296,11 @@ type Container struct {
 	Network  string          `json:"network"`
 	Address  string          `json:"address,omitempty"`
 	Ports    []workload.Port `json:"ports"`
+	Restart  string          `json:"restart"`
+	Restarts int             `json:"restarts"`
+	Rests    string          `json:"rests,omitempty"`   // "stopped" by a person, or "finished"
+	Problem  string          `json:"problem,omitempty"` // why it could not start again
+	Waiting  bool            `json:"waiting"`           // will start again by itself
 	Changed  bool            `json:"changed"`
 }
 
@@ -317,6 +326,12 @@ func (c *Client) load(ctx context.Context, name string) (loaded, error) {
 }
 
 func (c *Client) state(ctx context.Context, x containerd.Container) (Container, error) {
+	out, err := c.look(ctx, x)
+	out.Waiting = err == nil && out.waiting()
+	return out, err
+}
+
+func (c *Client) look(ctx context.Context, x containerd.Container) (Container, error) {
 	info, err := x.Info(ctx)
 	if err != nil {
 		return Container{}, err
@@ -329,6 +344,11 @@ func (c *Client) state(ctx context.Context, x containerd.Container) (Container, 
 	if n := info.Labels[labelNetwork]; n != "" {
 		out.Network = n
 	}
+	if out.Restart = info.Labels[labelRestart]; out.Restart == "" {
+		out.Restart = "no"
+	}
+	out.Restarts, _ = strconv.Atoi(info.Labels[labelCount])
+	out.Rests, out.Problem = info.Labels[labelRests], info.Labels[labelProblem]
 	if s := info.Labels[labelPorts]; s != "" {
 		if err := json.Unmarshal([]byte(s), &out.Ports); err != nil {
 			return out, fmt.Errorf("read the ports of %s: %w", info.ID, err)
@@ -412,7 +432,7 @@ func (c *Client) Run(ctx context.Context, w workload.Workload, problems []worklo
 	if err != nil && !fresh {
 		return p, Container{}, err
 	}
-	x := old.c
+	x, rests := old.c, ""
 	for _, name := range p.create {
 		if err := c.volumes.Create(ctx, name, p.uid, p.gid); err != nil {
 			return p, Container{}, fmt.Errorf("create volume %s: %w", name, err)
@@ -422,10 +442,17 @@ func (c *Client) Run(ctx context.Context, w workload.Workload, problems []worklo
 		if x, err = c.create(ctx, p); err != nil {
 			return p, Container{}, err
 		}
-	} else if s, err := c.state(ctx, x); err != nil || s.State == "running" {
+	} else if s, err := c.state(ctx, x); err != nil {
 		return p, s, err
+	} else if err := again(ctx, x, s); err != nil {
+		return p, Container{}, err
+	} else if s.State == "running" {
+		s.Rests = ""
+		return p, s, nil
 	} else if err := discard(ctx, x); err != nil {
 		return p, Container{}, err
+	} else {
+		rests = s.Rests
 	}
 	if err := c.start(ctx, x, w.Ports); err != nil {
 		// Leave nothing half made. The first error is the useful one.
@@ -434,6 +461,9 @@ func (c *Client) Run(ctx context.Context, w workload.Workload, problems []worklo
 		err = errors.Join(err, discard(clean, x))
 		if fresh {
 			err = errors.Join(err, x.Delete(clean, containerd.WithSnapshotCleanup))
+		} else if rests != "" {
+			_, e := x.SetLabels(clean, map[string]string{labelRests: rests})
+			err = errors.Join(err, e)
 		}
 		return p, Container{}, err
 	}
@@ -444,6 +474,9 @@ func (c *Client) Run(ctx context.Context, w workload.Workload, problems []worklo
 
 func (c *Client) create(ctx context.Context, p Plan) (containerd.Container, error) {
 	labels := map[string]string{labelManaged: managedValue, labelDigest: p.Digest}
+	if p.Workload.Restart != "" {
+		labels[labelRestart] = p.Workload.Restart
+	}
 	if err := c.giveAddress(ctx, &p, labels); err != nil {
 		return nil, err
 	}
@@ -516,7 +549,8 @@ func ignoreMissing(err error) error {
 }
 
 // Stop asks the program to end, and ends it if it has not after ten seconds.
-func (c *Client) Stop(ctx context.Context, name string) (Container, error) {
+// With stay it does not start again by itself until a person runs it.
+func (c *Client) Stop(ctx context.Context, name string, stay bool) (Container, error) {
 	ctx, cancel := within(ctx)
 	defer cancel()
 	x, err := c.load(ctx, name)
@@ -526,8 +560,22 @@ func (c *Client) Stop(ctx context.Context, name string) (Container, error) {
 		return Container{}, err
 	}
 	s, err := c.state(ctx, x.c)
-	if err != nil || s.State == "stopped" {
+	if err != nil {
 		return s, err
+	}
+	// Said first, so that it cannot start again in between.
+	waited := s.Waiting
+	if stay && s.Restart != "no" && s.Rests == "" {
+		if _, err := x.c.SetLabels(ctx, map[string]string{labelRests: restsStopped, labelProblem: ""}); err != nil {
+			return s, err
+		}
+		if s, err = c.state(ctx, x.c); err != nil {
+			return s, err
+		}
+	}
+	if s.State == "stopped" {
+		s.Changed = stay && waited
+		return s, nil
 	}
 	t, err := x.c.Task(ctx, nil)
 	if err != nil {
@@ -627,6 +675,9 @@ func (p Plan) Text() string {
 	}
 	for _, x := range p.Workload.Ports {
 		fmt.Fprintf(&b, "  port     %s\n", x)
+	}
+	if p.Workload.Restart != "" {
+		fmt.Fprintf(&b, "  restart  %s\n", p.Workload.Restart)
 	}
 	fmt.Fprintf(&b, "  action   %s\n", p.Action)
 	for _, x := range p.Problems {

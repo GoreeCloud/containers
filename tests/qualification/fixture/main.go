@@ -82,6 +82,9 @@ func main() {
 	switch mode {
 	case "exit7":
 		os.Exit(7)
+	case "finish": // a job that ends well
+		os.Stdout.WriteString("did it\n")
+		os.Exit(0)
 	case "eat": // more memory than any test allows
 		var held [][]byte
 		for {

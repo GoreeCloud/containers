@@ -78,6 +78,18 @@ To let containers reach each other by name, give them the same network. To use o
 
 Only your own computer can use that port. For other computers, add an address on purpose: `"address": "0.0.0.0"`.
 
+To have a container start again after a crash, and with the computer:
+
+```json
+"restart": "always"
+```
+
+```
+gccontainers engine autostart on
+```
+
+A container that you stop stays stopped until you run it again. For a job that should only be repeated if it fails, use `"on-failure"`.
+
 A backup is not encrypted. To encrypt it on the way out, write it to standard output: `gccontainers volume backup data - | age -r KEY > data.tar.age`.
 
 `gccontainers help` lists everything. To repeat all engine tests and the vulnerability check, run `tests/qualification/qualify.sh all` and `python3 tools/advisories.py .qualification/evidence/packages-*.tsv`. The kit runs in throwaway containers and does not touch containers you already have.
@@ -94,4 +106,4 @@ Original source is licensed under [Apache-2.0](LICENSE).
 
 ---
 
-Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
+Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.

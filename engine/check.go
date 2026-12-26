@@ -24,6 +24,9 @@ type Check struct {
 	Fix    string `json:"fix,omitempty"`
 }
 
+// Linger is the check that says whether the engine outlives a login.
+const Linger = "keeps running after logout"
+
 // Ready reports whether every needed check passed.
 func Ready(cs []Check) bool {
 	for _, c := range cs {
@@ -140,7 +143,7 @@ func (s system) checks() []Check {
 	add("user session", errRun == nil && errBus == nil, "systemd user session found", "no systemd user session", "log in normally, or ask an administrator to run: loginctl enable-linger "+s.name)
 
 	_, errLinger := os.Stat(filepath.Join(s.root, "/var/lib/systemd/linger", s.name))
-	c := Check{Name: "keeps running after logout", OK: s.name != "" && errLinger == nil, Detail: "yes"}
+	c := Check{Name: Linger, OK: s.name != "" && errLinger == nil, Detail: "yes"}
 	if !c.OK {
 		c.Detail, c.Fix = "no; containers stop when you log out", "loginctl enable-linger "+s.name
 	}

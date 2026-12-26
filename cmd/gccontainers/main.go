@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -38,6 +37,8 @@ Development version: do not use it for anything you cannot lose.
   gccontainers engine check             see whether this computer is ready
   gccontainers engine start|status      start or look at your private engine
   gccontainers engine stop [--force]    stop it; --force also stops containers
+  gccontainers engine autostart on|off  start it when you log in, or with the
+                                        computer if you may stay logged in
   gccontainers image pull NAME          download an image; NAME ends in a digest
   gccontainers image import ARCHIVE     add an image from an OCI or Docker archive
   gccontainers image list
@@ -61,6 +62,10 @@ standard output when making a backup.
 Options, before or after the command:
   --json              print one JSON value
   --engine-dir DIR    where containerd, its shim and runc are
+
+A container with "restart" set to "always" or "on-failure" starts again by
+itself, also when the engine does. One that you stop stays stopped until you
+run it.
 
 Exit codes: 0 done, 1 failed, 2 wrong usage, 3 the plan has problems.
 `
@@ -144,6 +149,8 @@ func run(args []string, out io.Writer) error {
 		return engine.Wait(a.paths, words[1:]...)
 	case engine.CmdInside:
 		return engine.Inside(a.paths)
+	case engine.CmdKeep:
+		return a.keep()
 	case engine.CmdVolume:
 		return engine.VolumeStep(a.paths, words[1:])
 	}
@@ -155,7 +162,7 @@ func run(args []string, out io.Writer) error {
 		command, rest = command+" "+rest[0], rest[1:]
 	}
 	want := map[string]int{
-		"engine check": 0, "engine start": 0, "engine status": 0, "engine stop": 0, "image list": 0, "list": 0, "version": 0,
+		"engine check": 0, "engine start": 0, "engine status": 0, "engine stop": 0, "engine autostart": 1, "image list": 0, "list": 0, "version": 0,
 		"image pull": 1, "image import": 1, "image remove": 1, "plan": 1, "run": 1, "inspect": 1, "logs": 1, "stop": 1, "remove": 1,
 		"volume list": 0, "volume remove": 1, "volume backup": 2, "volume restore": 2,
 	}
@@ -178,6 +185,10 @@ func run(args []string, out io.Writer) error {
 		if !workload.ValidName(rest[0]) {
 			return misuse("%q is not a volume name", rest[0])
 		}
+	case "engine autostart":
+		if rest[0] != "on" && rest[0] != "off" {
+			return misuse("autostart is either on or off, not %q", rest[0])
+		}
 	case "image pull":
 		if _, err := registry.Parse(rest[0]); err != nil {
 			return misuse("%v", err)
@@ -198,6 +209,8 @@ func run(args []string, out io.Writer) error {
 		return a.status(ctx)
 	case "engine stop":
 		return a.stopEngine(ctx)
+	case "engine autostart":
+		return a.autostart(rest[0] == "on")
 	case "image pull":
 		return a.pull(ctx, rest[0])
 	case "image import":
@@ -225,7 +238,7 @@ func run(args []string, out io.Writer) error {
 				return orNone(b.String(), "no images\n")
 			})
 		case "image remove":
-			return a.changing(func() error {
+			return a.changing(ctx, func() error {
 				changed, err := c.RemoveImage(ctx, rest[0])
 				return a.show(err, map[string]any{"name": rest[0], "changed": changed}, func() string {
 					if !changed {
@@ -247,8 +260,8 @@ func run(args []string, out io.Writer) error {
 			x, err := c.Inspect(ctx, rest[0])
 			return a.show(err, x, func() string { return line(x) + "  log  " + x.Log + "\n" })
 		case "stop":
-			return a.changing(func() error {
-				x, err := c.Stop(ctx, rest[0])
+			return a.changing(ctx, func() error {
+				x, err := c.Stop(ctx, rest[0], true)
 				return a.show(err, x, func() string { return line(x) })
 			})
 		case "volume list":
@@ -261,7 +274,7 @@ func run(args []string, out io.Writer) error {
 				return orNone(b.String(), "no volumes\n")
 			})
 		case "volume remove":
-			return a.changing(func() error {
+			return a.changing(ctx, func() error {
 				changed, err := c.RemoveVolume(ctx, rest[0])
 				return a.show(err, map[string]any{"name": rest[0], "changed": changed}, func() string {
 					if !changed {
@@ -271,7 +284,7 @@ func run(args []string, out io.Writer) error {
 				})
 			})
 		default: // remove
-			return a.changing(func() error {
+			return a.changing(ctx, func() error {
 				changed, err := c.Remove(ctx, rest[0])
 				return a.show(err, map[string]any{"name": rest[0], "changed": changed}, func() string {
 					if !changed {
@@ -295,6 +308,13 @@ func line(x lifecycle.Container) string {
 	s := fmt.Sprintf("%s  %s", x.Name, x.State)
 	if x.ExitCode != nil {
 		s += fmt.Sprintf(" (exit code %d)", *x.ExitCode)
+	}
+	if x.Waiting && x.Problem != "" {
+		s += ", tries to start again but cannot: " + x.Problem
+	} else if x.Waiting {
+		s += ", starts again by itself"
+	} else if x.Restarts > 0 && x.State == "running" {
+		s += fmt.Sprintf(", started again %d time(s)", x.Restarts)
 	}
 	if !x.Managed {
 		s += "  not created by gccontainers"
@@ -345,7 +365,9 @@ func (a app) with(do func(*lifecycle.Client) error) error {
 	return err
 }
 
-func (a app) changing(do func() error) error { return engine.WithLock(a.paths, do) }
+func (a app) changing(ctx context.Context, do func() error) error {
+	return engine.WithLock(ctx, a.paths, do)
+}
 
 func (a app) ready(ctx context.Context) func() error {
 	return func() error {
@@ -409,7 +431,7 @@ func (a app) start(ctx context.Context) error {
 
 func (a app) status(ctx context.Context) error {
 	if !engine.Active() {
-		return a.show(nil, map[string]any{"running": false}, func() string { return "the engine is not running\n" })
+		return a.show(nil, map[string]any{"running": false, "autostart": engine.Autostart()}, func() string { return "the engine is not running\n" })
 	}
 	return a.with(func(c *lifecycle.Client) error {
 		v, err := c.EngineVersion(ctx)
@@ -417,14 +439,19 @@ func (a app) status(ctx context.Context) error {
 			return fmt.Errorf("the engine is running but does not answer: %w", err)
 		}
 		busy, err := c.Running(ctx)
-		return a.show(err, map[string]any{"running": true, "containerd": v, "active": len(busy)}, func() string {
+		return a.show(err, map[string]any{"running": true, "containerd": v, "active": len(busy), "autostart": engine.Autostart()}, func() string {
 			return fmt.Sprintf("the engine is running: containerd %s, %d active container(s)\n", v, len(busy))
 		})
 	})
 }
 
+// stopEngine holds the lock until the engine has ended, so that nothing starts
+// again in between.
 func (a app) stopEngine(ctx context.Context) error {
-	if engine.Active() {
+	if !engine.Active() {
+		return a.stopped(engine.Stop())
+	}
+	return a.changing(ctx, func() error {
 		err := a.with(func(c *lifecycle.Client) error {
 			busy, err := c.Running(ctx)
 			if err != nil {
@@ -435,24 +462,63 @@ func (a app) stopEngine(ctx context.Context) error {
 			}
 			// Even with --force, each program first gets its chance to end
 			// properly. What is still running after that ends with the engine.
-			var wait sync.WaitGroup
-			for _, name := range busy {
-				wait.Go(func() { c.Stop(ctx, name) })
-			}
-			wait.Wait()
-			return nil
+			return c.StopAll(ctx)
 		})
 		if err != nil && !a.force {
 			return err
 		}
-	}
-	changed, err := engine.Stop()
+		return a.stopped(engine.Stop())
+	})
+}
+
+func (a app) stopped(changed bool, err error) error {
 	return a.show(err, map[string]any{"running": false, "changed": changed}, func() string {
 		if !changed {
 			return "the engine was not running\n"
 		}
 		return "the engine is stopped; images and containers are kept\n"
 	})
+}
+
+func (a app) autostart(on bool) error {
+	changed, err := engine.SetAutostart(a.paths, on)
+	return a.show(err, map[string]any{"autostart": on, "changed": changed}, func() string {
+		if !on {
+			return "the engine does not start by itself\n"
+		}
+		s := "the engine starts when you log in\n"
+		for _, c := range a.paths.Checks() {
+			if c.Name == engine.Linger && c.OK {
+				s = "the engine starts with this computer\n"
+			} else if c.Name == engine.Linger {
+				s += "to start it with this computer, run: " + c.Fix + "\n"
+			}
+		}
+		return s
+	})
+}
+
+// keep runs beside the engine for as long as that does. It starts containers
+// again, and ends them properly before the engine ends.
+func (a app) keep() error {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	k := lifecycle.NewKeeper(a.changing, func(s string) { fmt.Fprintln(os.Stderr, s) })
+	for ctx.Err() == nil {
+		// While the engine is starting or has just crashed there is nothing to
+		// say. The next look tells.
+		a.with(func(c *lifecycle.Client) error {
+			if _, err := c.EngineVersion(ctx); err != nil {
+				return err
+			}
+			return k.Watch(ctx, c)
+		})
+		select {
+		case <-ctx.Done():
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return a.with(func(c *lifecycle.Client) error { return c.StopAll(context.Background()) })
 }
 
 // pull does not hold the lock that changes take turns with, because a download
@@ -489,6 +555,7 @@ func (a app) pull(ctx context.Context, name string) error {
 
 func mib(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
 
+// importImage does not hold the lock either, for the same reason as pull.
 func (a app) importImage(ctx context.Context, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -496,15 +563,13 @@ func (a app) importImage(ctx context.Context, path string) error {
 	}
 	defer f.Close()
 	return a.with(func(c *lifecycle.Client) error {
-		return a.changing(func() error {
-			list, err := c.Import(ctx, f)
-			return a.show(err, list, func() string {
-				var b strings.Builder
-				for _, i := range list {
-					fmt.Fprintf(&b, "%s  %s\n", i.Name, i.Digest)
-				}
-				return b.String()
-			})
+		list, err := c.Import(ctx, f)
+		return a.show(err, list, func() string {
+			var b strings.Builder
+			for _, i := range list {
+				fmt.Fprintf(&b, "%s  %s\n", i.Name, i.Digest)
+			}
+			return b.String()
 		})
 	})
 }
@@ -553,7 +618,7 @@ func (a app) runFile(ctx context.Context, path string) error {
 		return err
 	}
 	return a.with(func(c *lifecycle.Client) error {
-		return a.changing(func() error {
+		return a.changing(ctx, func() error {
 			p, x, err := c.Run(ctx, w, problems)
 			if err != nil {
 				return err
@@ -595,7 +660,7 @@ func (a app) backup(ctx context.Context, name, path string) error {
 		if a.json {
 			return misuse("the backup itself goes to standard output, so --json does not apply")
 		}
-		return a.locked(func(c *lifecycle.Client) error {
+		return a.locked(ctx, func(c *lifecycle.Client) error {
 			sum, err := c.BackupVolume(ctx, name, a.out)
 			if err == nil {
 				fmt.Fprint(os.Stderr, described(sum))
@@ -615,7 +680,7 @@ func (a app) backup(ctx context.Context, name, path string) error {
 	defer os.Remove(f.Name())
 	defer f.Close()
 	var sum volume.Summary
-	err = a.locked(func(c *lifecycle.Client) (err error) {
+	err = a.locked(ctx, func(c *lifecycle.Client) (err error) {
 		sum, err = c.BackupVolume(ctx, name, f)
 		return err
 	})
@@ -662,7 +727,7 @@ func (a app) restore(ctx context.Context, name, path string) error {
 		defer f.Close()
 		in = f
 	}
-	return a.locked(func(c *lifecycle.Client) error {
+	return a.locked(ctx, func(c *lifecycle.Client) error {
 		sum, err := c.RestoreVolume(ctx, name, in)
 		if err != nil {
 			return fmt.Errorf("nothing was restored: %w", err)
@@ -671,6 +736,6 @@ func (a app) restore(ctx context.Context, name, path string) error {
 	})
 }
 
-func (a app) locked(do func(*lifecycle.Client) error) error {
-	return a.with(func(c *lifecycle.Client) error { return a.changing(func() error { return do(c) }) })
+func (a app) locked(ctx context.Context, do func(*lifecycle.Client) error) error {
+	return a.with(func(c *lifecycle.Client) error { return a.changing(ctx, func() error { return do(c) }) })
 }

@@ -1,8 +1,16 @@
 # Changelogs
 
-Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
+Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
 
 ## Unreleased
+
+### 26 December 2026
+
+- `restart` in a container's description starts it again after a crash, and after a restart of the engine or computer. A container that you stop stays stopped.
+- `engine autostart on` starts the engine at login, or with the computer.
+- Programs are now asked to end when the computer shuts down. Until now they were ended at once.
+- The engine is started again by systemd if it crashes as a whole.
+- Importing an archive no longer keeps other commands waiting.
 
 ### 25 December 2026
 
@@ -10,7 +18,6 @@ Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
 - `image remove` deletes an image that no container uses.
 - An archive can no longer claim a name with a digest that its content does not have.
 - Importing a large archive may take up to 30 minutes instead of 2.
-- The engine appears as "Containers engine" in the list of services.
 - Containers on one network find each other by name. Every container gets its own `/etc/hosts`, so programs can look up `localhost` and their own name. Containers made before this need to be removed and run again to get it.
 - The live test no longer prints addresses of the computer it runs on.
 - Private networks and published TCP ports, without root and without an outside helper. The engine folder needs one more program, `gccontainers-net`.

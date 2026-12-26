@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.4. Last edited: 2026-12-26T04:32:03Z.
+Internal document revision: rev.5. Last edited: 2026-12-26T09:07:05Z.
 
 ## Layers
 
@@ -41,6 +41,22 @@ A volume is a private folder that holds one folder for the container and a small
 A new or restored volume is built under a temporary name and renamed once it is complete and on disk. An interrupted command never leaves half a volume behind.
 
 Each container has its own small program that writes its output, `gccontainers-log`. It outlives an engine crash, and it never makes a container wait or fail when the disk is full.
+
+## Starting again
+
+Beside the engine runs a small second program, the keeper. It looks at every container and starts those that should be running, when one ends and at least every ten seconds. What it does follows from what it sees, so a lost message only costs seconds. It is a program of its own, so that a fault in it cannot take the engine and every container down.
+
+| `restart` | Starts again |
+| --- | --- |
+| `no`, or left out | Never |
+| `on-failure` | After a failure, and after a restart of the engine or computer. Not once the program has ended well |
+| `always` | Whenever it ends |
+
+A container that a person stops stays stopped until that person runs it. This is noted in the container itself, so a restart does not forget it. The first new try comes after a second, and each further one waits twice as long, up to five minutes. A minute of running counts as a success. A problem such as a taken port is shown by `list` and `inspect`.
+
+When the engine ends, for example because the computer shuts down, the keeper first asks every program to end and gives it ten seconds. If the engine itself crashes, systemd starts it again, and the keeper then starts the containers.
+
+`engine autostart on` writes one systemd user unit that only runs `engine start`. The settings of the engine stay in one place. It works at login, or with the computer if the person may linger.
 
 ## Networks and ports
 

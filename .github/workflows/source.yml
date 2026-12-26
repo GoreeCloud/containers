@@ -27,7 +27,7 @@ jobs:
       - run: go test -race -count=1 ./...
       - run: python3 -m unittest -v advisories_test
         working-directory: tools
-      - run: shellcheck -x tests/qualification/qualify.sh tests/rootless/run.sh && shellcheck -s bash -S warning -e SC1091,SC2013,SC2034,SC2154 tests/qualification/in/*.sh
+      - run: shellcheck -x tests/qualification/qualify.sh tests/rootless/run.sh tests/rootless/reboot.sh && shellcheck -s bash -S warning -e SC1091,SC2013,SC2034,SC2154 tests/qualification/in/*.sh
       - name: Required documents
         run: |
           for f in README.md ARCHITECTURE.md IMPORTS.md SECURITY.md CONTRIBUTING.md LICENSE NOTICE docs/ROADMAP.md \
@@ -65,3 +65,5 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           export XDG_RUNTIME_DIR=/run/user/$(id -u)
           tests/rootless/run.sh "$HOME/engine"
+      - name: A restart of the computer
+        run: DISPOSABLE=yes tests/rootless/reboot.sh "$HOME/engine"

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -29,10 +30,13 @@ func Start(p Paths, ready func() error) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// One that failed may be waiting to be started again.
+	exec.Command("systemctl", "--user", "stop", "--quiet", Unit).Run()
 	exec.Command("systemctl", "--user", "reset-failed", "--quiet", Unit).Run()
 	args := []string{"--user", "--quiet", "--collect", "--unit=" + Unit,
-		"--description=Containers engine",
-		"-p", "Type=exec", "-p", "Delegate=yes", "-p", "KillMode=mixed", "-p", "TimeoutStopSec=30",
+		"--description=GoreeCloud Containers engine",
+		"-p", "Type=exec", "-p", "Delegate=yes", "-p", "KillMode=mixed", "-p", "TimeoutStopSec=45",
+		"-p", "Restart=on-failure", "-p", "RestartSec=2", "-p", "StartLimitIntervalSec=300", "-p", "StartLimitBurst=5",
 		// One container running out of memory must not take the rest with it.
 		"-p", "OOMPolicy=continue",
 	}
@@ -45,7 +49,11 @@ func Start(p Paths, ready func() error) (bool, error) {
 	if out, err := exec.Command("systemd-run", args...).CombinedOutput(); err != nil {
 		return false, fmt.Errorf("systemd-run: %v: %s", err, strings.TrimSpace(string(out)))
 	}
-	return true, waitReady(ready)
+	if err := waitReady(ready); err != nil {
+		exec.Command("systemctl", "--user", "stop", "--quiet", Unit).Run()
+		return false, err
+	}
+	return true, nil
 }
 
 func waitReady(ready func() error) error {
@@ -73,13 +81,16 @@ func Stop() (bool, error) {
 }
 
 // WithLock stops two commands from changing containers at the same time.
-func WithLock(p Paths, do func() error) error {
+func WithLock(ctx context.Context, p Paths, do func() error) error {
 	f, err := os.OpenFile(p.Lock(), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	for end := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err == nil {
 			break
 		}
