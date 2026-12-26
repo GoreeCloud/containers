@@ -1,4 +1,6 @@
-// Package forward makes ports of a container reachable from the computer.
+// Package forward tells the engine about a container that joined a network:
+// under which name it can be found, and which of its ports are reachable from
+// the computer.
 //
 // The person's own command opens the listening socket, so an address that is
 // taken or not allowed is reported right away. The socket is then handed to
@@ -20,6 +22,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/GoreeCloud/containers/network"
 )
 
 const (
@@ -34,10 +38,13 @@ const (
 )
 
 type request struct {
-	Name   string     `json:"name"`
-	Target netip.Addr `json:"target"`
-	Ports  []uint16   `json:"ports"` // one for each socket that comes along
+	Name    string   `json:"name"`
+	Address string   `json:"address"`
+	Ports   []uint16 `json:"ports"` // one for each socket that comes along
 }
+
+// reach is where a container's ports are. Tests have no real network.
+var reach = network.Address.IP
 
 // Listen opens one address of this computer.
 func Listen(addr netip.AddrPort) (*net.TCPListener, error) {
@@ -53,10 +60,11 @@ func Listen(addr netip.AddrPort) (*net.TCPListener, error) {
 	return l, err
 }
 
-// Publish hands open sockets to the engine. ports[i] is where connections to
-// from[i] go. They stay open until the process with this pid ends.
-func Publish(ctx context.Context, socket, name string, pid int, target netip.Addr, from []*net.TCPListener, ports []uint16) error {
-	if len(from) != len(ports) || len(ports) == 0 || len(ports) > MaxPorts {
+// Publish makes a container known until the process with this pid ends, and
+// hands over the open sockets of its ports. ports[i] is where connections to
+// from[i] go.
+func Publish(ctx context.Context, socket, name string, pid int, at network.Address, from []*net.TCPListener, ports []uint16) error {
+	if len(from) != len(ports) || len(ports) > MaxPorts {
 		return errors.New("each port needs one socket")
 	}
 	pidfd, err := unix.PidfdOpen(pid, 0)
@@ -73,7 +81,7 @@ func Publish(ctx context.Context, socket, name string, pid int, target netip.Add
 		defer f.Close()
 		fds = append(fds, int(f.Fd()))
 	}
-	b, err := json.Marshal(request{name, target, ports})
+	b, err := json.Marshal(request{name, at.String(), ports})
 	if err != nil {
 		return err
 	}
@@ -85,12 +93,12 @@ func Publish(ctx context.Context, socket, name string, pid int, target netip.Add
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(answerLimit))
 	if _, _, err := c.(*net.UnixConn).WriteMsgUnix(b, unix.UnixRights(fds...), nil); err != nil {
-		return fmt.Errorf("hand over the ports: %w", err)
+		return fmt.Errorf("tell the engine about the container: %w", err)
 	}
 	answer := make([]byte, maxMessage)
 	n, err := c.Read(answer)
 	if err != nil {
-		return fmt.Errorf("hand over the ports: %w", err)
+		return fmt.Errorf("tell the engine about the container: %w", err)
 	}
 	if s := string(answer[:n]); s != "ok" {
 		return errors.New(s)
@@ -98,9 +106,12 @@ func Publish(ctx context.Context, socket, name string, pid int, target netip.Add
 	return nil
 }
 
-// Serve accepts sockets from the person's own commands until ctx ends. The
-// socket's folder keeps everyone else out; the check below is a second lock.
-func Serve(ctx context.Context, socket string) error {
+// Join makes a name known on a network until the returned function is called.
+type Join func(name string, at network.Address) (leave func(), err error)
+
+// Serve listens to the person's own commands until ctx ends. The socket's
+// folder keeps everyone else out; the check below is a second lock.
+func Serve(ctx context.Context, socket string, join Join) error {
 	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -123,15 +134,15 @@ func Serve(ctx context.Context, socket string) error {
 			defer c.Close()
 			c.SetDeadline(time.Now().Add(answerLimit))
 			answer := "ok"
-			if err := receive(ctx, c); err != nil {
-				answer = "the engine refused the ports: " + err.Error()
+			if err := receive(ctx, c, join); err != nil {
+				answer = "the engine refused the container: " + err.Error()
 			}
 			c.Write([]byte(answer))
 		}()
 	}
 }
 
-func receive(ctx context.Context, c *net.UnixConn) (err error) {
+func receive(ctx context.Context, c *net.UnixConn, join Join) (err error) {
 	b := make([]byte, maxMessage)
 	oob := make([]byte, unix.CmsgSpace(4*(MaxPorts+1)))
 	n, oobn, flags, _, err := c.ReadMsgUnix(b, oob)
@@ -168,8 +179,12 @@ func receive(ctx context.Context, c *net.UnixConn) (err error) {
 	if err := json.Unmarshal(b[:n], &r); err != nil {
 		return err
 	}
-	if len(r.Ports) == 0 || len(files) != len(r.Ports)+1 || !r.Target.Is4() {
+	if len(files) != len(r.Ports)+1 || r.Name == "" {
 		return errors.New("the request is incomplete")
+	}
+	at, err := network.Parse(r.Address)
+	if err != nil {
+		return err
 	}
 	listeners := make([]net.Listener, len(r.Ports))
 	for i, f := range files[1:] {
@@ -180,8 +195,18 @@ func receive(ctx context.Context, c *net.UnixConn) (err error) {
 			return fmt.Errorf("port %d: %w", r.Ports[i], err)
 		}
 	}
+	leave, err := join(r.Name, at)
+	if err != nil {
+		for _, l := range listeners {
+			l.Close()
+		}
+		return err
+	}
 	closeAll(files[1:]) // the listeners hold their own
-	go serve(ctx, r, listeners, files[0])
+	go func() {
+		defer leave()
+		serve(ctx, reach(at), r.Ports, listeners, files[0])
+	}()
 	return nil
 }
 
@@ -211,7 +236,7 @@ func ownPeer(c *net.UnixConn) error {
 }
 
 // serve passes connections on until the container's process has ended.
-func serve(ctx context.Context, r request, listeners []net.Listener, process *os.File) {
+func serve(ctx context.Context, target netip.Addr, ports []uint16, listeners []net.Listener, process *os.File) {
 	defer process.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -219,7 +244,7 @@ func serve(ctx context.Context, r request, listeners []net.Listener, process *os
 	var accepting sync.WaitGroup
 	for i, l := range listeners {
 		context.AfterFunc(ctx, func() { l.Close() })
-		to := net.JoinHostPort(r.Target.String(), strconv.Itoa(int(r.Ports[i])))
+		to := net.JoinHostPort(target.String(), strconv.Itoa(int(ports[i])))
 		accepting.Go(func() { accept(ctx, l, to, free) })
 	}
 	ended(ctx, process)

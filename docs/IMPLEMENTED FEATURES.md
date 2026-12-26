@@ -1,6 +1,6 @@
 # Implemented features
 
-Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
+Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
 
 Tested on Linux amd64 only. This is a development version with no release.
 
@@ -18,7 +18,7 @@ Tested on Linux amd64 only. This is a development version with no release.
 | Leaves containers it did not create alone | Live test |
 | Named volumes keep files after a container is removed; a volume in use cannot be removed | Live test |
 | Backs up a volume to one tar file and restores it to a new volume; refuses damaged files | Live test restores a backup and starts a container on it; unit tests with damaged and hostile files |
-| Private networks: containers on one network reach each other, and nothing else | Live test tries other networks, the computer and the internet from inside |
+| Private networks: containers on one network reach each other by name, and nothing else | Live test tries other networks, the computer and the internet from inside |
 | Publishes TCP ports, on this computer only unless an address is given; names a taken port before starting | Live test, including 4 MiB both ways, restarts, a killed container and an engine crash |
 | Keeps at most 16 MiB of each container's output, always the newest | Live test prints 40 MiB |
 | JSON output and distinct exit codes | Unit and live tests |
@@ -29,7 +29,8 @@ Defaults are strict: no network unless asked for, read-only files except `/tmp`,
 
 - A container must be stopped before its volumes can be backed up.
 - A program's normal output and its errors are kept in one log, but lines written at nearly the same moment may swap places.
-- Containers cannot reach the internet, and they find each other by address, not by name.
+- Containers cannot reach the internet. Every name outside their network is answered with "no such name".
+- Names are answered for IPv4 over UDP. Tested with the resolvers of Go and glibc; musl is untested.
 - Only TCP ports can be published. The container sees the engine as the sender.
 - Backups are not encrypted. They leave out extended attributes and access lists, and say so.
 - Folders of the computer itself cannot be shared with a container.

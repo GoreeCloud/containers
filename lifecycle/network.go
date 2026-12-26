@@ -3,9 +3,13 @@ package lifecycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
 
 	containerd "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/errdefs"
@@ -102,14 +106,65 @@ func (c *Client) giveAddress(ctx context.Context, p *Plan, labels map[string]str
 	return nil
 }
 
-// publish hands the open ports to the engine for as long as t runs.
-func (c *Client) publish(ctx context.Context, x containerd.Container, t containerd.Task, ports []workload.Port, open []*net.TCPListener) error {
-	if len(ports) == 0 {
-		return nil
+// etcFiles are the settings files that a container is given. One that brings
+// its own /etc on a volume keeps that.
+func etcFiles(w workload.Workload) []string {
+	files := []string{"hosts"}
+	if w.Networked() {
+		files = append(files, "resolv.conf")
 	}
+	return slices.DeleteFunc(files, func(f string) bool {
+		return slices.ContainsFunc(w.Volumes, func(v workload.Volume) bool { return v.Path == "/etc" || v.Path == "/etc/"+f })
+	})
+}
+
+func (c *Client) etc(name string) string { return filepath.Join(c.host.Etc, name) }
+
+// writeEtc is done at every start, so nothing depends on what was there.
+func (c *Client) writeEtc(ctx context.Context, x containerd.Container) error {
 	l, err := x.Labels(ctx)
 	if err != nil {
 		return err
+	}
+	own, resolv := "127.0.0.1", ""
+	if s := l[network.Annotation]; s != "" {
+		a, err := network.Parse(s)
+		if err != nil {
+			return err
+		}
+		own = a.IP().String()
+		resolv = fmt.Sprintf("nameserver %s\noptions ndots:0 timeout:1 attempts:2\n", a.Server())
+	}
+	dir := c.etc(x.ID())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	for name, text := range map[string]string{
+		"hosts":       fmt.Sprintf("127.0.0.1 localhost\n::1 localhost\n%s %s\n", own, x.ID()),
+		"resolv.conf": resolv,
+	} {
+		f := filepath.Join(dir, name)
+		// The file is replaced as a whole. Its mode is set apart from the
+		// umask, since the container's user has to read it.
+		if err := os.WriteFile(f+".new", []byte(text), 0o644); err != nil {
+			return err
+		}
+		if err := errors.Join(os.Chmod(f+".new", 0o644), os.Rename(f+".new", f)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// publish makes a container known on its network and hands its open ports to
+// the engine, both for as long as t runs.
+func (c *Client) publish(ctx context.Context, x containerd.Container, t containerd.Task, ports []workload.Port, open []*net.TCPListener) error {
+	l, err := x.Labels(ctx)
+	if err != nil {
+		return err
+	}
+	if l[network.Annotation] == "" {
+		return nil
 	}
 	a, err := network.Parse(l[network.Annotation])
 	if err != nil {
@@ -119,5 +174,5 @@ func (c *Client) publish(ctx context.Context, x containerd.Container, t containe
 	for i, p := range ports {
 		to[i] = p.Container
 	}
-	return forward.Publish(ctx, c.host.Ports, x.ID(), int(t.Pid()), a.IP(), open, to)
+	return forward.Publish(ctx, c.host.Ports, x.ID(), int(t.Pid()), a, open, to)
 }

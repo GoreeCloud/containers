@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -69,7 +70,8 @@ type Host struct {
 	Log      func(name string) string // where a container's output goes
 	Logger   string                   // the program that writes it
 	Attacher string                   // the program that joins networks
-	Ports    string                   // where the engine takes over ports
+	Ports    string                   // where the engine hears of containers
+	Etc      string                   // where each container's settings files go
 	Volumes  Volumes
 }
 
@@ -248,7 +250,7 @@ func (c *Client) plan(ctx context.Context, w workload.Workload, problems []workl
 	case !w.Networked():
 		p.Notes = append(p.Notes, "the container has no network")
 	case workload.ValidName(w.Network):
-		p.Notes = append(p.Notes, fmt.Sprintf("only containers on network %s can reach each other; the internet, this computer and other networks are out of reach", w.Network))
+		p.Notes = append(p.Notes, fmt.Sprintf("containers on network %s reach each other by name; the internet, this computer and other networks are out of reach", w.Network))
 	}
 	p.Action = "none"
 	bad := func(field, reason string) {
@@ -539,7 +541,7 @@ func (c *Client) create(ctx context.Context, p Plan) (containerd.Container, erro
 	if err := c.giveAddress(ctx, &p, labels); err != nil {
 		return nil, err
 	}
-	s, err := spec(ctx, p, c.volumes.Source, c.host.Attacher)
+	s, err := spec(ctx, p, c.volumes.Source, c.etc(p.Workload.Name), c.host.Attacher)
 	if err != nil {
 		return nil, err
 	}
@@ -561,6 +563,9 @@ func (c *Client) start(ctx context.Context, x containerd.Container, ports []work
 	open, err := listen(ports)
 	defer closeAll(open)
 	if err != nil {
+		return err
+	}
+	if err := c.writeEtc(ctx, x); err != nil {
 		return err
 	}
 	log := c.log(x.ID())
@@ -674,7 +679,7 @@ func (c *Client) Remove(ctx context.Context, name string) (bool, error) {
 	if err := x.c.Delete(ctx, containerd.WithSnapshotCleanup); err != nil {
 		return false, err
 	}
-	return true, logfile.Remove(c.log(name))
+	return true, errors.Join(logfile.Remove(c.log(name)), os.RemoveAll(c.etc(name)))
 }
 
 // Running names the containers that a stop of the engine would end.

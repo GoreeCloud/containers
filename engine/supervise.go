@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/GoreeCloud/containers/forward"
+	"github.com/GoreeCloud/containers/names"
 )
 
 // The engine starts in three steps, each a separate run of this program,
@@ -212,8 +213,8 @@ func Inside(p Paths) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	go func() {
-		if err := forward.Serve(ctx, p.Ports()); err != nil {
-			fmt.Fprintf(os.Stderr, "ports of containers cannot be offered: %v\n", err)
+		if err := forward.Serve(ctx, p.Ports(), names.New(ctx).Add); err != nil {
+			fmt.Fprintf(os.Stderr, "networks of containers cannot be served: %v\n", err)
 			os.Exit(1) // systemd ends the unit; half an engine would mislead
 		}
 	}()

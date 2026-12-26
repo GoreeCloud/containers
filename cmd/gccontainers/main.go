@@ -300,7 +300,7 @@ func (a app) dial() (*grpc.ClientConn, *lifecycle.Client, error) {
 		return nil, nil, err
 	}
 	c, err := lifecycle.New(conn, lifecycle.Host{
-		Log: a.paths.Log, Logger: a.paths.Logger(), Attacher: a.paths.Attacher(), Ports: a.paths.Ports(), Volumes: a.paths.Volumes(),
+		Log: a.paths.Log, Logger: a.paths.Logger(), Attacher: a.paths.Attacher(), Ports: a.paths.Ports(), Etc: a.paths.Etc(), Volumes: a.paths.Volumes(),
 	})
 	if err != nil {
 		conn.Close()

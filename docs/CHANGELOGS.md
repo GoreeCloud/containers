@@ -1,11 +1,13 @@
 # Changelogs
 
-Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
+Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
 
 ## Unreleased
 
 ### 25 December 2026
 
+- Containers on one network find each other by name. Every container gets its own `/etc/hosts`, so programs can look up `localhost` and their own name. Containers made before this need to be removed and run again to get it.
+- The live test no longer prints addresses of the computer it runs on.
 - Private networks and published TCP ports, without root and without an outside helper. The engine folder needs one more program, `gccontainers-net`.
 - runc is now the same, byte for byte, on every machine that builds it with the same tools, and its checksum is checked. Until now each build image gave a slightly different file: libseccomp's debug information held the name of a random build folder. No program code differed.
 - Every document shows its revision and when it was last edited.

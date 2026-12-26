@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
+Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
 
 ## Layers
 
@@ -41,6 +41,10 @@ A private network is a Linux bridge inside the engine's own network space. It ex
 Addresses are read from the containers themselves, so no separate list can get out of step. Hardware addresses are derived from them. With Linux's random ones, neighbours kept sending to the old address after a restart: in a test, a restarted container answered the computer 5 times out of 12, and a neighbour never.
 
 The engine switches packet forwarding off, because Linux copies that setting from the computer, where Docker turns it on.
+
+Containers find each other by name through a small name server in the engine. It answers only for running containers of the asking container's own network, and never asks another server. Every other name gets a clear "no" at once, so that programs do not wait. A container is known from its start until its process ends.
+
+Each container gets its own read-only `/etc/hosts` and, on a network, `/etc/resolv.conf`. They are written again at every start.
 
 For a published port, the person's own command opens the listening socket, so a taken port is reported before anything starts. The socket is handed to the engine, which can reach the container and passes connections on. It watches the container's process and closes the port when that ends, whatever ended it. The container sees the engine as the sender, not the original address.
 

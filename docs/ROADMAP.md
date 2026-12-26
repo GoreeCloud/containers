@@ -1,12 +1,12 @@
 # Roadmap
 
-Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
+Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
 
 Order matters here; there are no dates.
 
 1. **Foundation (done).** Pinned engines, live lifecycle evidence, guarded read-only access.
 2. **First usable version (done).** A local `gccontainers` that can plan, run, inspect, stop and remove a container, with clear ownership of what it created.
-3. **Images, networking and storage (current).** Volumes with backup and restore, private networks and ports are done. Next are names between containers, pulls with digest checks, internet access when asked for, and builds.
+3. **Images, networking and storage (current).** Volumes with backup and restore, private networks with names, and ports are done. Next are pulls with digest checks, internet access when asked for, and builds.
 4. **Applications.** Compose files with explicit reporting of unsupported fields, health and dependencies, a registry.
 5. **Interfaces and platform.** Accessible web and desktop workspaces, and the six GoreeCloud platform integrations.
 6. **Clusters.** Optional scheduling, rolling updates and node recovery.

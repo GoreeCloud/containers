@@ -61,7 +61,7 @@ gccontainers volume backup data data.tar
 gccontainers volume restore data-copy data.tar
 ```
 
-To let containers reach each other, give them the same network. To use one from your computer, publish a port:
+To let containers reach each other by name, give them the same network. To use one from your computer, publish a port:
 
 ```json
 "network": "web",
@@ -86,4 +86,4 @@ Original source is licensed under [Apache-2.0](LICENSE).
 
 ---
 
-Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
+Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.

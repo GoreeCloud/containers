@@ -1,6 +1,6 @@
 # Third-party components
 
-Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
+Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
 
 No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
 
@@ -14,6 +14,7 @@ No third-party source is stored in this repository. Exact versions, commits and 
 | [gRPC-Go](https://github.com/grpc/grpc-go) | 1.86.0 | Apache-2.0 | Local engine connection |
 | [netlink](https://github.com/vishvananda/netlink) | 1.3.1 | Apache-2.0 | Bridges and links for private networks |
 | [netns](https://github.com/vishvananda/netns) | 0.0.5 | Apache-2.0 | Used by netlink |
+| [Go net](https://cs.opensource.google/go/x/net) | 0.65.0 | BSD-3-Clause | Reads and writes name questions; also used by gRPC |
 | [Go protobuf](https://github.com/protocolbuffers/protobuf-go) | 1.36.12 | BSD-3-Clause | Engine messages |
 
 The containerd build uses upstream's source unchanged, with `cilium/ebpf` and several `golang.org/x` modules raised to versions without known advisories. The manifests are in [`tests/qualification/containerd`](tests/qualification/containerd).
