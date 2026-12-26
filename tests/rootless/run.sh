@@ -83,7 +83,7 @@ waitfor '"$g" logs one 2>/dev/null | grep -q control'; R=$("$g" logs one | tail 
 r() { jq -r ".$1" <<<"$R"; }
 ok "positive control: the test program can read its own root" '[ "$(r control)" = ok ]'
 ok "pid 1, seccomp, no_new_privs, no capabilities as a normal user" '[ "$(r pid):$(r Seccomp):$(r NoNewPrivs):$(r CapEff)" = "1:2:1:0000000000000000" ]'
-for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_root; do ok "$k denied" "[ \"\$(r $k)\" = denied ]"; done
+for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_hosts write_root; do ok "$k denied" "[ \"\$(r $k)\" = denied ]"; done
 ok "/tmp is writable" '[ "$(r write_tmp)" = ALLOWED ]'
 ok "no network but loopback" '[ "$(r links)" = lo ]'
 ok "its own cgroup view" '[ "$(r cgroup)" = "0::/" ]'
@@ -93,7 +93,7 @@ ok "limits are set in the kernel" '[ "$(cat "$unit/containers/one/memory.max"):$
 "$g" run "$(file rooted '{"user":"0"}')"; waitfor '"$g" logs rooted 2>/dev/null | grep -q control'; R=$("$g" logs rooted | tail -1); echo "INFO observed-root $R"
 ok "root inside is this user outside" '[ "$(stat -c %u /proc/$(get rooted pid))" = "$(id -u)" ] && [ "$(r Uid | cut -f1)" = 0 ] && [ "$(r control)" = ok ]'
 ok "root inside has the reduced capabilities only" '[ "$(r CapBnd)" = 00000000800405fb ]'
-for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_root; do ok "root inside: $k denied" "[ \"\$(r $k)\" = denied ]"; done
+for k in write_sysrq write_proc_sys mount_tmpfs unshare_user read_kcore write_hosts write_root; do ok "root inside: $k denied" "[ \"\$(r $k)\" = denied ]"; done
 
 ok "an exit code is reported" '"$g" run "$(file seven "{\"args\":[\"exit7\"]}")" && waitfor "[ \"\$(get seven exitCode)\" = 7 ]"'
 ok "too much memory ends only that container" '"$g" run "$(file eat "{\"args\":[\"eat\"],\"memory\":\"32MiB\"}")"; waitfor "[ \"\$(get eat state)\" = stopped ]" && [ "$(get eat exitCode)" = 137 ] && [ "$(get one pid)" = "$P" ]'
@@ -148,17 +148,22 @@ ok "4 MiB arrive unchanged both ways" 'head -c 4194304 /dev/urandom >"$top/big";
 "$g" run "$(on db shop "$B")"; "$g" run "$(on stranger apart "$C")"
 W=$(get web address); W=${W%/*}; S=$(get stranger address); S=${S%/*}
 ok "containers on one network reach each other" '[ "$(ask $B "dial $W:8080")" = reached ]'
-ok "another network cannot be reached" 'ask $C "dial $W:8080" | grep refused && ask $A "dial $S:8080" | grep refused'
-ok "this computer cannot be reached" 'for t in 127.0.0.1:$A "$lan:22" "$lan:$A" "${W%.*}.1:$A" "${S%.*}.1:$A" "${W%.*}.1:22"; do r=$(ask $A "dial $t"); echo "$t: $r"; [ "${r%%:*}" = refused ] || exit 1; done'
-ok "the internet cannot be reached" 'for t in 1.1.1.1:443 "[2606:4700:4700::1111]:443" 169.254.169.254:80; do r=$(ask $A "dial $t"); echo "$t: $r"; [ "${r%%:*}" = refused ] || exit 1; done; (exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null && echo "this computer itself can" || echo "this computer cannot either, so this proves little"'
-ok "a stopped container lets go of its port" '"$g" stop web && waitfor "[ -z \"\$(ask $A who)\" ]"'
-ok "started again, it is reached at once on the same address and port" 'for i in 1 2 3 4; do "$g" stop web >/dev/null; "$g" run "$top/web.json" >/dev/null; [ "$(ask $A who)" = web ] && [ "$(ask $B "dial $W:8080")" = reached ] && [ "$(get web address)" = "$W/24" ] || exit 1; done'
+# Only names of places are printed, never addresses of this computer.
+closed() { local r; r=$(ask "$1" "dial $3"); echo "$2: ${r##*: }"; [ "${r%%:*}" = refused ]; }
+ok "they find each other by name" '[ "$(ask $B "dial web:8080")" = reached ] && [ "$(ask $A "dial db:8080")" = reached ] && [ "$(ask $B "find WEB")" = "$W" ]'
+ok "a container knows itself and localhost" '[ "$(ask $A "find web")" = "$W" ] && ask $A "find localhost" | grep -q "127.0.0.1"'
+ok "names of other networks and of the internet are unknown, at once" 't=$(date +%s%N); [ "$(ask $C "find web")" = unknown ] && [ "$(ask $A "find stranger")" = unknown ] && [ "$(ask $A "find example.com")" = unknown ] && [ $((($(date +%s%N) - t) / 1000000)) -lt 1500 ]'
+ok "another network cannot be reached" 'closed $C "web from another network" "$W:8080" && closed $A "stranger from another network" "$S:8080"'
+ok "this computer cannot be reached" 'closed $A "its own localhost" "127.0.0.1:$A" && closed $A "this computer, port 22" "$lan:22" && closed $A "this computer, published port" "$lan:$A" && closed $A "the engine, published port" "${W%.*}.1:$A" && closed $A "the engine, port 22" "${W%.*}.1:22" && closed $A "the engine on another network" "${S%.*}.1:$A"'
+ok "the internet cannot be reached" 'closed $A "the internet" 1.1.1.1:443 && closed $A "the internet over IPv6" "[2606:4700:4700::1111]:443" && closed $A "a cloud provider data service" 169.254.169.254:80 || exit 1; (exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null && echo "this computer itself can" || echo "this computer cannot either, so this proves little"'
+ok "a stopped container lets go of its port and name" '"$g" stop web && waitfor "[ -z \"\$(ask $A who)\" ]" && waitfor "[ \"\$(ask $B \"find web\")\" = unknown ]"'
+ok "started again, it is reached at once on the same address and port" 'for i in 1 2 3 4; do "$g" stop web >/dev/null; "$g" run "$top/web.json" >/dev/null; [ "$(ask $A who)" = web ] && [ "$(ask $B "dial web:8080")" = reached ] && [ "$(get web address)" = "$W/24" ] || exit 1; done'
 "$top/bin/ctr" -a "$sock" -n gccontainers tasks kill -s SIGKILL stranger; ok "a container that dies lets go of its port too" 'waitfor "[ -z \"\$(ask $C who)\" ]" && waitfor "[ \"\$(get stranger state)\" = stopped ]"'
 
 kill -9 "$D"; ok "containers survive an engine crash, and a command says what happened" '[ "$(code "$g" list)" = 1 ] && grep -q "restarts by itself" "$top/err" && [ -d /proc/$P ]'
 ok "the engine comes back and finds the same process" 'waitfor "[ \"\$(get one pid 2>/dev/null)\" = \"$P\" ]" && [ "$(cat "$XDG_RUNTIME_DIR/gccontainers/containerd.pid")" != "$D" ] && pgrep -u "$(id -u)" -f "gccontainers-log file .*/one.log" >/dev/null'
 
-ok "ports keep working over an engine crash" '[ "$(ask $A who)" = web ] && [ "$(ask $B "dial $W:8080")" = reached ]'
+ok "ports and names keep working over an engine crash" '[ "$(ask $A who)" = web ] && [ "$(ask $B "dial web:8080")" = reached ]'
 for c in web db stranger; do "$g" stop $c >/dev/null; "$g" remove $c >/dev/null; done
 
 echo '{"ociVersion":"1.1.0","process":{"args":["/x"],"cwd":"/","user":{"uid":0,"gid":0}},"root":{"path":"rootfs"},"linux":{}}' >"$top/spec.json"
@@ -187,7 +192,7 @@ ok "they run again" '[ "$("$g" run "$top/one.json" --json | jq -r .state)" = run
 "$g" stop one >/dev/null; "$g" stop rooted >/dev/null
 for c in one rooted seven eat stubborn; do ok "remove $c" "[ \"\$(\"\$g\" remove $c --json | jq .changed)\" = true ]"; done
 ok "removing again is harmless" '[ "$("$g" remove one --json | jq .changed)" = false ]'
-ok "nothing is left behind" '[ "$("$g" list)" = "no containers" ] && [ -z "$(ls "$XDG_DATA_HOME/gccontainers/logs")" ] && ! "$top/bin/ctr" -a "$sock" -n gccontainers snapshots ls | grep -q Active && ! pgrep -u "$(id -u)" -f "containerd-shim-runc-v2|gccontainers-log" >/dev/null'
+ok "nothing is left behind" '[ "$("$g" list)" = "no containers" ] && [ -z "$(ls "$XDG_DATA_HOME/gccontainers/logs" "$XDG_DATA_HOME/gccontainers/etc" | grep -v :)" ] && ! "$top/bin/ctr" -a "$sock" -n gccontainers snapshots ls | grep -q Active && ! pgrep -u "$(id -u)" -f "containerd-shim-runc-v2|gccontainers-log" >/dev/null'
 ok "the engine stops cleanly" '"$g" engine stop && ! systemctl --user is-active --quiet gccontainers-engine.service'
 ok "Docker's containers and images are untouched" '[ "$others_before" = "$(others)" ]'
 echo "RESULT pass=$pass fail=$fail"; [ $fail = 0 ]

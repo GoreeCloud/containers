@@ -1,6 +1,6 @@
 # Security
 
-Internal document revision: rev.2. Last edited: 2026-12-26T01:42:45Z.
+Internal document revision: rev.3. Last edited: 2026-12-26T03:28:37Z.
 
 ## Reporting a problem
 
@@ -13,7 +13,7 @@ There is no supported release yet, so fixes go to `main` only.
 - Known vulnerabilities, on every change and weekly, in the packages that are actually compiled. OSV and the engines' own GitHub advisories are both consulted. The check first has to detect a known-vulnerable runc, or it fails.
 - Container confinement as seen from inside the container, both as a normal user and as root.
 - Damaged image content is refused.
-- What a container on a network can reach: other networks, the computer and the internet are refused.
+- What a container on a network can reach: other networks, the computer and the internet are refused. It cannot learn names from other networks either.
 - Volume backups from an unknown source: names that leave the volume, writing through links, device files and wrong checksums are refused. The checksum finds damage; it does not prove who made the file.
 
 ## Not covered yet

@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -21,7 +22,7 @@ var capabilities = []string{
 }
 
 // spec turns a plan into the exact settings runc applies.
-func spec(ctx context.Context, p Plan, source func(volume string) string, attacher string) (*oci.Spec, error) {
+func spec(ctx context.Context, p Plan, source func(volume string) string, etc, attacher string) (*oci.Spec, error) {
 	w := p.Workload
 	s, err := oci.GenerateSpecWithPlatform(ctx, nil, "linux/amd64", &containers.Container{ID: w.Name},
 		oci.WithDefaultUnixDevices)
@@ -64,6 +65,12 @@ func spec(ctx context.Context, p Plan, source func(volume string) string, attach
 		s.Mounts = append(s.Mounts, specs.Mount{
 			Destination: v.Path, Type: "bind", Source: source(v.Name),
 			Options: []string{"bind", "nosuid", "nodev", "private", access},
+		})
+	}
+	for _, f := range etcFiles(w) {
+		s.Mounts = append(s.Mounts, specs.Mount{
+			Destination: "/etc/" + f, Type: "bind", Source: filepath.Join(etc, f),
+			Options: []string{"bind", "nosuid", "nodev", "noexec", "private", "ro"},
 		})
 	}
 	if w.Networked() {

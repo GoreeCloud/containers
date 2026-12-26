@@ -40,7 +40,10 @@ const NetProgram = "gccontainers-net"
 func (p Paths) Logger() string   { return filepath.Join(p.Bin, LogProgram) }
 func (p Paths) Attacher() string { return filepath.Join(p.Bin, NetProgram) }
 
-// Ports is where the engine takes over listening sockets.
+// Etc holds the few settings files that each container is given.
+func (p Paths) Etc() string { return filepath.Join(p.Data, "etc") }
+
+// Ports is where the engine hears of containers and takes over their ports.
 func (p Paths) Ports() string { return filepath.Join(p.Runtime, "ports.sock") }
 
 // FindPaths works out the directories without creating anything.
@@ -78,7 +81,7 @@ func FindPaths(bin string) (Paths, error) {
 
 // Prepare creates the private directories, and refuses ones it cannot trust.
 func (p Paths) Prepare() error {
-	for _, d := range []string{p.Runtime, p.Data, filepath.Join(p.Data, "logs"), filepath.Join(p.Data, "volumes")} {
+	for _, d := range []string{p.Runtime, p.Data, filepath.Join(p.Data, "logs"), filepath.Join(p.Data, "volumes"), p.Etc()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}

@@ -44,11 +44,19 @@ func Parse(s string) (Address, error) {
 	return Address{p}, nil
 }
 
-func (a Address) String() string    { return a.prefix.String() }
-func (a Address) IP() netip.Addr    { return a.prefix.Addr() }
+func (a Address) String() string { return a.prefix.String() }
+func (a Address) IP() netip.Addr { return a.prefix.Addr() }
+
+// Server is where containers on this network ask for names.
+func (a Address) Server() netip.Addr {
+	b := a.prefix.Addr().As4()
+	b[3] = 1
+	return netip.AddrFrom4(b)
+}
+
 func (a Address) network() int      { return int(a.prefix.Addr().As4()[2]) }
 func (a Address) host() int         { return int(a.prefix.Addr().As4()[3]) }
-func (a Address) engineEnd() string { return fmt.Sprintf("%d.%d.%d.1/24", first, second, a.network()) }
+func (a Address) engineEnd() string { return a.Server().String() + "/24" }
 func (a Address) bridge() string    { return fmt.Sprintf("gc%d", a.network()) }
 func (a Address) link() string      { return fmt.Sprintf("gc%d-%d", a.network(), a.host()) }
 

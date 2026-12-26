@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -50,6 +51,16 @@ func serve(l net.Listener) {
 			case "echo":
 				b, _ := io.ReadAll(in)
 				c.Write(b)
+			case "find":
+				ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+				defer cancel()
+				answer := "unknown\n"
+				if found, err := net.DefaultResolver.LookupHost(ctx, rest); err == nil {
+					answer = strings.Join(found, " ") + "\n"
+				} else if ctx.Err() != nil {
+					answer = "no answer\n"
+				}
+				io.WriteString(c, answer)
 			case "dial":
 				answer := "reached\n"
 				if d, err := net.DialTimeout("tcp", rest, 2*time.Second); err != nil {
@@ -135,6 +146,7 @@ func main() {
 	}
 	probe("read_kcore", err)
 	probe("write_root", os.WriteFile("/written", nil, 0o600))
+	probe("write_hosts", os.WriteFile("/etc/hosts", []byte("x"), 0o600))
 	probe("write_tmp", os.WriteFile("/tmp/written", nil, 0o600))
 	nets, _ := os.ReadFile("/proc/net/dev")
 	var links []string

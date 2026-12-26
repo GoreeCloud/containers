@@ -9,6 +9,7 @@ import (
 
 	"github.com/containerd/containerd/v2/pkg/namespaces"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	specs "github.com/opencontainers/runtime-spec/specs-go"
 
 	"github.com/GoreeCloud/containers/network"
 	"github.com/GoreeCloud/containers/workload"
@@ -54,7 +55,7 @@ func TestSpecIsConfined(t *testing.T) {
 	ctx := namespaces.WithNamespace(context.Background(), Namespace)
 	w := workload.Workload{Name: "web", MemoryBytes: 64 << 20, Pids: 20, MilliCPU: 250}
 	at := func(name string) string { return "/volumes/" + name + "/data" }
-	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000}, at, "/net")
+	s, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, uid: 1000, gid: 1000}, at, "/etc-of-it", "/net")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,14 +81,29 @@ func TestSpecIsConfined(t *testing.T) {
 		}
 	}
 	for _, m := range s.Mounts {
-		if m.Type == "bind" {
+		if m.Type == "bind" && strings.HasPrefix(m.Source, "/volumes/") {
 			t.Errorf("mounts %s from outside", m.Source)
 		}
 	}
 	w.WritableRoot = true
 	w.Volumes = []workload.Volume{{Name: "a", Path: "/a"}, {Name: "b", Path: "/b", ReadOnly: true}}
-	if s, err = spec(ctx, Plan{Workload: w, Process: []string{"/app"}}, at, "/net"); err != nil || s.Root.Readonly {
+	if s, err = spec(ctx, Plan{Workload: w, Process: []string{"/app"}}, at, "/etc-of-it", "/net"); err != nil || s.Root.Readonly {
 		t.Error("writableRoot was ignored", err)
+	}
+	files := func(s *specs.Spec) string {
+		var out []string
+		for _, m := range s.Mounts {
+			if strings.HasPrefix(m.Source, "/etc-of-it/") {
+				if !slices.Contains(m.Options, "ro") {
+					t.Errorf("%s can be changed by the container", m.Destination)
+				}
+				out = append(out, m.Destination)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	if got := files(s); got != "/etc/hosts" {
+		t.Errorf("settings files without a network: %s", got)
 	}
 	if s.Hooks != nil || len(s.Annotations) != 0 {
 		t.Error("a container without a network is told to join one")
@@ -97,13 +113,18 @@ func TestSpecIsConfined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, address: a}, at, "/net")
+	joined, err := spec(ctx, Plan{Workload: w, Process: []string{"/app"}, address: a}, at, "/etc-of-it", "/net")
 	if err != nil || joined.Annotations[network.Annotation] != "10.88.0.2/24" || len(joined.Hooks.CreateRuntime) != 1 || joined.Hooks.CreateRuntime[0].Path != "/net" {
 		t.Errorf("network: %+v %v", joined, err)
+	} else if got := files(joined); got != "/etc/hosts /etc/resolv.conf" {
+		t.Errorf("settings files on a network: %s", got)
+	}
+	if got := etcFiles(workload.Workload{Network: "web", Volumes: []workload.Volume{{Name: "a", Path: "/etc"}}}); len(got) != 0 {
+		t.Errorf("a volume at /etc is written over with %v", got)
 	}
 	var got []string
 	for _, m := range s.Mounts {
-		if m.Type == "bind" {
+		if m.Type == "bind" && strings.HasPrefix(m.Source, "/volumes/") {
 			got = append(got, m.Source+" "+m.Destination+" "+strings.Join(m.Options, ","))
 		}
 	}
