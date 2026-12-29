@@ -146,7 +146,8 @@ func startMapped(cmd *exec.Cmd, extra uintptr, before func(pid int) error) error
 		return err
 	}
 	defer w.Close()
-	cmd.ExtraFiles = []*os.File{r}
+	// The ready pipe is always fd 3; preserve any private helper descriptors after it.
+	cmd.ExtraFiles = append([]*os.File{r}, cmd.ExtraFiles...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | extra,
 		Pdeathsig:  syscall.SIGKILL,

@@ -142,6 +142,7 @@ ok "another key, no key or the public key opens nothing" 'refuse "does not open"
 ok "a damaged encrypted backup changes nothing" 'for f in cut more changed; do refuse "nothing was restored: the backup is damaged" "$top/$f.age" --key "$top/key" || exit 1; done'
 ok "an ordinary backup in its place is noticed" 'refuse "is not encrypted" "$top/data.tar" --key "$top/key"'
 ok "a refused backup does not wait for more input" 'mkfifo "$top/slow" && { { cat "$top/data.age"; sleep 20; } >"$top/slow" & } && at=$SECONDS && refuse "does not open" - --key "$top/other" <"$top/slow" && [ $((SECONDS - at)) -lt 10 ]'
+ok "an ordinary stream with a key is refused without waiting" 'mkfifo "$top/slow-plain" && { { cat "$top/data.tar"; sleep 20; } >"$top/slow-plain" & } && at=$SECONDS && refuse "is not encrypted" - --key "$top/key" <"$top/slow-plain" && [ $((SECONDS - at)) -lt 10 ]'
 ok "an encrypted backup restores the same files" '"$g" volume restore sealed "$top/data.age" --key "$top/key" && "$g" volume backup sealed "$top/sealed.tar" && [ -n "$(files data)" ] && [ "$(files data)" = "$(files sealed)" ] && [ "$(tar -xOf "$top/sealed.tar" data/private/file)" = "only mine" ]'
 ok "it also works through a pipe" '"$g" volume backup data - --to "$top/key.pub" | "$g" volume restore piped - --key "$top/key" && [ "$("$g" volume list --json | jq length)" = 4 ] && "$g" volume remove sealed && "$g" volume remove piped'
 

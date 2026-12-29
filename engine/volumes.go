@@ -65,45 +65,57 @@ func (v Volumes) Owner(name string) (uint32, error) {
 }
 
 func (v Volumes) Create(ctx context.Context, name string, uid, gid uint32) error {
-	_, err := v.mapped(ctx, nil, nil, "create", name, strconv.Itoa(int(uid)), strconv.Itoa(int(gid)))
+	_, err := v.mapped(ctx, nil, nil, nil, "create", name, strconv.Itoa(int(uid)), strconv.Itoa(int(gid)))
 	return err
 }
 
 func (v Volumes) Remove(ctx context.Context, name string) error {
-	_, err := v.mapped(ctx, nil, nil, "remove", name)
+	_, err := v.mapped(ctx, nil, nil, nil, "remove", name)
 	return err
 }
 
 // Backup writes a volume to w.
 func (v Volumes) Backup(ctx context.Context, name string, w io.Writer) (volume.Summary, error) {
-	return v.mapped(ctx, nil, w, "backup", name)
+	return v.mapped(ctx, nil, w, nil, "backup", name)
 }
 
 // Restore makes a new volume from a backup. private is the text of the key
 // for an encrypted one. The step inside does the decrypting, so that a file
 // that turns out to be damaged at its very end still leaves nothing behind.
-// The key goes ahead of the backup on standard input: other programs could see
-// it as an argument.
+// The key goes through a separate anonymous pipe, never an argument, an
+// environment variable or a file. Keep a file input as the helper's actual
+// stdin: a Go copying goroutine could wait forever on a refused FIFO.
 func (v Volumes) Restore(ctx context.Context, name string, r io.Reader, private []byte) (volume.Summary, error) {
 	if len(private) == 0 {
-		return v.mapped(ctx, r, nil, "restore", name)
+		return v.mapped(ctx, r, nil, nil, "restore", name)
 	}
-	size := binary.BigEndian.AppendUint32(nil, uint32(len(private)))
-	return v.mapped(ctx, io.MultiReader(bytes.NewReader(size), bytes.NewReader(private), r), nil, "restore", name, "key")
+	if len(private) > maxKeyBytes {
+		return volume.Summary{}, errors.New("backup key is too large")
+	}
+	return v.mapped(ctx, r, nil, private, "restore", name, "key")
 }
 
-// keyAhead reads what Restore puts ahead of a backup.
+// Keep the key frame bounded and complete before opening the backup. A pipe
+// that ends early must not supply a usable prefix of a longer key file.
+const maxKeyBytes = 64 << 10
+
 func keyAhead(r io.Reader) ([]byte, error) {
 	var size [4]byte
 	if _, err := io.ReadFull(r, size[:]); err != nil {
 		return nil, err
 	}
-	n := int64(binary.BigEndian.Uint32(size[:]))
-	b, err := io.ReadAll(io.LimitReader(r, n))
-	if err == nil && (n == 0 || int64(len(b)) != n) {
-		err = io.ErrUnexpectedEOF
+	n := binary.BigEndian.Uint32(size[:])
+	if n == 0 || n > maxKeyBytes {
+		return nil, errors.New("invalid backup key length")
 	}
-	return b, err
+	b := make([]byte, n)
+	if _, err := io.ReadFull(r, b); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(r, size[:1]); err != io.EOF {
+		return nil, errors.New("invalid backup key frame")
+	}
+	return volume.ReadPrivate(bytes.NewReader(b))
 }
 
 type volumeResult struct {
@@ -111,7 +123,7 @@ type volumeResult struct {
 	Summary volume.Summary `json:"summary"`
 }
 
-func (v Volumes) mapped(ctx context.Context, in io.Reader, out io.Writer, args ...string) (volume.Summary, error) {
+func (v Volumes) mapped(ctx context.Context, in io.Reader, out io.Writer, private []byte, args ...string) (volume.Summary, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return volume.Summary{}, err
@@ -122,10 +134,28 @@ func (v Volumes) mapped(ctx context.Context, in io.Reader, out io.Writer, args .
 	var result strings.Builder
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &result
 	if in != nil {
-		cmd.WaitDelay = 2 * time.Second // when a refused backup still waits for more input
+		cmd.WaitDelay = 2 * time.Second
+	}
+	var keyRead, keyWrite *os.File
+	if len(private) != 0 {
+		keyRead, keyWrite, err = os.Pipe()
+		if err != nil {
+			return volume.Summary{}, err
+		}
+		defer keyRead.Close()
+		defer keyWrite.Close()
+		cmd.ExtraFiles = []*os.File{keyRead} // fd 4, after startMapped's ready pipe
 	}
 	if err := startMapped(cmd, 0, func(int) error { return nil }); err != nil {
 		return volume.Summary{}, err
+	}
+	var keyErr error
+	if keyWrite != nil {
+		// No parent read end remains to keep a failed helper's pipe open.
+		keyRead.Close()
+		frame := binary.BigEndian.AppendUint32(nil, uint32(len(private)))
+		_, keyErr = keyWrite.Write(append(frame, private...))
+		keyErr = errors.Join(keyErr, keyWrite.Close())
 	}
 	err = cmd.Wait()
 	if ctx.Err() != nil {
@@ -137,6 +167,9 @@ func (v Volumes) mapped(ctx context.Context, in io.Reader, out io.Writer, args .
 	}
 	if r.Error != "" {
 		return r.Summary, errors.New(r.Error)
+	}
+	if keyErr != nil {
+		return r.Summary, errors.New("could not pass the backup key to the volume helper")
 	}
 	return r.Summary, err
 }
@@ -165,7 +198,9 @@ func VolumeStep(p Paths, args []string) error {
 	case (len(args) == 2 || len(args) == 3 && args[2] == "key") && args[0] == "restore":
 		var private []byte
 		if len(args) == 3 {
-			private, err = keyAhead(os.Stdin)
+			key := os.NewFile(4, "backup key")
+			private, err = keyAhead(key)
+			key.Close()
 		}
 		var in io.Reader
 		if err == nil {

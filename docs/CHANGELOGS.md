@@ -1,8 +1,12 @@
 # Changelogs
 
-Internal document revision: rev.7. Last edited: 2026-12-26T12:02:54Z.
+Internal document revision: rev.8. Last edited: 2026-12-29T15:31:00Z.
 
 ## Unreleased
+
+### 29 December 2026
+
+- Encrypted restore passes its private key through a separate anonymous pipe so that a rejected streaming backup can return without waiting for more input. No change to encryption, validation or isolation.
 
 ### 26 December 2026
 

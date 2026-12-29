@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.7. Last edited: 2026-12-26T12:02:54Z.
+Internal document revision: rev.8. Last edited: 2026-12-29T15:31:00Z.
 
 ## Layers
 
@@ -46,7 +46,7 @@ The encryption is [age](https://age-encryption.org/v1), used as a library and un
 
 A backup is encrypted for a public key, so the computer that makes backups cannot open older ones. That computer must still be able to check the finished file. Each backup is therefore also encrypted for a second key that exists only in the memory of that one command and is gone when it ends.
 
-A restore decrypts in the same closed-off step that writes the volume. age proves only at the very end that nothing was cut off or added, so the step reads to the end, and the volume gets its name after that. The key reaches the step through its standard input, since other users could see it in a list of processes. An ordinary backup is refused when a key was named: someone could have put it in the place of the encrypted one.
+A restore decrypts in the same closed-off step that writes the volume. age proves only at the very end that nothing was cut off or added, so the step reads to the end, and the volume gets its name after that. The key reaches the step through a separate anonymous pipe, never in arguments, an environment variable or a file. The backup stays on standard input, so a refused backup from a pipe does not wait for the sender to finish. An ordinary backup is refused when a key was named: someone could have put it in the place of the encrypted one.
 
 Each container has its own small program that writes its output, `gccontainers-log`. It outlives an engine crash, and it never makes a container wait or fail when the disk is full.
 
