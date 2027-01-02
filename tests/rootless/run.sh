@@ -255,13 +255,17 @@ ok "a program that keeps failing is tried less and less often" 'n=$(get failing 
 ok "a job that ended well is not run again" '[ "$("$g" logs job)" = "did it" ] && [ "$(get job rests)" = finished ]'
 "$g" stop web >/dev/null; "$g" stop failing >/dev/null; n=$(get failing restarts); sleep 3
 ok "a container that a person stops stays stopped" '[ "$(get web state)" = stopped ] && [ "$(get web waiting)" = false ] && [ "$(get failing restarts)" = "$n" ]'
-"$g" run "$top/web.json" >/dev/null; crash web
+"$g" run "$top/web.json" >/dev/null
+# It waits for the port before the crash. Started after it, it can come too late on a slow computer.
 python3 -c 'import socket,sys,time
 s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-for _ in range(200):
+open(sys.argv[2],"w").close()
+for _ in range(30000):
     try: s.bind(("127.0.0.1",int(sys.argv[1]))); break
-    except OSError: time.sleep(.005)
-s.listen(); time.sleep(5)' "$A" &
+    except OSError: time.sleep(.001)
+else: sys.exit("the port was never free")
+s.listen(); time.sleep(5)' "$A" "$top/waiting" &
+waitfor "[ -e $top/waiting ]"; crash web
 ok "a port that is taken meanwhile is named, and tried again" 'waitfor "\"$g\" list | grep ^web | grep -q \"cannot: .*$A is already in use\"" && waitfor "[ \"\$(get web state)\" = running ]" && [ "$(get web problem)" = null ]'
 wait $!
 
@@ -286,7 +290,8 @@ ok "the engine can start by itself" '"$g" engine autostart on && [ -f "$auto" ] 
 byes() { grep -c "^bye" "$XDG_DATA_HOME/gccontainers/logs/web.log"; }
 n=$(byes); systemctl --user stop gccontainers-engine.service # what a shutdown does
 ok "when the computer shuts down, programs are asked to end" '[ "$(byes)" = $((n + 1)) ]'
-ok "starting by itself brings the right containers back" 'systemctl --user start gccontainers-autostart.service && waitfor "[ \"\$(ask $A who)\" = web ]" && [ "$(get plain state)" = stopped ]'
+ok "starting by itself brings the right containers back" 'systemctl --user start gccontainers-autostart.service && waitfor "[ \"\$(ask $A who)\" = web ]" && [ "$(get plain state)" = stopped ] && exit 0
+	journalctl --user --no-pager -o cat -n 30 -u gccontainers-autostart.service -u gccontainers-engine.service; exit 1'
 ok "that can be turned off again, and leaves no file" '"$g" engine autostart off && [ ! -e "$auto" ] && [ "$("$g" engine autostart off --json | jq .changed)" = false ] && [ "$(get web state)" = running ]'
 "$g" stop web >/dev/null; for c in web plain failing job; do "$g" remove $c >/dev/null; done
 ok "they run again" '[ "$("$g" run "$top/one.json" --json | jq -r .state)" = running ]'

@@ -1,8 +1,13 @@
 # Changelogs
 
-Internal document revision: rev.8. Last edited: 2026-12-29T15:31:00Z.
+Internal document revision: rev.9. Last edited: 2027-01-02T17:41:02Z.
 
 ## Unreleased
+
+### 2 January 2027
+
+- Security: containerd is built with OpenTelemetry 1.48.0, which repairs three known weaknesses in sending traces. Compiler, containerd's source and build settings are unchanged.
+- The advisory check asks GitHub's own advisory when the copy in OSV does not say where the affected versions end. A missing or unclear answer still counts as affected, and what is set aside is listed.
 
 ### 29 December 2026
 
