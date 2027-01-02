@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,6 +267,8 @@ func TestInterruptedWorkIsFinished(t *testing.T) {
 	s := filled(t)
 	must(t, os.MkdirAll(filepath.Join(s.Dir, ".new-123/data"), 0o700))
 	must(t, os.MkdirAll(filepath.Join(s.Dir, ".gone-old/data"), 0o700))
+	must(t, os.WriteFile(filepath.Join(s.Dir, ".new-file"), nil, 0o600))
+	must(t, os.Symlink(s.Data("data"), filepath.Join(s.Dir, ".new-link")))
 	if names, _ := s.List(); len(names) != 1 {
 		t.Fatalf("half a volume is shown: %v", names)
 	}
@@ -281,6 +284,84 @@ func TestInterruptedWorkIsFinished(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(s.Dir, "data", metaFile), []byte("{}"), 0o600))
 	if _, err := s.Read("data"); err == nil || errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a damaged record looks like %v", err)
+	}
+}
+
+// slow gives its second half only once it is told to.
+type slow struct {
+	first, rest   io.Reader
+	reached, gate chan struct{}
+}
+
+func (s *slow) Read(b []byte) (int, error) {
+	if n, err := s.first.Read(b); err != io.EOF {
+		return n, err
+	}
+	if s.reached != nil {
+		close(s.reached)
+		s.reached = nil
+		<-s.gate
+	}
+	return s.rest.Read(b)
+}
+
+func TestARestoreRunsBesideOtherWork(t *testing.T) {
+	s := filled(t)
+	var b bytes.Buffer
+	_, err := s.Backup("data", &b)
+	must(t, err)
+	half := b.Len() / 2
+	in := &slow{bytes.NewReader(b.Bytes()[:half]), bytes.NewReader(b.Bytes()[half:]), make(chan struct{}), make(chan struct{})}
+	reached, done := in.reached, make(chan error)
+	go func() { _, err := s.Restore("slow", in); done <- err }()
+	<-reached
+	// Each of these first sweeps up what is unfinished.
+	must(t, s.Create("other", os.Getuid(), os.Getgid()))
+	_, err = s.Restore("quick", bytes.NewReader(b.Bytes()))
+	must(t, err)
+	must(t, s.Remove("other"))
+	if _, err := s.Read("slow"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("half a volume has its name already: %v", err)
+	}
+	close(in.gate)
+	must(t, <-done)
+	if want, got := tree(t, s.Data("data")), tree(t, s.Data("slow")); want != got {
+		t.Fatalf("restored something else:\n%s\n%s", want, got)
+	}
+	if ents, _ := os.ReadDir(s.Dir); len(ents) != 3 {
+		t.Fatalf("something is left behind: %v", ents)
+	}
+}
+
+func TestOnlyOneOfTwoRestoresGetsAName(t *testing.T) {
+	// Plain files only: clearing away closed folders takes rights that the real
+	// step has and a test does not.
+	s := Store{t.TempDir()}
+	must(t, s.Create("data", os.Getuid(), os.Getgid()))
+	must(t, os.WriteFile(filepath.Join(s.Data("data"), "file"), []byte("hello"), 0o600))
+	var b bytes.Buffer
+	_, err := s.Backup("data", &b)
+	must(t, err)
+	errs := make(chan error)
+	const many = 8
+	for range many {
+		go func() { _, err := s.Restore("copy", bytes.NewReader(b.Bytes())); errs <- err }()
+	}
+	good := 0
+	for range many {
+		if <-errs == nil {
+			good++
+		}
+	}
+	if good != 1 {
+		t.Fatalf("%d of %d got the name", good, many)
+	}
+	if want, got := tree(t, s.Data("data")), tree(t, s.Data("copy")); want != got {
+		t.Fatal("it holds something else")
+	}
+	must(t, s.Create("last", os.Getuid(), os.Getgid()))
+	if ents, _ := os.ReadDir(s.Dir); len(ents) != 3 {
+		t.Fatalf("something is left behind: %v", ents)
 	}
 }
 

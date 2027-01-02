@@ -846,7 +846,10 @@ func (a app) restore(ctx context.Context, name, path string) error {
 		defer f.Close()
 		in = f
 	}
-	return a.locked(ctx, func(c *lifecycle.Client) error {
+	// Not locked: nothing is there until it is whole, and it never replaces
+	// anything. A backup that is piped into this command holds the lock until
+	// its last byte has been read here, so waiting for it would never end.
+	return a.with(func(c *lifecycle.Client) error {
 		sum, err := c.RestoreVolume(ctx, name, in, private)
 		if err != nil {
 			return fmt.Errorf("nothing was restored: %w", err)

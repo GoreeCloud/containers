@@ -144,7 +144,13 @@ ok "an ordinary backup in its place is noticed" 'refuse "is not encrypted" "$top
 ok "a refused backup does not wait for more input" 'mkfifo "$top/slow" && { { cat "$top/data.age"; sleep 20; } >"$top/slow" & } && at=$SECONDS && refuse "does not open" - --key "$top/other" <"$top/slow" && [ $((SECONDS - at)) -lt 10 ]'
 ok "an ordinary stream with a key is refused without waiting" 'mkfifo "$top/slow-plain" && { { cat "$top/data.tar"; sleep 20; } >"$top/slow-plain" & } && at=$SECONDS && refuse "is not encrypted" - --key "$top/key" <"$top/slow-plain" && [ $((SECONDS - at)) -lt 10 ]'
 ok "an encrypted backup restores the same files" '"$g" volume restore sealed "$top/data.age" --key "$top/key" && "$g" volume backup sealed "$top/sealed.tar" && [ -n "$(files data)" ] && [ "$(files data)" = "$(files sealed)" ] && [ "$(tar -xOf "$top/sealed.tar" data/private/file)" = "only mine" ]'
-ok "it also works through a pipe" '"$g" volume backup data - --to "$top/key.pub" | "$g" volume restore piped - --key "$top/key" && [ "$("$g" volume list --json | jq length)" = 4 ] && "$g" volume remove sealed && "$g" volume remove piped'
+ok "it also works through a pipe" '"$g" volume backup data - --to "$top/key.pub" | "$g" volume restore piped - --key "$top/key" && [ "$("$g" volume list --json | jq length)" = 4 ]'
+# More than a pipe holds, so neither side can finish before the other. Whichever
+# command comes first, both have to get through.
+unshare --map-auto --map-root-user --user sh -c 'head -c 3000000 /dev/urandom >"$1"' - "$XDG_DATA_HOME/gccontainers/volumes/sealed/data/big"
+ok "a large volume is copied through a pipe, whichever side starts first" '"$g" volume backup sealed - | { sleep 1; "$g" volume restore late -; } && { sleep 1; "$g" volume backup sealed - --to "$top/key.pub"; } | "$g" volume restore early - --key "$top/key" && for v in sealed late early; do "$g" volume backup $v "$top/big-$v.tar" >/dev/null && tar -xOf "$top/big-$v.tar" data/big | sha256sum; done | uniq -c | grep -q "^ *3 "'
+ok "a container can start while a restore waits for more" 'mkfifo "$top/wait" && { exec 7<>"$top/wait"; "$g" volume restore waiting - <"$top/wait" >/dev/null 2>&1 & at=$SECONDS; sleep 1; "$g" run "$(file quick "{\"args\":[\"finish\"]}")" && [ $((SECONDS - at)) -lt 15 ] && kill $! && "$g" remove quick; }'
+ok "an interrupted restore leaves nothing behind" 'waitfor "! pgrep -u \"$(id -u)\" -f \"volume restore waiting\"" && for v in sealed piped late early; do "$g" volume remove $v || exit 1; done && [ "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" = "$before" ]'
 
 ok "a read-only volume cannot be changed" '"$g" run "$(file reader "{\"args\":[\"keep\",\"/data\"],\"volumes\":[{\"name\":\"data\",\"path\":\"/data\",\"readOnly\":true}]}")" && [ "$(said reader)" = denied ]'
 "$g" stop reader >/dev/null; for c in keep second reader; do "$g" remove $c >/dev/null; done
