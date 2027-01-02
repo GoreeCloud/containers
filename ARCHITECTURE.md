@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.9. Last edited: 2027-01-02T17:46:29Z.
+Internal document revision: rev.10. Last edited: 2027-01-02T17:59:20Z.
 
 ## Layers
 
@@ -45,6 +45,8 @@ A new or restored volume is built under a temporary name and renamed once it is 
 The encryption is [age](https://age-encryption.org/v1), used as a library and unchanged; nothing about it is our own design. Only its newest kind of key is taken for making backups, which is meant to withstand quantum computers, because a backup may be kept for decades. No other program is started, and age's add-on programs are not supported.
 
 A backup is encrypted for a public key, so the computer that makes backups cannot open older ones. That computer must still be able to check the finished file. Each backup is therefore also encrypted for a second key that exists only in the memory of that one command and is gone when it ends.
+
+Commands that change something wait for each other, but a restore does not. Nothing is there until it is whole, and it never replaces anything, so it has nothing to protect. This also lets a backup be piped straight into a restore on the same computer: the backup cannot end before the restore has read it. An unfinished volume is marked as being worked on for as long as its command runs, so that other commands only clean up what was really left behind.
 
 A restore decrypts in the same closed-off step that writes the volume. age proves only at the very end that nothing was cut off or added, so the step reads to the end, and the volume gets its name after that. The key reaches the step through a separate anonymous pipe, never in arguments, an environment variable or a file. The backup stays on standard input, so a refused backup from a pipe does not wait for the sender to finish. An ordinary backup is refused when a key was named: someone could have put it in the place of the encrypted one.
 

@@ -1,6 +1,6 @@
 # Implemented features
 
-Internal document revision: rev.8. Last edited: 2027-01-02T17:46:29Z.
+Internal document revision: rev.9. Last edited: 2027-01-02T17:59:20Z.
 
 Tested on Linux amd64 only. This is a development version with no release.
 
@@ -48,7 +48,7 @@ Defaults are strict: no network unless asked for, read-only files except `/tmp`,
 - Folders of the computer itself cannot be shared with a container.
 - A volume has no size limit of its own.
 - Users must be given as numbers.
-- One long command at a time: while a volume is backed up or restored, no container starts again.
+- While a volume is backed up, no other command can change anything and no container starts again.
 - Containers start again in no particular order, and nothing checks whether a running program still works.
 - A real restart of a whole computer is untested; the test ends and starts everything of one user.
 - After an engine crash, the exit codes of containers that had already stopped are lost.

@@ -1,6 +1,6 @@
 # Changelogs
 
-Internal document revision: rev.10. Last edited: 2027-01-02T17:46:29Z.
+Internal document revision: rev.11. Last edited: 2027-01-02T17:59:20Z.
 
 ## Unreleased
 
@@ -8,6 +8,7 @@ Internal document revision: rev.10. Last edited: 2027-01-02T17:46:29Z.
 
 - Security: containerd is built with OpenTelemetry 1.48.0, which repairs three known weaknesses in sending traces. Compiler, containerd's source and build settings are unchanged.
 - The advisory check asks GitHub's own advisory when the copy in OSV does not say where the affected versions end. A missing or unclear answer still counts as affected, and what is set aside is listed.
+- A backup can be piped straight into a restore on the same computer, whatever the size. Until now each side waited for the other, and both gave up after a minute unless the volume was tiny. Other commands no longer wait for a restore.
 - UDP ports can be published, with `"protocol": "udp"`. They follow the same rules as TCP ports.
 - Security: a TCP port at `0.0.0.0` was also open on every IPv6 address. It is now open over IPv4 only. For IPv6, add an entry with the address `::`.
 
