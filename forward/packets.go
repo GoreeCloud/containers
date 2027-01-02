@@ -27,6 +27,12 @@ const (
 	quiet = 2 * time.Minute
 
 	maxPacket = 64 << 10
+
+	// Packets wait in the system until they are read, and what does not fit is
+	// lost. By default only some 240 small ones fit, or 90 large ones. The
+	// system gives what its own limit allows, usually twice the default, and
+	// only uses the memory while packets wait.
+	waiting = 4 << 20
 )
 
 // buffers are only held while a packet passes through. A thousand silent
@@ -95,6 +101,7 @@ func (t *talks) with(c caller, to netip.AddrPort) *talk {
 		if err != nil {
 			return nil // out of open files, most likely; the packet is lost
 		}
+		out.SetReadBuffer(waiting)
 		x = &talk{caller: c, out: out}
 		x.place = t.order.PushFront(x)
 		t.known[c] = x

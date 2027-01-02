@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.10. Last edited: 2027-01-02T17:59:20Z.
+Internal document revision: rev.11. Last edited: 2027-01-02T18:39:26Z.
 
 ## Layers
 
@@ -82,7 +82,7 @@ Each container gets its own read-only `/etc/hosts` and, on a network, `/etc/reso
 
 For a published port, the person's own command opens the listening socket, so a taken port is reported before anything starts. The socket is handed to the engine, which can reach the container and passes connections on. It watches the container's process and closes the port when that ends, whatever ended it. The container sees the engine as the sender, not the original address.
 
-UDP has no connections, so packets from one place are taken for one exchange. Each exchange has a socket of its own towards the container, which is how answers find their way back. It ends after two minutes of silence, the time that [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787) asks for. Anyone can begin one with a single packet and a false address. Therefore a container has at most 1,024 at a time, and beyond that the one silent for longest gives way: a flood can disturb others, but not lock them out. Memory for a packet is only held while it passes through. An answer leaves from the address that the caller used, also when the port is open on every address; otherwise the caller would not recognise it.
+UDP has no connections, so packets from one place are taken for one exchange. Each exchange has a socket of its own towards the container, which is how answers find their way back. It ends after two minutes of silence, the time that [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787) asks for. Anyone can begin one with a single packet and a false address. Therefore a container has at most 1,024 at a time, and beyond that the one silent for longest gives way: a flood can disturb others, but not lock them out. Memory for a packet is only held while it passes through. The system is asked to hold more waiting packets than by default, because many callers at the same moment would otherwise lose some before the engine can read them. An answer leaves from the address that the caller used, also when the port is open on every address; otherwise the caller would not recognise it.
 
 An address opens exactly what it names. `0.0.0.0` is every IPv4 address and not, as Go would have it, every IPv6 address too. At home, IPv6 often has no router in between that keeps others out.
 

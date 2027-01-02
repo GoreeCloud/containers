@@ -8,6 +8,10 @@
 # DIR holds the programs built by tests/qualification/qualify.sh. Everything
 # the test creates lives in a temporary folder. It refuses to start if a
 # gccontainers engine is already running for this user.
+#
+# One check opens a UDP port on every address for a few seconds. On a computer
+# that the internet can reach, name an address that it cannot, for example one
+# of a VPN: PRIVATE_ADDRESS=... The port is then opened only there.
 set -uo pipefail
 if [ $# != 1 ] || [ ! -x "$1/gccontainers" ]; then sed -n '4,8p' "$0"; exit 2; fi
 [ "$(id -u)" != 0 ] || { echo "run this as an ordinary user"; exit 2; }
@@ -198,13 +202,15 @@ try: s.send(body); sys.stdout.buffer.write(s.recv(65536))
 except OSError: sys.exit(1)' "${3:-127.0.0.1}" "$1" "$2" "${4:-3}"; }
 ufree() { python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 both() { file "$1" "{\"args\":[\"serve\"],\"network\":\"shop\",\"ports\":[{\"host\":$2,\"container\":8080,\"protocol\":\"udp\"},{\"host\":$2,\"container\":8080}$3]}"; }
-U=$(ufree); V=$(ufree)
-"$g" plan "$(both radio "$U" ",{\"address\":\"0.0.0.0\",\"host\":$V,\"container\":8080,\"protocol\":\"udp\"}")"
-ok "a plan names UDP ports, and those that others can use" 'grep -q "127.0.0.1:$U/udp to port 8080" <("$g" plan "$top/radio.json") && grep -q "port $V/udp at 0.0.0.0 can be used from other computers" <("$g" plan "$top/radio.json")'
+U=$(ufree); V=$(ufree); wide=${PRIVATE_ADDRESS:-0.0.0.0}; there=${PRIVATE_ADDRESS:-$lan}
+"$g" plan "$(both radio "$U" ",{\"address\":\"$wide\",\"host\":$V,\"container\":8080,\"protocol\":\"udp\"}")"
+ok "a plan names UDP ports, and those that others can use" 'grep -q "127.0.0.1:$U/udp to port 8080" <("$g" plan "$top/radio.json") && grep -q "port $V/udp at $wide can be used from other computers" <("$g" plan "$top/radio.json")'
 ok "a UDP port answers, and TCP on the same number too" '"$g" run "$top/radio.json" && [ "$(udp $U who)" = radio ] && [ "$(ask $U who)" = radio ] && [ "$(get radio "ports[0].protocol")" = udp ] && [ "$(get radio "ports[1].protocol")" = null ]'
 ok "the largest packet arrives unchanged both ways" 'head -c 65507 /dev/urandom >"$top/packet" && udp $U - <"$top/packet" | cmp - "$top/packet"'
-ok "a UDP port is only open on this computer unless asked otherwise" '[ -n "$lan" ] && ! udp $U who "$lan" 1 && [ "$(udp $V who "$lan")" = radio ]'
-ok "the answer comes from the address that was asked" '[ "$(udp $V who 127.0.0.2)" = radio ] && [ "$(udp $V who 127.0.0.1)" = radio ]'
+ok "a UDP port is only open on this computer unless asked otherwise" '[ -n "$lan" ] && ! udp $U who "$lan" 1 && [ "$(udp $V who "$there")" = radio ]'
+if [ "$wide" = 0.0.0.0 ]; then
+	ok "the answer comes from the address that was asked" '[ "$(udp $V who 127.0.0.2)" = radio ] && [ "$(udp $V who 127.0.0.1)" = radio ]'
+else echo "SKIP the answer comes from the address that was asked: needs a port on every address"; fi
 ok "the container sees the engine, not the caller" '[[ "$(udp $U from)" = "${W%.*}.1:"* ]]'
 ok "a UDP port that is taken is named before anything starts" '[ "$(code "$g" run "$(both other "$U" "")")" = 3 ] && grep -q "127.0.0.1:$U/udp is already in use" "$top/out" && [ "$(code "$g" inspect other)" = 1 ]'
 ok "many callers at a time all get their own answer" 'python3 -c "

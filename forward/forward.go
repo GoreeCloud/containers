@@ -62,7 +62,11 @@ func Listen(addr netip.AddrPort, udp bool) (Socket, error) {
 	name := addr.String()
 	if udp {
 		name += "/udp"
-		l, err = net.ListenUDP("udp"+family, net.UDPAddrFromAddrPort(addr))
+		var c *net.UDPConn
+		if c, err = net.ListenUDP("udp"+family, net.UDPAddrFromAddrPort(addr)); err == nil {
+			c.SetReadBuffer(waiting) // stays with the socket when it is handed over
+			l = c
+		}
 	} else {
 		l, err = net.ListenTCP("tcp"+family, net.TCPAddrFromAddrPort(addr))
 	}
