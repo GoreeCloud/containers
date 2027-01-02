@@ -1,6 +1,6 @@
 # Changelogs
 
-Internal document revision: rev.8. Last edited: 2027-01-02T17:39:40Z.
+Internal document revision: rev.11. Last edited: 2027-01-02T17:59:20Z.
 
 ## Unreleased
 
@@ -8,9 +8,18 @@ Internal document revision: rev.8. Last edited: 2027-01-02T17:39:40Z.
 
 - Security: containerd is built with OpenTelemetry 1.48.0, which repairs three known weaknesses in sending traces. Compiler, containerd's source and build settings are unchanged.
 - The advisory check asks GitHub's own advisory when the copy in OSV does not say where the affected versions end. A missing or unclear answer still counts as affected, and what is set aside is listed.
+- A backup can be piped straight into a restore on the same computer, whatever the size. Until now each side waited for the other, and both gave up after a minute unless the volume was tiny. Other commands no longer wait for a restore.
+- UDP ports can be published, with `"protocol": "udp"`. They follow the same rules as TCP ports.
+- Security: a TCP port at `0.0.0.0` was also open on every IPv6 address. It is now open over IPv4 only. For IPv6, add an entry with the address `::`.
+
+### 29 December 2026
+
+- Encrypted restore passes its private key through a separate anonymous pipe so that a rejected streaming backup can return without waiting for more input. No change to encryption, validation or isolation.
 
 ### 26 December 2026
 
+- Volume backups can be encrypted. `volume key` makes a key, `volume backup --to` encrypts and `volume restore --key` opens. The file is an ordinary age file.
+- A backup with something added after its end is now always refused.
 - `internet` in a container's description lets it reach the internet over IPv4. This computer, private networks and cloud data services stay out of reach.
 - Containers no longer pass packets on between networks, whatever this computer's setting is.
 - The live test names what changed in Docker when that check fails.

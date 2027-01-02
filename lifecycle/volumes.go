@@ -190,7 +190,7 @@ func (c *Client) BackupVolume(ctx context.Context, name string, w io.Writer) (vo
 }
 
 // RestoreVolume makes a new volume from a backup. It never changes a volume
-// that is there.
-func (c *Client) RestoreVolume(ctx context.Context, name string, r io.Reader) (volume.Summary, error) {
-	return c.volumes.Restore(ctx, name, r)
+// that is there. private is the text of the key for an encrypted backup.
+func (c *Client) RestoreVolume(ctx context.Context, name string, r io.Reader, private []byte) (volume.Summary, error) {
+	return c.volumes.Restore(ctx, name, r, private)
 }

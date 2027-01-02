@@ -51,11 +51,11 @@ var book = &known{names: map[string]string{}}
 
 func listenAny(t *testing.T) *net.TCPListener {
 	t.Helper()
-	l, err := Listen(netip.AddrPortFrom(here, 0))
+	l, err := Listen(netip.AddrPortFrom(here, 0), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return l
+	return l.(*net.TCPListener)
 }
 
 // echo stands in for a container: it answers only once the caller has said
@@ -131,7 +131,7 @@ func TestConnectionsArePassedOnUntilTheContainerEnds(t *testing.T) {
 	socket, p := engine(t), process(t)
 	a, b := listenAny(t), listenAny(t)
 	one, two := a.Addr().String(), b.Addr().String()
-	if err := Publish(t.Context(), socket, "web", p.Process.Pid, at, []*net.TCPListener{a, b}, []uint16{echo(t), echo(t)}); err != nil {
+	if err := Publish(t.Context(), socket, "web", p.Process.Pid, at, []Socket{a, b}, []uint16{echo(t), echo(t)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := book.get("web"); got != "10.88.0.2/24" {
@@ -172,7 +172,7 @@ func TestConnectionsArePassedOnUntilTheContainerEnds(t *testing.T) {
 	if _, err := open.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("an open connection outlived the container: %v", err)
 	}
-	if l, err := Listen(netip.MustParseAddrPort(one)); err != nil {
+	if l, err := Listen(netip.MustParseAddrPort(one), false); err != nil {
 		t.Fatalf("the port cannot be used again: %v", err)
 	} else {
 		l.Close()
@@ -185,7 +185,7 @@ func TestNothingBehindThePort(t *testing.T) {
 	port := gone.Addr().(*net.TCPAddr).AddrPort().Port()
 	gone.Close()
 	addr := l.Addr().String()
-	if err := Publish(t.Context(), socket, "web", p.Process.Pid, at, []*net.TCPListener{l}, []uint16{port}); err != nil {
+	if err := Publish(t.Context(), socket, "web", p.Process.Pid, at, []Socket{l}, []uint16{port}); err != nil {
 		t.Fatal(err)
 	}
 	l.Close()
@@ -197,11 +197,11 @@ func TestNothingBehindThePort(t *testing.T) {
 func TestATakenPortIsNamed(t *testing.T) {
 	l := listenAny(t)
 	defer l.Close()
-	_, err := Listen(l.Addr().(*net.TCPAddr).AddrPort())
+	_, err := Listen(l.Addr().(*net.TCPAddr).AddrPort(), false)
 	if err == nil || !strings.Contains(err.Error(), "already in use") {
 		t.Fatalf("%v", err)
 	}
-	if _, err := Listen(netip.MustParseAddrPort("192.0.2.1:8080")); err == nil || !strings.Contains(err.Error(), "not an address of this computer") {
+	if _, err := Listen(netip.MustParseAddrPort("192.0.2.1:8080"), false); err == nil || !strings.Contains(err.Error(), "not an address of this computer") {
 		t.Fatalf("%v", err)
 	}
 }
@@ -210,7 +210,7 @@ func TestBadRequests(t *testing.T) {
 	socket, p := engine(t), process(t)
 	l := listenAny(t)
 	defer l.Close()
-	ls := []*net.TCPListener{l}
+	ls := []Socket{l}
 	for what, err := range map[string]error{
 		"a refused name":   Publish(t.Context(), socket, "refuse", p.Process.Pid, at, ls, []uint16{1}),
 		"no name":          Publish(t.Context(), socket, "", p.Process.Pid, at, ls, []uint16{1}),

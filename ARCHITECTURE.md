@@ -1,6 +1,6 @@
 # Architecture
 
-Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.10. Last edited: 2027-01-02T17:59:20Z.
 
 ## Layers
 
@@ -40,6 +40,16 @@ A volume is a private folder that holds one folder for the container and a small
 
 A new or restored volume is built under a temporary name and renamed once it is complete and on disk. An interrupted command never leaves half a volume behind.
 
+### Encrypted backups
+
+The encryption is [age](https://age-encryption.org/v1), used as a library and unchanged; nothing about it is our own design. Only its newest kind of key is taken for making backups, which is meant to withstand quantum computers, because a backup may be kept for decades. No other program is started, and age's add-on programs are not supported.
+
+A backup is encrypted for a public key, so the computer that makes backups cannot open older ones. That computer must still be able to check the finished file. Each backup is therefore also encrypted for a second key that exists only in the memory of that one command and is gone when it ends.
+
+Commands that change something wait for each other, but a restore does not. Nothing is there until it is whole, and it never replaces anything, so it has nothing to protect. This also lets a backup be piped straight into a restore on the same computer: the backup cannot end before the restore has read it. An unfinished volume is marked as being worked on for as long as its command runs, so that other commands only clean up what was really left behind.
+
+A restore decrypts in the same closed-off step that writes the volume. age proves only at the very end that nothing was cut off or added, so the step reads to the end, and the volume gets its name after that. The key reaches the step through a separate anonymous pipe, never in arguments, an environment variable or a file. The backup stays on standard input, so a refused backup from a pipe does not wait for the sender to finish. An ordinary backup is refused when a key was named: someone could have put it in the place of the encrypted one.
+
 Each container has its own small program that writes its output, `gccontainers-log`. It outlives an engine crash, and it never makes a container wait or fail when the disk is full.
 
 ## Starting again
@@ -71,6 +81,10 @@ Containers find each other by name through a small name server in the engine. It
 Each container gets its own read-only `/etc/hosts` and, on a network, `/etc/resolv.conf`. They are written again at every start.
 
 For a published port, the person's own command opens the listening socket, so a taken port is reported before anything starts. The socket is handed to the engine, which can reach the container and passes connections on. It watches the container's process and closes the port when that ends, whatever ended it. The container sees the engine as the sender, not the original address.
+
+UDP has no connections, so packets from one place are taken for one exchange. Each exchange has a socket of its own towards the container, which is how answers find their way back. It ends after two minutes of silence, the time that [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787) asks for. Anyone can begin one with a single packet and a false address. Therefore a container has at most 1,024 at a time, and beyond that the one silent for longest gives way: a flood can disturb others, but not lock them out. Memory for a packet is only held while it passes through. An answer leaves from the address that the caller used, also when the port is open on every address; otherwise the caller would not recognise it.
+
+An address opens exactly what it names. `0.0.0.0` is every IPv4 address and not, as Go would have it, every IPv6 address too. At home, IPv6 often has no router in between that keeps others out.
 
 ## The internet
 
@@ -107,6 +121,7 @@ GoreeCloud wants its own code, and engines that can be rewritten, in [Codi](http
 | Engine | Answer | Reason |
 | --- | --- | --- |
 | containerd | Yes, later | Storing images and following processes needs nothing that Codi could not have. It would need Codi to speak containerd's protocol first, so that both can run side by side |
+| age, for encrypted backups | Not for now | Encryption is never invented or rewritten here without experts to check it. Its file format is an open standard with several programs, so a backup does not depend on this library |
 | runc | Yes, last | It needs direct system calls and full control over threads before a program starts. A mistake here lets a container escape, so it needs the most evidence |
 | gVisor's network code | Yes, later | It turns packets into connections and needs nothing special, but it is a lot of code that must stand up to hostile input |
 | libseccomp, libpathrs | Yes, with runc | They build system call filters and open paths safely. Neither is cryptography |

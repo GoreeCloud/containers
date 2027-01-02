@@ -1,6 +1,6 @@
 # Third-party components
 
-Internal document revision: rev.7. Last edited: 2027-01-02T17:39:40Z.
+Internal document revision: rev.8. Last edited: 2027-01-02T17:41:02Z.
 
 No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
 
@@ -15,6 +15,8 @@ No third-party source is stored in this repository. Exact versions, commits and 
 | [callscreen](https://github.com/containerd/callscreen) | 0.1.0 | Apache-2.0 | Decides which addresses a download may reach; part of the containerd project |
 | [gVisor](https://github.com/google/gvisor) | 22ccd9e212de, 19 December 2026 | Apache-2.0 | Its network code speaks TCP and UDP with containers that may go out. Only that part is used |
 | [btree](https://github.com/google/btree), [Go exp](https://cs.opensource.google/go/x/exp), [Go time](https://cs.opensource.google/go/x/time) | see `go.mod` | Apache-2.0, BSD-3-Clause | Used by gVisor's network code |
+| [age](https://github.com/FiloSottile/age) | 1.4.0 | BSD-3-Clause | Encrypts and opens volume backups. Its add-on programs, where its only known vulnerability was, are not used |
+| [hpke](https://github.com/FiloSottile/hpke), [Go crypto](https://cs.opensource.google/go/x/crypto) | see `go.mod` | BSD-3-Clause | Used by age |
 | [netlink](https://github.com/vishvananda/netlink) | 1.3.1 | Apache-2.0 | Bridges and links for private networks |
 | [netns](https://github.com/vishvananda/netns) | 0.0.5 | Apache-2.0 | Used by netlink |
 | [Go net](https://cs.opensource.google/go/x/net) | 0.65.0 | BSD-3-Clause | Reads and writes name questions; also used by gRPC |

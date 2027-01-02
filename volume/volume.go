@@ -33,7 +33,8 @@ type Meta struct {
 	Created time.Time `json:"createdAt"`
 }
 
-// Store is one directory of volumes. Callers hold the engine's lock.
+// Store is one directory of volumes. Callers hold the engine's lock, except
+// for Restore.
 type Store struct{ Dir string }
 
 // Data is the directory a container sees.
@@ -81,7 +82,8 @@ func (s Store) Create(name string, uid, gid int) error {
 }
 
 // Restore makes a new volume from a backup. The volume only appears once the
-// whole backup has been read and matches its own checksum.
+// whole backup has been read and matches its own checksum. Several may run at
+// a time, also beside other work.
 func (s Store) Restore(name string, r io.Reader) (Summary, error) {
 	var sum Summary
 	err := s.build(name, func(dir string) (err error) {
@@ -100,10 +102,11 @@ func (s Store) build(name string, fill func(dir string) error) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	tmp, err := os.MkdirTemp(s.Dir, newPrefix)
+	tmp, mine, err := s.begin()
 	if err != nil {
 		return err
 	}
+	defer mine.Close()
 	defer os.RemoveAll(tmp) // gone already if all went well
 	if err := fill(filepath.Join(tmp, dataDir)); err != nil {
 		return err
@@ -120,6 +123,56 @@ func (s Store) build(name string, fill func(dir string) error) error {
 		return err
 	}
 	return Name(tmp, filepath.Join(s.Dir, name))
+}
+
+// begin makes a folder for unfinished work that no other command sweeps away
+// until the returned file is closed, or this program ends.
+func (s Store) begin() (string, *os.File, error) {
+	for range 100 {
+		tmp, err := os.MkdirTemp(s.Dir, newPrefix)
+		if err != nil {
+			return "", nil, err
+		}
+		f, err := claim(tmp)
+		if err == nil {
+			return tmp, f, nil
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errClaimed) {
+			os.Remove(tmp)
+			return "", nil, err
+		}
+		// Somebody swept it in the moment before it was claimed.
+	}
+	return "", nil, errors.New("other commands keep removing unfinished work")
+}
+
+var errClaimed = errors.New("another command is working on it")
+
+// claim marks a folder as being worked on, or returns errClaimed.
+func claim(dir string) (*os.File, error) {
+	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
+		f.Close()
+		return nil, errClaimed
+	} else if err != nil {
+		f.Close()
+		return nil, err
+	}
+	// It may have been removed between the two steps.
+	here, err := os.Lstat(dir)
+	if err == nil {
+		var held os.FileInfo
+		if held, err = f.Stat(); err == nil && !os.SameFile(here, held) {
+			err = os.ErrNotExist
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // Name gives finished work its real name, and never replaces anything.
@@ -149,7 +202,8 @@ func (s Store) Remove(name string) error {
 	return os.RemoveAll(gone)
 }
 
-// sweep finishes what an interrupted command left behind.
+// sweep finishes what an interrupted command left behind. What a running one
+// still works on is claimed, and stays.
 func (s Store) sweep() error {
 	ents, err := os.ReadDir(s.Dir)
 	if err != nil {
@@ -157,7 +211,16 @@ func (s Store) sweep() error {
 	}
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), newPrefix) || strings.HasPrefix(e.Name(), gonePrefix) {
-			if err := os.RemoveAll(filepath.Join(s.Dir, e.Name())); err != nil {
+			dir := filepath.Join(s.Dir, e.Name())
+			f, err := claim(dir)
+			if errors.Is(err, errClaimed) || errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err == nil {
+				defer f.Close()
+			} else if !errors.Is(err, unix.ENOTDIR) && !errors.Is(err, unix.ELOOP) { // nobody works in what is no folder
+				return err
+			}
+			if err := os.RemoveAll(dir); err != nil {
 				return err
 			}
 		}

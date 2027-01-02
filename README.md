@@ -69,6 +69,18 @@ gccontainers volume backup data data.tar
 gccontainers volume restore data-copy data.tar
 ```
 
+If a backup leaves your computer, encrypt it. Make a key once, then name its public half for every backup:
+
+```
+gccontainers volume key data.key
+gccontainers volume backup data data.tar.age --to data.key.pub
+gccontainers volume restore data-copy data.tar.age --key data.key
+```
+
+`data.key` opens the backups. **If you lose it, nobody can read them again, not even you.** Keep a copy somewhere safe, away from the backups. The computer that makes the backups only needs `data.key.pub`.
+
+An encrypted backup is an ordinary [age](https://github.com/FiloSottile/age) file, so you never depend on this program: with age 1.3 or later, `age -d -i data.key data.tar.age | tar -x` opens it too.
+
 To let containers reach each other by name, give them the same network. To use one from your computer, publish a port:
 
 ```json
@@ -76,7 +88,9 @@ To let containers reach each other by name, give them the same network. To use o
 "ports": [{"host": 8080, "container": 80}]
 ```
 
-Only your own computer can use that port. For other computers, add an address on purpose: `"address": "0.0.0.0"`.
+Only your own computer can use that port. For other computers, add an address on purpose: `"address": "0.0.0.0"` for IPv4, `"::"` for IPv6, one entry for each.
+
+A port is for TCP. For UDP, which many games, calls and VPNs use, add `"protocol": "udp"`.
 
 A container cannot reach the internet unless you say so. Even then, your computer and your home network stay out of its reach:
 
@@ -96,8 +110,6 @@ gccontainers engine autostart on
 
 A container that you stop stays stopped until you run it again. For a job that should only be repeated if it fails, use `"on-failure"`.
 
-A backup is not encrypted. To encrypt it on the way out, write it to standard output: `gccontainers volume backup data - | age -r KEY > data.tar.age`.
-
 `gccontainers help` lists everything. To repeat all engine tests and the vulnerability check, run `tests/qualification/qualify.sh all` and `python3 tools/advisories.py .qualification/evidence/packages-*.tsv`. The kit runs in throwaway containers and does not touch containers you already have.
 
 ## Your infrastructure, not ours
@@ -112,4 +124,4 @@ Original source is licensed under [Apache-2.0](LICENSE).
 
 ---
 
-Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.8. Last edited: 2027-01-02T17:46:29Z.

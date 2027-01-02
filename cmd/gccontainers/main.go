@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"filippo.io/age"
 	"github.com/containerd/errdefs"
 	"github.com/containerd/log"
 	"google.golang.org/grpc"
@@ -53,6 +54,8 @@ Development version: do not use it for anything you cannot lose.
   gccontainers volume list
   gccontainers volume backup NAME FILE  save a volume to a new file and check it
   gccontainers volume restore NAME FILE make a new volume from a backup
+  gccontainers volume key FILE          make a key for encrypted backups: FILE
+                                        opens them, FILE.pub only makes them
   gccontainers volume remove NAME       delete a volume and its files, for good
   gccontainers version
 
@@ -62,6 +65,8 @@ standard output when making a backup.
 Options, before or after the command:
   --json              print one JSON value
   --engine-dir DIR    where containerd, its shim and runc are
+  --to FILE.pub       encrypt a volume backup for this public key
+  --key FILE          restore an encrypted backup with this private key
 
 A container with "restart" set to "always" or "on-failure" starts again by
 itself, also when the engine does. One that you stop stays stopped until you
@@ -90,6 +95,8 @@ func misuse(format string, a ...any) error {
 type app struct {
 	json  bool
 	force bool
+	to    string // file with public keys, for a backup
+	key   string // file with the private key, for a restore
 	paths engine.Paths
 	out   io.Writer
 }
@@ -122,6 +129,8 @@ func run(args []string, out io.Writer) error {
 		fs.SetOutput(io.Discard)
 		fs.BoolVar(&a.json, "json", a.json, "")
 		fs.BoolVar(&a.force, "force", a.force, "")
+		fs.StringVar(&a.to, "to", a.to, "")
+		fs.StringVar(&a.key, "key", a.key, "")
 		fs.StringVar(&dir, "engine-dir", dir, "")
 		if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 			words = []string{"help"}
@@ -168,7 +177,7 @@ func run(args []string, out io.Writer) error {
 	want := map[string]int{
 		"engine check": 0, "engine start": 0, "engine status": 0, "engine stop": 0, "engine autostart": 1, "image list": 0, "list": 0, "version": 0,
 		"image pull": 1, "image import": 1, "image remove": 1, "plan": 1, "run": 1, "inspect": 1, "logs": 1, "stop": 1, "remove": 1,
-		"volume list": 0, "volume remove": 1, "volume backup": 2, "volume restore": 2,
+		"volume list": 0, "volume remove": 1, "volume backup": 2, "volume restore": 2, "volume key": 1,
 	}
 	n, ok := want[command]
 	if !ok {
@@ -179,6 +188,12 @@ func run(args []string, out io.Writer) error {
 	}
 	if a.force && command != "engine stop" {
 		return misuse("--force only applies to engine stop")
+	}
+	if a.to != "" && command != "volume backup" {
+		return misuse("--to only applies to volume backup")
+	}
+	if a.key != "" && command != "volume restore" {
+		return misuse("--key only applies to volume restore")
 	}
 	switch command {
 	case "inspect", "logs", "stop", "remove":
@@ -229,6 +244,8 @@ func run(args []string, out io.Writer) error {
 		return a.backup(ctx, rest[0], rest[1])
 	case "volume restore":
 		return a.restore(ctx, rest[0], rest[1])
+	case "volume key":
+		return a.newKey(rest[0])
 	}
 	return a.with(func(c *lifecycle.Client) error {
 		switch command {
@@ -660,17 +677,43 @@ func (a app) logs(name string) error {
 // backup writes to a name that only becomes the real one when the finished
 // file has been read back and matches its own checksum.
 func (a app) backup(ctx context.Context, name, path string) error {
+	var to []age.Recipient
+	if a.to != "" {
+		err := withFile(a.to, func(f *os.File) (err error) {
+			to, err = volume.ReadPublic(f)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	open := func(r io.Reader) (io.Reader, error) { return volume.Open(r, nil) }
+	write := func(w io.Writer) (sum volume.Summary, err error) {
+		err = a.locked(ctx, func(c *lifecycle.Client) error {
+			if to == nil {
+				sum, err = c.BackupVolume(ctx, name, w)
+				return err
+			}
+			var sealed io.WriteCloser
+			if sealed, open, err = volume.Seal(w, to); err != nil {
+				return err
+			}
+			if sum, err = c.BackupVolume(ctx, name, sealed); err != nil {
+				return err
+			}
+			return sealed.Close()
+		})
+		return sum, err
+	}
 	if path == "-" {
 		if a.json {
 			return misuse("the backup itself goes to standard output, so --json does not apply")
 		}
-		return a.locked(ctx, func(c *lifecycle.Client) error {
-			sum, err := c.BackupVolume(ctx, name, a.out)
-			if err == nil {
-				fmt.Fprint(os.Stderr, described(sum))
-			}
-			return err
-		})
+		sum, err := write(a.out)
+		if err == nil {
+			fmt.Fprint(os.Stderr, described(sum, to != nil))
+		}
+		return err
 	}
 	if _, err := os.Lstat(path); err == nil {
 		return fmt.Errorf("%s already exists; a backup never replaces a file", path)
@@ -683,11 +726,7 @@ func (a app) backup(ctx context.Context, name, path string) error {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	var sum volume.Summary
-	err = a.locked(ctx, func(c *lifecycle.Client) (err error) {
-		sum, err = c.BackupVolume(ctx, name, f)
-		return err
-	})
+	sum, err := write(f)
 	if err != nil {
 		return err
 	}
@@ -697,7 +736,11 @@ func (a app) backup(ctx context.Context, name, path string) error {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	back, err := volume.Check(f)
+	var back volume.Summary
+	in, err := open(f)
+	if err == nil {
+		back, err = volume.Check(in)
+	}
 	if err == nil && back.SHA256 != sum.SHA256 {
 		err = errors.New("its checksum changed")
 	}
@@ -707,11 +750,19 @@ func (a app) backup(ctx context.Context, name, path string) error {
 	if err := volume.Name(f.Name(), path); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	return a.show(nil, sum, func() string { return path + "  " + described(sum) })
+	return a.show(nil, outcome{sum, to != nil}, func() string { return path + "  " + described(sum, to != nil) })
 }
 
-func described(s volume.Summary) string {
+type outcome struct {
+	volume.Summary
+	Encrypted bool `json:"encrypted"`
+}
+
+func described(s volume.Summary, encrypted bool) string {
 	t := fmt.Sprintf("%d entries, %d bytes, sha256:%s\n", s.Entries, s.Bytes, s.SHA256)
+	if encrypted {
+		t = "encrypted, " + t
+	}
 	if s.Skipped > 0 {
 		t += fmt.Sprintf("note: %d sockets, pipes or devices hold no data and were left out\n", s.Skipped)
 	}
@@ -721,7 +772,71 @@ func described(s volume.Summary) string {
 	return t
 }
 
+// newKey writes the private key first, and neither file ever replaces one:
+// that could make older backups unreadable for good.
+func (a app) newKey(path string) error {
+	k, err := volume.NewKey()
+	if err != nil {
+		return err
+	}
+	public := path + ".pub"
+	if _, err := os.Lstat(public); err == nil {
+		return fmt.Errorf("%s already exists; a key never replaces a file", public)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := writeNew(path, k.Private, 0o600); err != nil {
+		return err
+	}
+	if err := writeNew(public, k.Public, 0o644); err != nil {
+		return errors.Join(err, os.Remove(path)) // made a moment ago and never used
+	}
+	return a.show(nil, map[string]string{"private": path, "public": public}, func() string {
+		return path + "  opens your backups. Without it nobody can read them, not even you: keep a copy somewhere safe, away from the backups\n" +
+			public + "  makes them. It is not secret\n"
+	})
+}
+
+func writeNew(path string, b []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s already exists; a key never replaces a file", path)
+	} else if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		os.Remove(path)
+	}
+	return err
+}
+
+func withFile(path string, do func(*os.File) error) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := do(f); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
 func (a app) restore(ctx context.Context, name, path string) error {
+	var private []byte
+	if a.key != "" {
+		err := withFile(a.key, func(f *os.File) (err error) {
+			if i, err := f.Stat(); err == nil && i.Mode().IsRegular() && i.Mode()&0o077 != 0 {
+				fmt.Fprintf(os.Stderr, "note: others on this computer may be able to read %s; to stop that, run: chmod 600 %s\n", a.key, a.key)
+			}
+			private, err = volume.ReadPrivate(f)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
 	in := os.Stdin
 	if path != "-" {
 		f, err := os.Open(path)
@@ -731,12 +846,15 @@ func (a app) restore(ctx context.Context, name, path string) error {
 		defer f.Close()
 		in = f
 	}
-	return a.locked(ctx, func(c *lifecycle.Client) error {
-		sum, err := c.RestoreVolume(ctx, name, in)
+	// Not locked: nothing is there until it is whole, and it never replaces
+	// anything. A backup that is piped into this command holds the lock until
+	// its last byte has been read here, so waiting for it would never end.
+	return a.with(func(c *lifecycle.Client) error {
+		sum, err := c.RestoreVolume(ctx, name, in, private)
 		if err != nil {
 			return fmt.Errorf("nothing was restored: %w", err)
 		}
-		return a.show(nil, sum, func() string { return "volume " + name + " restored: " + described(sum) })
+		return a.show(nil, outcome{sum, private != nil}, func() string { return "volume " + name + " restored: " + described(sum, private != nil) })
 	})
 }
 

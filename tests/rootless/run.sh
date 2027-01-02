@@ -129,6 +129,29 @@ ok "damaged and unfinished backups are refused" 'for f in hurt short; do [ "$(co
 ok "a restored volume works in a new container" '"$g" volume restore again "$top/data.tar" && "$g" run "$(file second "{\"args\":[\"keep\",\"/data\"],\"volumes\":[{\"name\":\"again\",\"path\":\"/data\"}]}")" && [ "$(said second)" = xxxx ]'
 "$g" stop second >/dev/null
 ok "the restored files are the same" '"$g" volume backup again "$top/again.tar" && "$g" volume backup data - >"$top/pipe.tar" && [ "$(tar -xOf "$top/pipe.tar" data/private/file)" = "only mine" ] && diff <(tar --full-time -tvf "$top/data.tar" | grep "private\|closed\|link") <(tar --full-time -tvf "$top/again.tar" | grep "private\|closed\|link")'
+# Encrypted backups.
+ok "a key for encrypted backups is made once and is private" '"$g" volume key "$top/key" && [ "$(stat -c %a "$top/key")" = 600 ] && ! grep -q SECRET "$top/key.pub" && [ "$(code "$g" volume key "$top/key")" = 1 ] && grep -q "already exists" "$top/err" && "$g" volume key "$top/other" >/dev/null'
+ok "an encrypted backup is made with only the public key" 'mv "$top/key" "$top/away" && "$g" volume backup data "$top/data.age" --to "$top/key.pub" --json | jq -e .encrypted && mv "$top/away" "$top/key" && [ "$(stat -c %a "$top/data.age")" = 600 ] && [ -z "$(ls -A "$top" | grep unfinished)" ]'
+ok "nothing in it can be read" 'head -1 "$top/data.age" | grep -qx "age-encryption.org/v1" && ! grep -aqE "only mine|private/file|goreecloud" "$top/data.age"'
+head -c -1 "$top/data.age" >"$top/cut.age"; { cat "$top/data.age"; echo; } >"$top/more.age"
+{ head -c -200 "$top/data.age"; head -c 1 /dev/zero; tail -c 199 "$top/data.age"; } >"$top/changed.age"
+files() { tar --full-time -tvf "$top/$1.tar" | grep -v goreecloud-volume; } # all but the two records about the backup
+before=$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")
+refuse() { local says=$1; shift; [ "$(code "$g" volume restore other "$@")" = 1 ] && grep -q "$says" "$top/err" && ! grep -q SECRET "$top/err" && [ "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" = "$before" ]; }
+ok "another key, no key or the public key opens nothing" 'refuse "does not open" "$top/data.age" --key "$top/other" && refuse "is encrypted" "$top/data.age" && refuse "cannot open" "$top/data.age" --key "$top/key.pub"'
+ok "a damaged encrypted backup changes nothing" 'for f in cut more changed; do refuse "nothing was restored: the backup is damaged" "$top/$f.age" --key "$top/key" || exit 1; done'
+ok "an ordinary backup in its place is noticed" 'refuse "is not encrypted" "$top/data.tar" --key "$top/key"'
+ok "a refused backup does not wait for more input" 'mkfifo "$top/slow" && { { cat "$top/data.age"; sleep 20; } >"$top/slow" & } && at=$SECONDS && refuse "does not open" - --key "$top/other" <"$top/slow" && [ $((SECONDS - at)) -lt 10 ]'
+ok "an ordinary stream with a key is refused without waiting" 'mkfifo "$top/slow-plain" && { { cat "$top/data.tar"; sleep 20; } >"$top/slow-plain" & } && at=$SECONDS && refuse "is not encrypted" - --key "$top/key" <"$top/slow-plain" && [ $((SECONDS - at)) -lt 10 ]'
+ok "an encrypted backup restores the same files" '"$g" volume restore sealed "$top/data.age" --key "$top/key" && "$g" volume backup sealed "$top/sealed.tar" && [ -n "$(files data)" ] && [ "$(files data)" = "$(files sealed)" ] && [ "$(tar -xOf "$top/sealed.tar" data/private/file)" = "only mine" ]'
+ok "it also works through a pipe" '"$g" volume backup data - --to "$top/key.pub" | "$g" volume restore piped - --key "$top/key" && [ "$("$g" volume list --json | jq length)" = 4 ]'
+# More than a pipe holds, so neither side can finish before the other. Whichever
+# command comes first, both have to get through.
+unshare --map-auto --map-root-user --user sh -c 'head -c 3000000 /dev/urandom >"$1"' - "$XDG_DATA_HOME/gccontainers/volumes/sealed/data/big"
+ok "a large volume is copied through a pipe, whichever side starts first" '"$g" volume backup sealed - | { sleep 1; "$g" volume restore late -; } && { sleep 1; "$g" volume backup sealed - --to "$top/key.pub"; } | "$g" volume restore early - --key "$top/key" && for v in sealed late early; do "$g" volume backup $v "$top/big-$v.tar" >/dev/null && tar -xOf "$top/big-$v.tar" data/big | sha256sum; done | uniq -c | grep -q "^ *3 "'
+ok "a container can start while a restore waits for more" 'mkfifo "$top/wait" && { exec 7<>"$top/wait"; "$g" volume restore waiting - <"$top/wait" >/dev/null 2>&1 & at=$SECONDS; sleep 1; "$g" run "$(file quick "{\"args\":[\"finish\"]}")" && [ $((SECONDS - at)) -lt 15 ] && kill $! && "$g" remove quick; }'
+ok "an interrupted restore leaves nothing behind" 'waitfor "! pgrep -u \"$(id -u)\" -f \"volume restore waiting\"" && for v in sealed piped late early; do "$g" volume remove $v || exit 1; done && [ "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" = "$before" ]'
+
 ok "a read-only volume cannot be changed" '"$g" run "$(file reader "{\"args\":[\"keep\",\"/data\"],\"volumes\":[{\"name\":\"data\",\"path\":\"/data\",\"readOnly\":true}]}")" && [ "$(said reader)" = denied ]'
 "$g" stop reader >/dev/null; for c in keep second reader; do "$g" remove $c >/dev/null; done
 ok "removing a volume deletes files of every user, and again is harmless" '[ "$("$g" volume remove data --json | jq .changed)" = true ] && [ "$("$g" volume remove data --json | jq .changed)" = false ] && "$g" volume remove again && [ -z "$(ls -A "$XDG_DATA_HOME/gccontainers/volumes")" ]'
@@ -166,6 +189,31 @@ ok "the internet cannot be reached" 'closed $A "the internet" 1.1.1.1:443 && clo
 ok "a stopped container lets go of its port and name" '"$g" stop web && waitfor "[ -z \"\$(ask $A who)\" ]" && waitfor "[ \"\$(ask $B \"find web\")\" = unknown ]"'
 ok "started again, it is reached at once on the same address and port" 'for i in 1 2 3 4; do "$g" stop web >/dev/null; "$g" run "$top/web.json" >/dev/null; [ "$(ask $A who)" = web ] && [ "$(ask $B "dial web:8080")" = reached ] && [ "$(get web address)" = "$W/24" ] || exit 1; done'
 "$top/bin/ctr" -a "$sock" -n gccontainers tasks kill -s SIGKILL stranger; ok "a container that dies lets go of its port too" 'waitfor "[ -z \"\$(ask $C who)\" ]" && waitfor "[ \"\$(get stranger state)\" = stopped ]"'
+
+# UDP ports. The caller only hears answers from the address that it asked.
+udp() { python3 -c 'import socket,sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(float(sys.argv[4])); s.connect((sys.argv[1], int(sys.argv[2])))
+body = sys.argv[3].encode() if sys.argv[3] != "-" else sys.stdin.buffer.read()
+try: s.send(body); sys.stdout.buffer.write(s.recv(65536))
+except OSError: sys.exit(1)' "${3:-127.0.0.1}" "$1" "$2" "${4:-3}"; }
+ufree() { python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
+both() { file "$1" "{\"args\":[\"serve\"],\"network\":\"shop\",\"ports\":[{\"host\":$2,\"container\":8080,\"protocol\":\"udp\"},{\"host\":$2,\"container\":8080}$3]}"; }
+U=$(ufree); V=$(ufree)
+"$g" plan "$(both radio "$U" ",{\"address\":\"0.0.0.0\",\"host\":$V,\"container\":8080,\"protocol\":\"udp\"}")"
+ok "a plan names UDP ports, and those that others can use" 'grep -q "127.0.0.1:$U/udp to port 8080" <("$g" plan "$top/radio.json") && grep -q "port $V/udp at 0.0.0.0 can be used from other computers" <("$g" plan "$top/radio.json")'
+ok "a UDP port answers, and TCP on the same number too" '"$g" run "$top/radio.json" && [ "$(udp $U who)" = radio ] && [ "$(ask $U who)" = radio ] && [ "$(get radio "ports[0].protocol")" = udp ] && [ "$(get radio "ports[1].protocol")" = null ]'
+ok "the largest packet arrives unchanged both ways" 'head -c 65507 /dev/urandom >"$top/packet" && udp $U - <"$top/packet" | cmp - "$top/packet"'
+ok "a UDP port is only open on this computer unless asked otherwise" '[ -n "$lan" ] && ! udp $U who "$lan" 1 && [ "$(udp $V who "$lan")" = radio ]'
+ok "the answer comes from the address that was asked" '[ "$(udp $V who 127.0.0.2)" = radio ] && [ "$(udp $V who 127.0.0.1)" = radio ]'
+ok "the container sees the engine, not the caller" '[[ "$(udp $U from)" = "${W%.*}.1:"* ]]'
+ok "a UDP port that is taken is named before anything starts" '[ "$(code "$g" run "$(both other "$U" "")")" = 3 ] && grep -q "127.0.0.1:$U/udp is already in use" "$top/out" && [ "$(code "$g" inspect other)" = 1 ]'
+ok "many callers at a time all get their own answer" 'python3 -c "
+import socket
+s = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(300)]
+for i, c in enumerate(s): c.settimeout(5); c.connect((\"127.0.0.1\", $U)); c.send(b\"caller %d\" % i)
+assert all(c.recv(99) == b\"caller %d\" % i for i, c in enumerate(s))"'
+ok "a stopped container lets go of its UDP port" '"$g" stop radio >/dev/null && waitfor "! udp $U who 127.0.0.1 0.3" && waitfor "python3 -c \"import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).bind((\\\"127.0.0.1\\\", $U))\" 2>/dev/null"'
+ok "started again, its UDP port answers at once" '"$g" run "$top/radio.json" >/dev/null && [ "$(udp $U who)" = radio ] && "$g" stop radio >/dev/null && "$g" remove radio'
 
 # Downloads. This part needs the internet: a small image whose programs use
 # another C library than ours, and one from a registry that passes on to a third.

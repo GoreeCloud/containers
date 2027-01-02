@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -26,7 +25,7 @@ func planPorts(p Plan, bad func(string, string)) {
 	if !p.Runnable() || p.Action == "nothing; it is already running" {
 		return
 	}
-	var open []*net.TCPListener
+	var open []forward.Socket
 	defer func() { closeAll(open) }()
 	for i, x := range p.Workload.Ports {
 		l, err := listenOne(x)
@@ -38,16 +37,24 @@ func planPorts(p Plan, bad func(string, string)) {
 	}
 }
 
-func listenOne(p workload.Port) (*net.TCPListener, error) {
+// suffix is how images and people mark a UDP port.
+func suffix(p workload.Port) string {
+	if p.UDP() {
+		return "/udp"
+	}
+	return ""
+}
+
+func listenOne(p workload.Port) (forward.Socket, error) {
 	a, err := netip.ParseAddr(p.Address)
 	if err != nil {
 		return nil, err
 	}
-	return forward.Listen(netip.AddrPortFrom(a, p.Host))
+	return forward.Listen(netip.AddrPortFrom(a, p.Host), p.UDP())
 }
 
-func listen(ports []workload.Port) ([]*net.TCPListener, error) {
-	var open []*net.TCPListener
+func listen(ports []workload.Port) ([]forward.Socket, error) {
+	var open []forward.Socket
 	for _, p := range ports {
 		l, err := listenOne(p)
 		if err != nil {
@@ -58,7 +65,7 @@ func listen(ports []workload.Port) ([]*net.TCPListener, error) {
 	return open, nil
 }
 
-func closeAll(open []*net.TCPListener) {
+func closeAll(open []forward.Socket) {
 	for _, l := range open {
 		l.Close()
 	}
@@ -162,7 +169,7 @@ func (c *Client) writeEtc(ctx context.Context, x containerd.Container) error {
 
 // publish makes a container known on its network and hands its open ports to
 // the engine, both for as long as t runs.
-func (c *Client) publish(ctx context.Context, x containerd.Container, t containerd.Task, ports []workload.Port, open []*net.TCPListener) error {
+func (c *Client) publish(ctx context.Context, x containerd.Container, t containerd.Task, ports []workload.Port, open []forward.Socket) error {
 	l, err := x.Labels(ctx)
 	if err != nil {
 		return err
