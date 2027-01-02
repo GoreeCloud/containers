@@ -184,6 +184,31 @@ ok "a stopped container lets go of its port and name" '"$g" stop web && waitfor 
 ok "started again, it is reached at once on the same address and port" 'for i in 1 2 3 4; do "$g" stop web >/dev/null; "$g" run "$top/web.json" >/dev/null; [ "$(ask $A who)" = web ] && [ "$(ask $B "dial web:8080")" = reached ] && [ "$(get web address)" = "$W/24" ] || exit 1; done'
 "$top/bin/ctr" -a "$sock" -n gccontainers tasks kill -s SIGKILL stranger; ok "a container that dies lets go of its port too" 'waitfor "[ -z \"\$(ask $C who)\" ]" && waitfor "[ \"\$(get stranger state)\" = stopped ]"'
 
+# UDP ports. The caller only hears answers from the address that it asked.
+udp() { python3 -c 'import socket,sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(float(sys.argv[4])); s.connect((sys.argv[1], int(sys.argv[2])))
+body = sys.argv[3].encode() if sys.argv[3] != "-" else sys.stdin.buffer.read()
+try: s.send(body); sys.stdout.buffer.write(s.recv(65536))
+except OSError: sys.exit(1)' "${3:-127.0.0.1}" "$1" "$2" "${4:-3}"; }
+ufree() { python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
+both() { file "$1" "{\"args\":[\"serve\"],\"network\":\"shop\",\"ports\":[{\"host\":$2,\"container\":8080,\"protocol\":\"udp\"},{\"host\":$2,\"container\":8080}$3]}"; }
+U=$(ufree); V=$(ufree)
+"$g" plan "$(both radio "$U" ",{\"address\":\"0.0.0.0\",\"host\":$V,\"container\":8080,\"protocol\":\"udp\"}")"
+ok "a plan names UDP ports, and those that others can use" 'grep -q "127.0.0.1:$U/udp to port 8080" <("$g" plan "$top/radio.json") && grep -q "port $V/udp at 0.0.0.0 can be used from other computers" <("$g" plan "$top/radio.json")'
+ok "a UDP port answers, and TCP on the same number too" '"$g" run "$top/radio.json" && [ "$(udp $U who)" = radio ] && [ "$(ask $U who)" = radio ] && [ "$(get radio "ports[0].protocol")" = udp ] && [ "$(get radio "ports[1].protocol")" = null ]'
+ok "the largest packet arrives unchanged both ways" 'head -c 65507 /dev/urandom >"$top/packet" && udp $U - <"$top/packet" | cmp - "$top/packet"'
+ok "a UDP port is only open on this computer unless asked otherwise" '[ -n "$lan" ] && ! udp $U who "$lan" 1 && [ "$(udp $V who "$lan")" = radio ]'
+ok "the answer comes from the address that was asked" '[ "$(udp $V who 127.0.0.2)" = radio ] && [ "$(udp $V who 127.0.0.1)" = radio ]'
+ok "the container sees the engine, not the caller" '[[ "$(udp $U from)" = "${W%.*}.1:"* ]]'
+ok "a UDP port that is taken is named before anything starts" '[ "$(code "$g" run "$(both other "$U" "")")" = 3 ] && grep -q "127.0.0.1:$U/udp is already in use" "$top/out" && [ "$(code "$g" inspect other)" = 1 ]'
+ok "many callers at a time all get their own answer" 'python3 -c "
+import socket
+s = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(300)]
+for i, c in enumerate(s): c.settimeout(5); c.connect((\"127.0.0.1\", $U)); c.send(b\"caller %d\" % i)
+assert all(c.recv(99) == b\"caller %d\" % i for i, c in enumerate(s))"'
+ok "a stopped container lets go of its UDP port" '"$g" stop radio >/dev/null && waitfor "! udp $U who 127.0.0.1 0.3" && waitfor "python3 -c \"import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).bind((\\\"127.0.0.1\\\", $U))\" 2>/dev/null"'
+ok "started again, its UDP port answers at once" '"$g" run "$top/radio.json" >/dev/null && [ "$(udp $U who)" = radio ] && "$g" stop radio >/dev/null && "$g" remove radio'
+
 # Downloads. This part needs the internet: a small image whose programs use
 # another C library than ours, and one from a registry that passes on to a third.
 alpine=docker.io/library/alpine:3@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e

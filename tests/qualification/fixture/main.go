@@ -74,6 +74,27 @@ func serve(l net.Listener) {
 	}
 }
 
+// packets answers over UDP: "who" with the name of this container, "from" with
+// the place that the packet came from, and everything else with itself.
+func packets(c net.PacketConn) {
+	b := make([]byte, 64<<10)
+	for {
+		n, from, err := c.ReadFrom(b)
+		if err != nil {
+			return
+		}
+		switch string(b[:n]) {
+		case "who":
+			name, _ := os.Hostname()
+			c.WriteTo([]byte(name), from)
+		case "from":
+			c.WriteTo([]byte(from.String()), from)
+		default:
+			c.WriteTo(b[:n], from)
+		}
+	}
+}
+
 func main() {
 	mode := ""
 	if len(os.Args) > 1 {
@@ -172,7 +193,12 @@ func main() {
 		if err != nil {
 			os.Exit(8)
 		}
+		u, err := net.ListenPacket("udp4", ":8080")
+		if err != nil {
+			os.Exit(8)
+		}
 		go serve(l)
+		go packets(u)
 	}
 	stop := make(chan os.Signal, 1)
 	if mode == "stubborn" {

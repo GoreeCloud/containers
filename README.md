@@ -88,7 +88,9 @@ To let containers reach each other by name, give them the same network. To use o
 "ports": [{"host": 8080, "container": 80}]
 ```
 
-Only your own computer can use that port. For other computers, add an address on purpose: `"address": "0.0.0.0"`.
+Only your own computer can use that port. For other computers, add an address on purpose: `"address": "0.0.0.0"` for IPv4, `"::"` for IPv6, one entry for each.
+
+A port is for TCP. For UDP, which many games, calls and VPNs use, add `"protocol": "udp"`.
 
 A container cannot reach the internet unless you say so. Even then, your computer and your home network stay out of its reach:
 
@@ -122,4 +124,4 @@ Original source is licensed under [Apache-2.0](LICENSE).
 
 ---
 
-Internal document revision: rev.7. Last edited: 2026-12-26T12:02:54Z.
+Internal document revision: rev.8. Last edited: 2027-01-02T17:46:29Z.

@@ -66,16 +66,29 @@ type Workload struct {
 // Networked reports whether the container joins a private network.
 func (w Workload) Networked() bool { return w.Network != "" && w.Network != "none" }
 
-// Port makes one TCP port of the container reachable at an address of this
+// Port makes one port of the container reachable at an address of this
 // computer.
 type Port struct {
+	// Protocol is empty for TCP, as it was before there was a choice.
+	Protocol  string `json:"protocol,omitempty"`
 	Address   string `json:"address"`
 	Host      uint16 `json:"host"`
 	Container uint16 `json:"container"`
 }
 
 func (p Port) String() string {
-	return fmt.Sprintf("%s to port %d", net.JoinHostPort(p.Address, strconv.Itoa(int(p.Host))), p.Container)
+	return fmt.Sprintf("%s to port %d", p.outside(), p.Container)
+}
+
+// UDP reports whether it is for UDP and not for TCP.
+func (p Port) UDP() bool { return p.Protocol == "udp" }
+
+func (p Port) outside() string {
+	s := net.JoinHostPort(p.Address, strconv.Itoa(int(p.Host)))
+	if p.UDP() {
+		s += "/udp"
+	}
+	return s
 }
 
 // Local reports whether only this computer can use it.
@@ -429,9 +442,7 @@ func ports(raw []json.RawMessage, bad func(field, format string, a ...any)) []Po
 		}
 		for k := range parts {
 			switch k {
-			case "address", "host", "container":
-			case "protocol":
-				bad(field+"."+k, "only TCP is available, so leave this out")
+			case "address", "host", "container", "protocol":
 			default:
 				bad(field+"."+k, "unknown setting")
 			}
@@ -440,6 +451,15 @@ func ports(raw []json.RawMessage, bad func(field, format string, a ...any)) []Po
 		if err := json.Unmarshal(r, &p); err != nil {
 			bad(field, "%v", friendly(err))
 			continue
+		}
+		switch p.Protocol {
+		case "tcp":
+			p.Protocol = ""
+		case "udp":
+		default:
+			if _, given := parts["protocol"]; given {
+				bad(field+".protocol", `must be "tcp" or "udp"`)
+			}
 		}
 		if p.Host == 0 {
 			bad(field+".host", "must be a port from 1 to 65535 on this computer")
@@ -451,8 +471,8 @@ func ports(raw []json.RawMessage, bad func(field, format string, a ...any)) []Po
 			bad(field+".address", "must be an address of this computer, such as 127.0.0.1")
 		}
 		for _, o := range out {
-			if o.Host == p.Host && o.Address == p.Address {
-				bad(field+".host", "%s is used twice", net.JoinHostPort(p.Address, strconv.Itoa(int(p.Host))))
+			if o.Host == p.Host && o.Address == p.Address && o.Protocol == p.Protocol {
+				bad(field+".host", "%s is used twice", p.outside())
 			}
 		}
 		out = append(out, p)

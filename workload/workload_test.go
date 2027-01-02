@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -171,6 +172,36 @@ func TestVolumes(t *testing.T) {
 	}
 }
 
+func TestProtocols(t *testing.T) {
+	read := func(ports string) Workload {
+		t.Helper()
+		w, p, err := Read(strings.NewReader(minimal + `,"network":"web","ports":` + ports + `}`))
+		if err != nil || len(p) != 0 {
+			t.Fatal(p, err)
+		}
+		return w
+	}
+	w := read(`[{"host":53,"container":5353,"protocol":"udp"},{"host":53,"container":5353,"protocol":"tcp"}]`)
+	if !w.Ports[0].UDP() || w.Ports[1].UDP() {
+		t.Fatalf("%+v", w.Ports)
+	}
+	if a, b := w.Ports[0].String(), w.Ports[1].String(); a != "127.0.0.1:53/udp to port 5353" || b != "127.0.0.1:53 to port 5353" {
+		t.Fatal(a, b)
+	}
+	// Saying what was always meant does not make it another container.
+	plain, said := read(`[{"host":80,"container":80}]`), read(`[{"host":80,"container":80,"protocol":"tcp"}]`)
+	if plain.Digest("x") != said.Digest("x") {
+		t.Error("naming TCP changes the container")
+	}
+	if b, _ := json.Marshal(plain.Ports); string(b) != `[{"address":"127.0.0.1","host":80,"container":80}]` {
+		t.Errorf("containers made earlier would count as changed: %s", b)
+	}
+	_, p, _ := Read(strings.NewReader(minimal + `,"network":"web","ports":[{"host":53,"container":1,"protocol":"udp"},{"host":53,"container":2,"protocol":"udp"}]}`))
+	if len(p) != 1 || !strings.Contains(p[0].Reason, "127.0.0.1:53/udp is used twice") {
+		t.Error(p)
+	}
+}
+
 func TestNetworksAndPorts(t *testing.T) {
 	read := func(rest string) (Workload, string) {
 		t.Helper()
@@ -203,7 +234,10 @@ func TestNetworksAndPorts(t *testing.T) {
 		net + `[{"container":80}]`:                                          `ports[0].host: must be a port`,
 		net + `[{"host":70000,"container":80}]`:                             `ports[0]: `,
 		net + `[{"host":-1,"container":80}]`:                                `ports[0]: `,
-		net + `[{"host":53,"container":53,"protocol":"udp"}]`:               `ports[0].protocol: only TCP`,
+		net + `[{"host":53,"container":53,"protocol":"sctp"}]`:              `ports[0].protocol: must be "tcp" or "udp"`,
+		net + `[{"host":53,"container":53,"protocol":"UDP"}]`:               `ports[0].protocol: must be "tcp" or "udp"`,
+		net + `[{"host":53,"container":53,"protocol":""}]`:                  `ports[0].protocol: must be "tcp" or "udp"`,
+		net + `[{"host":53,"container":53,"protocol":17}]`:                  `ports[0]: `,
 		net + `[{"host":80,"container":80,"address":""}]`:                   `ports[0].address: must be an address`,
 		net + `[{"host":80,"container":80,"address":"localhost"}]`:          `ports[0].address: must be an address`,
 		net + `[{"host":80,"container":80,"address":"::ffff:1.2.3.4"}]`:     `ports[0].address: must be an address`,

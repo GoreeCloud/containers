@@ -1,12 +1,12 @@
 # Planned features
 
-Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.7. Last edited: 2027-01-02T17:46:29Z.
 
 None of this works yet. Order follows the [roadmap](ROADMAP.md).
 
 | Feature | Needed before it counts as done |
 | --- | --- |
-| UDP ports, IPv6, a list of allowed places | Works without root; containers reach only what they should |
+| IPv6 for containers, a list of allowed places | Works without root; containers reach only what they should |
 | Volume size limits, backups while running, scheduled backups | A restore that has been tested, not just a backup |
 | Image signatures, registries that need a login | Verified with a real publisher's key; a login never reaches another server |
 | Building images | BuildKit qualified without root |

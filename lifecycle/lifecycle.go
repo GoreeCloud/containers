@@ -218,7 +218,7 @@ func (c *Client) plan(ctx context.Context, w workload.Workload, problems []workl
 	planPorts(p, bad)
 	for _, x := range w.Ports {
 		if !x.Local() {
-			p.Notes = append(p.Notes, fmt.Sprintf("port %d at %s can be used from other computers", x.Host, x.Address))
+			p.Notes = append(p.Notes, fmt.Sprintf("port %d%s at %s can be used from other computers", x.Host, suffix(x), x.Address))
 		}
 	}
 	if !p.Runnable() {
@@ -264,8 +264,8 @@ func (c *Client) resolve(ctx context.Context, p *Plan, bad func(string, string))
 		}
 	}
 	for _, port := range slices.Sorted(maps.Keys(img.Config.ExposedPorts)) {
-		number, _, _ := strings.Cut(port, "/")
-		if !slices.ContainsFunc(p.Workload.Ports, func(x workload.Port) bool { return strconv.Itoa(int(x.Container)) == number }) {
+		name := strings.TrimSuffix(port, "/tcp")
+		if !slices.ContainsFunc(p.Workload.Ports, func(x workload.Port) bool { return strconv.Itoa(int(x.Container))+suffix(x) == name }) {
 			p.Notes = append(p.Notes, fmt.Sprintf("the image offers port %s; this computer cannot reach it without ports", port))
 		}
 	}

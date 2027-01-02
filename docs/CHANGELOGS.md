@@ -1,6 +1,6 @@
 # Changelogs
 
-Internal document revision: rev.9. Last edited: 2027-01-02T17:41:02Z.
+Internal document revision: rev.10. Last edited: 2027-01-02T17:46:29Z.
 
 ## Unreleased
 
@@ -8,6 +8,8 @@ Internal document revision: rev.9. Last edited: 2027-01-02T17:41:02Z.
 
 - Security: containerd is built with OpenTelemetry 1.48.0, which repairs three known weaknesses in sending traces. Compiler, containerd's source and build settings are unchanged.
 - The advisory check asks GitHub's own advisory when the copy in OSV does not say where the affected versions end. A missing or unclear answer still counts as affected, and what is set aside is listed.
+- UDP ports can be published, with `"protocol": "udp"`. They follow the same rules as TCP ports.
+- Security: a TCP port at `0.0.0.0` was also open on every IPv6 address. It is now open over IPv4 only. For IPv6, add an entry with the address `::`.
 
 ### 29 December 2026
 

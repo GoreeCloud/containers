@@ -17,7 +17,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"strconv"
 	"sync"
 	"time"
 
@@ -45,24 +44,45 @@ type request struct {
 // reach is where a container's ports are. Tests have no real network.
 var reach = network.Address.IP
 
-// Listen opens one address of this computer.
-func Listen(addr netip.AddrPort) (*net.TCPListener, error) {
-	l, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(addr))
+// Socket is an open port of this computer.
+type Socket interface {
+	io.Closer
+	File() (*os.File, error)
+}
+
+// Listen opens one address of this computer, for TCP or UDP.
+func Listen(addr netip.AddrPort, udp bool) (Socket, error) {
+	// Go would take 0.0.0.0 for every IPv6 address as well.
+	family := "6"
+	if addr.Addr().Is4() {
+		family = "4"
+	}
+	var l Socket
+	var err error
+	name := addr.String()
+	if udp {
+		name += "/udp"
+		l, err = net.ListenUDP("udp"+family, net.UDPAddrFromAddrPort(addr))
+	} else {
+		l, err = net.ListenTCP("tcp"+family, net.TCPAddrFromAddrPort(addr))
+	}
 	switch {
+	case err == nil:
+		return l, nil
 	case errors.Is(err, unix.EADDRINUSE):
-		return nil, fmt.Errorf("%s is already in use on this computer", addr)
+		return nil, fmt.Errorf("%s is already in use on this computer", name)
 	case errors.Is(err, unix.EACCES):
 		return nil, fmt.Errorf("port %d is reserved for administrators; use one from 1024 up", addr.Port())
 	case errors.Is(err, unix.EADDRNOTAVAIL):
 		return nil, fmt.Errorf("%s is not an address of this computer", addr.Addr())
 	}
-	return l, err
+	return nil, err
 }
 
 // Publish makes a container known until the process with this pid ends, and
-// hands over the open sockets of its ports. ports[i] is where connections to
-// from[i] go.
-func Publish(ctx context.Context, socket, name string, pid int, at network.Address, from []*net.TCPListener, ports []uint16) error {
+// hands over the open sockets of its ports. ports[i] is where everything that
+// reaches from[i] goes.
+func Publish(ctx context.Context, socket, name string, pid int, at network.Address, from []Socket, ports []uint16) error {
 	if len(from) != len(ports) || len(ports) > MaxPorts {
 		return errors.New("each port needs one socket")
 	}
@@ -111,50 +131,91 @@ func receive(ctx context.Context, b []byte, files []*os.File, join Join) error {
 	if err != nil {
 		return err
 	}
-	listeners := make([]net.Listener, len(r.Ports))
+	sockets := make([]Socket, len(r.Ports))
 	for i, f := range files[1:] {
-		if listeners[i], err = net.FileListener(f); err != nil {
-			for _, l := range listeners[:i] {
-				l.Close()
-			}
+		if sockets[i], err = taken(f); err != nil {
+			closeAll(sockets[:i])
 			return fmt.Errorf("port %d: %w", r.Ports[i], err)
 		}
 	}
 	leave, err := join(r.Name, at)
 	if err != nil {
-		for _, l := range listeners {
-			l.Close()
-		}
+		closeAll(sockets)
 		return err
 	}
-	handover.CloseAll(files[1:]) // the listeners hold their own
+	handover.CloseAll(files[1:]) // the sockets are copies
 	go func() {
 		defer leave()
-		serve(ctx, reach(at), r.Ports, listeners, files[0])
+		serve(ctx, reach(at), r.Ports, sockets, files[0])
 	}()
 	return nil
 }
 
-// serve passes connections on until the container's process has ended.
-func serve(ctx context.Context, target netip.Addr, ports []uint16, listeners []net.Listener, process *os.File) {
+// taken makes a copy of a socket that was handed over. The socket itself says
+// what it is, so nobody can be mistaken about it.
+func taken(f *os.File) (Socket, error) {
+	kind, err := unix.GetsockoptInt(int(f.Fd()), unix.SOL_SOCKET, unix.SO_TYPE)
+	if err != nil {
+		return nil, err
+	}
+	var c io.Closer
+	switch kind {
+	case unix.SOCK_STREAM:
+		if c, err = net.FileListener(f); err != nil {
+			return nil, err
+		} else if l, ok := c.(*net.TCPListener); ok {
+			return l, nil
+		}
+	case unix.SOCK_DGRAM:
+		if c, err = net.FilePacketConn(f); err != nil {
+			return nil, err
+		} else if l, ok := c.(*net.UDPConn); ok {
+			if err := tellUsed(l); err != nil {
+				l.Close()
+				return nil, err
+			}
+			return l, nil
+		}
+	default:
+		return nil, errors.New("neither TCP nor UDP")
+	}
+	c.Close()
+	return nil, errors.New("neither TCP nor UDP")
+}
+
+func closeAll(sockets []Socket) {
+	for _, l := range sockets {
+		l.Close()
+	}
+}
+
+// serve passes everything on until the container's process has ended.
+func serve(ctx context.Context, target netip.Addr, ports []uint16, sockets []Socket, process *os.File) {
 	defer process.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	free := make(chan struct{}, maxOpen)
+	talks := newTalks()
 	var accepting sync.WaitGroup
-	for i, l := range listeners {
+	for i, l := range sockets {
 		context.AfterFunc(ctx, func() { l.Close() })
-		to := net.JoinHostPort(target.String(), strconv.Itoa(int(ports[i])))
-		accepting.Go(func() { accept(ctx, l, to, free) })
+		to := netip.AddrPortFrom(target, ports[i])
+		switch l := l.(type) {
+		case *net.TCPListener:
+			accepting.Go(func() { accept(ctx, l, to.String(), free) })
+		case *net.UDPConn:
+			accepting.Go(func() { talks.listen(ctx, l, to) })
+		}
 	}
 	handover.Ended(ctx, process)
 	cancel()
 	accepting.Wait()
+	talks.end()
 }
 
-func accept(ctx context.Context, l net.Listener, to string, free chan struct{}) {
+func accept(ctx context.Context, l *net.TCPListener, to string, free chan struct{}) {
 	for {
-		c, err := l.Accept()
+		c, err := l.AcceptTCP()
 		if ctx.Err() != nil {
 			return
 		} else if err != nil {
@@ -165,7 +226,7 @@ func accept(ctx context.Context, l net.Listener, to string, free chan struct{}) 
 		case free <- struct{}{}:
 			go func() {
 				defer func() { <-free }()
-				pass(ctx, c.(*net.TCPConn), to)
+				pass(ctx, c, to)
 			}()
 		default:
 			c.Close()

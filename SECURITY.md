@@ -1,6 +1,6 @@
 # Security
 
-Internal document revision: rev.8. Last edited: 2027-01-02T17:41:02Z.
+Internal document revision: rev.9. Last edited: 2027-01-02T17:46:29Z.
 
 ## Reporting a problem
 
@@ -15,6 +15,7 @@ There is no supported release yet, so fixes go to `main` only.
 - Damaged image content is refused, from an archive or a registry.
 - Where a download may lead: a registry, redirect, login service or link inside an image that points to this computer, a private network or a cloud provider's data service is refused, and so is an unencrypted link. Answers that never end or never arrive are cut off.
 - What a container on a network can reach: other networks, the computer and the internet are refused. It cannot learn names from other networks either.
+- Where a published port is open: only at the address that is given, and `0.0.0.0` does not open it over IPv6. A flood of UDP packets with false addresses does not lock other callers out, and uses a limited number of files and little memory.
 - What a container with internet access can reach: private addresses, cloud data services and this computer are refused, also under this computer's public address, and so are names that lead there. The program that carries its traffic was tested with random packets and questions.
 - Starting by itself is refused if other users could replace the program or the engine folder. A start file that somebody else wrote is left alone.
 - Volume backups from an unknown source: names that leave the volume, writing through links, device files and wrong checksums are refused. The checksum finds damage; it does not prove who made the file.
