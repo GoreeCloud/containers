@@ -1,6 +1,6 @@
 # Security
 
-Internal document revision: rev.7. Last edited: 2027-01-02T02:43:24+00:00.
+Internal document revision: rev.8. Last edited: 2027-01-02T17:57:22Z.
 
 ## Reporting a problem
 
@@ -16,7 +16,7 @@ There is no supported release yet, so fixes go to `main` only.
 
 ## Checked today
 
-- Known vulnerabilities, on every change and weekly, in the packages that are actually compiled. OSV and the engines' own GitHub advisories are both consulted. The check first has to detect a known-vulnerable runc, or it fails.
+- Known vulnerabilities, on every change and weekly, in the packages that are actually compiled. OSV and the engines' own GitHub advisories are both consulted. The check first has to detect a known-vulnerable runc, or it fails. If OSV does not say where the affected versions end, GitHub's own advisory decides, and anything unclear counts as affected.
 - Container confinement as seen from inside the container, both as a normal user and as root.
 - Damaged image content is refused, from an archive or a registry.
 - Where a download may lead: a registry, redirect, login service or link inside an image that points to this computer, a private network or a cloud provider's data service is refused, and so is an unencrypted link. Answers that never end or never arrive are cut off.
