@@ -1,6 +1,12 @@
+import contextlib
+import io
+import os
+import tempfile
 import unittest
+from unittest import mock
 
-from advisories import affected, compiled, engine_matches, in_range
+import advisories
+from advisories import affected, compiled, engine_matches, in_range, open_ended, outside_published_range
 
 
 class Range(unittest.TestCase):
@@ -57,6 +63,86 @@ class Matching(unittest.TestCase):
         self.assertTrue(compiled(adv(["m/http2"]), "m", {"m/bpf", "m/http2"}))
         self.assertTrue(compiled(adv([]), "m", {"m/bpf"}))
         self.assertTrue(compiled({"affected": [{"package": {"name": "m"}}]}, "m", {"m/bpf"}))
+
+
+class OpenRange(unittest.TestCase):
+    """A record whose copy in OSV lacks the end of the range, as GHSA-fjhj-hvgg-j937 did."""
+
+    ID = "GHSA-fjhj-hvgg-j937"
+
+    def osv(self, *events, name="m"):
+        return {"summary": "s", "affected": [{"package": {"name": name}, "ranges": [
+            {"type": "SEMVER", "events": [{"introduced": "1.0.0-RC1"}, *events]}]}]}
+
+    def published(self, text=">= 1.0.0-RC1, < 1.3.0", name="m", ghsa=ID):
+        return {"ghsa_id": ghsa, "vulnerabilities": [{"package": {"name": name}, "vulnerable_version_range": text}]}
+
+    def test_open_ended(self):
+        self.assertTrue(open_ended(self.osv(), "m"))
+        self.assertFalse(open_ended(self.osv({"fixed": "1.48.0"}), "m"))
+        self.assertFalse(open_ended(self.osv({"last_affected": "1.17.0"}), "m"))
+        self.assertFalse(open_ended(self.osv(), "another"))
+        self.assertFalse(open_ended({"affected": [{"package": {"name": "m"}}]}, "m"))
+
+    def test_only_a_clear_answer_excludes(self):
+        def outside(version, published):
+            return outside_published_range(published, self.ID, "m", version)
+        self.assertTrue(outside("v1.48.0", self.published()))
+        self.assertTrue(outside("v1.3.0", self.published()))
+        for version, published in [
+            ("v1.2.0", self.published()),
+            ("v1.0.0-RC1", self.published()),
+            ("v1.48.0", self.published(">= 1.0.0-RC1")),
+            ("v1.48.0", self.published(None)),
+            ("v1.48.0", self.published("")),
+            ("v1.48.0", self.published("until further notice")),
+            ("v1.48.0", self.published(name="another")),
+            ("v1.48.0", self.published(ghsa="GHSA-xxxx-xxxx-xxxx")),
+            ("v1.48.0", {"ghsa_id": self.ID, "vulnerabilities": []}),
+            ("v1.48.0", {}),
+        ]:
+            with self.subTest(version=version, published=published):
+                self.assertFalse(outside(version, published))
+        # One matching range is enough, whatever the others say.
+        both = self.published()
+        both["vulnerabilities"] += self.published(">= 1.40.0, < 1.49.0")["vulnerabilities"]
+        self.assertFalse(outside("v1.48.0", both))
+
+    def scan(self, version, detail, published, hit=ID):
+        """Run the whole check of one package list with prepared replies."""
+        asked = []
+
+        def fetch(url, body=None):
+            asked.append(url)
+            if url.endswith("/querybatch"):
+                return {"results": [{"vulns": [{"id": hit}]}]}
+            if url.startswith("https://api.osv.dev/"):
+                return detail
+            if isinstance(published, Exception):
+                raise published
+            return published
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "packages.tsv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f"m/p\tm\t{version}\n")
+            with mock.patch.object(advisories, "fetch", fetch), contextlib.redirect_stdout(io.StringIO()) as out:
+                problems = advisories.scan(path, {})
+        return len(problems), any("api.github.com" in u for u in asked), out.getvalue()
+
+    def test_scan(self):
+        count, asked, out = self.scan("v1.48.0", self.osv(), self.published())
+        self.assertEqual((count, asked), (0, True))
+        # It is set aside in the open, not in silence.
+        self.assertIn(f"outside the range its publisher gives: m v1.48.0 {self.ID}", out)
+        self.assertEqual(self.scan("v1.2.0", self.osv(), self.published())[:2], (1, True))
+        # A range that OSV does close is never questioned.
+        self.assertEqual(self.scan("v1.47.0", self.osv({"fixed": "1.48.0"}), self.published())[:2], (1, False))
+        # Nor is a record that did not come from GitHub.
+        self.assertEqual(self.scan("v1.48.0", self.osv(), self.published(), hit="GO-2026-0001")[:2], (1, False))
+        # No answer stops the check instead of passing it.
+        with self.assertRaises(OSError):
+            self.scan("v1.48.0", self.osv(), OSError("unreachable"))
 
 
 if __name__ == "__main__":

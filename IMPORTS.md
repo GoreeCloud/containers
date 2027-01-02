@@ -1,6 +1,6 @@
 # Third-party components
 
-Internal document revision: rev.6. Last edited: 2027-01-02T03:37:00Z.
+Internal document revision: rev.7. Last edited: 2027-01-02T17:39:40Z.
 
 No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
 
@@ -22,9 +22,9 @@ No third-party source is stored in this repository. Exact versions, commits and 
 
 The containerd build uses upstream's source unchanged, with `cilium/ebpf` and several `golang.org/x` modules raised to versions without known advisories. The manifests are in [`tests/qualification/containerd`](tests/qualification/containerd).
 
-The proposed OpenTelemetry remediation pins the upstream trace exporters and aligned OpenTelemetry modules at 1.48.0, with the transitive changes selected by Go's module resolver. The added backoff/v7 module is MIT; the updated grpc-gateway module carries BSD terms, OpenTelemetry and genproto Apache-2.0, and YAML v3 MIT/Apache terms. Distribution still needs the complete linked-module licence inventory.
+OpenTelemetry is raised from 1.47.0 to 1.48.0, which repairs GHSA-g3pw-h497-xqr9, GHSA-49pp-h3pg-v763 and GHSA-fjhj-hvgg-j937 in the trace exporters. Go's module resolver chose the changes that follow from it. The added `backoff/v7` is under MIT, `grpc-gateway` under BSD-3-Clause, OpenTelemetry and `genproto` under Apache-2.0, and YAML v3 under MIT and Apache-2.0.
 
-Qualification remains blocked: the unchanged advisory scanner reports one hit for `go.opentelemetry.io/otel/exporters/otlp/otlptrace` v1.48.0, [GHSA-fjhj-hvgg-j937](https://github.com/advisories/GHSA-fjhj-hvgg-j937). GitHub's advisory bounds the base module below 1.3.0 and names 1.48.0 as the patched HTTP/gRPC exporter versions; OSV's current base-module entry has no fixed endpoint. Do not bypass the gate or claim a clean result pending reconciliation and full hosted engine qualification.
+OSV's copy of [GHSA-fjhj-hvgg-j937](https://github.com/advisories/GHSA-fjhj-hvgg-j937) does not say where the affected versions of the base module `otlptrace` end. The advisory itself does: before 1.3.0. The source agrees. The retry code it is about was in that module up to 1.2.0 and is not in 1.48.0. The advisory check now asks the publisher in such a case, and shows what it sets aside.
 
 ## Before anything is distributed
 

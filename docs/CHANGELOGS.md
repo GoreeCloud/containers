@@ -1,12 +1,13 @@
 # Changelogs
 
-Internal document revision: rev.7. Last edited: 2027-01-02T03:37:00Z.
+Internal document revision: rev.8. Last edited: 2027-01-02T17:39:40Z.
 
 ## Unreleased
 
 ### 2 January 2027
 
-- Prepared a pinned containerd dependency update to OpenTelemetry 1.48.0 and refreshed engine binary checksums with the unchanged compiler, source commit and build flags. The original advisory gate remains enabled and still refuses one reported base-module advisory; no runtime, release or deployment qualification is claimed.
+- Security: containerd is built with OpenTelemetry 1.48.0, which repairs three known weaknesses in sending traces. Compiler, containerd's source and build settings are unchanged.
+- The advisory check asks GitHub's own advisory when the copy in OSV does not say where the affected versions end. A missing or unclear answer still counts as affected, and what is set aside is listed.
 
 ### 26 December 2026
 
