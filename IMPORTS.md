@@ -1,6 +1,6 @@
 # Third-party components
 
-Internal document revision: rev.5. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.7. Last edited: 2027-01-02T17:39:40Z.
 
 No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
 
@@ -21,6 +21,10 @@ No third-party source is stored in this repository. Exact versions, commits and 
 | [Go protobuf](https://github.com/protocolbuffers/protobuf-go) | 1.36.12 | BSD-3-Clause | Engine messages |
 
 The containerd build uses upstream's source unchanged, with `cilium/ebpf` and several `golang.org/x` modules raised to versions without known advisories. The manifests are in [`tests/qualification/containerd`](tests/qualification/containerd).
+
+OpenTelemetry is raised from 1.47.0 to 1.48.0, which repairs GHSA-g3pw-h497-xqr9, GHSA-49pp-h3pg-v763 and GHSA-fjhj-hvgg-j937 in the trace exporters. Go's module resolver chose the changes that follow from it. The added `backoff/v7` is under MIT, `grpc-gateway` under BSD-3-Clause, OpenTelemetry and `genproto` under Apache-2.0, and YAML v3 under MIT and Apache-2.0.
+
+OSV's copy of [GHSA-fjhj-hvgg-j937](https://github.com/advisories/GHSA-fjhj-hvgg-j937) does not say where the affected versions of the base module `otlptrace` end. The advisory itself does: before 1.3.0. The source agrees. The retry code it is about was in that module up to 1.2.0 and is not in 1.48.0. The advisory check now asks the publisher in such a case, and shows what it sets aside.
 
 ## Before anything is distributed
 
