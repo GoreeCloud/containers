@@ -1,8 +1,12 @@
 # Changelogs
 
-Internal document revision: rev.6. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.7. Last edited: 2027-01-02T03:37:00Z.
 
 ## Unreleased
+
+### 2 January 2027
+
+- Prepared a pinned containerd dependency update to OpenTelemetry 1.48.0 and refreshed engine binary checksums with the unchanged compiler, source commit and build flags. The original advisory gate remains enabled and still refuses one reported base-module advisory; no runtime, release or deployment qualification is claimed.
 
 ### 26 December 2026
 

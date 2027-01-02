@@ -1,6 +1,6 @@
 # Third-party components
 
-Internal document revision: rev.5. Last edited: 2026-12-26T10:16:47Z.
+Internal document revision: rev.6. Last edited: 2027-01-02T03:37:00Z.
 
 No third-party source is stored in this repository. Exact versions, commits and checksums are in [`pins.env`](tests/qualification/pins.env), and Go modules are in `go.mod` and `go.sum`.
 
@@ -21,6 +21,10 @@ No third-party source is stored in this repository. Exact versions, commits and 
 | [Go protobuf](https://github.com/protocolbuffers/protobuf-go) | 1.36.12 | BSD-3-Clause | Engine messages |
 
 The containerd build uses upstream's source unchanged, with `cilium/ebpf` and several `golang.org/x` modules raised to versions without known advisories. The manifests are in [`tests/qualification/containerd`](tests/qualification/containerd).
+
+The proposed OpenTelemetry remediation pins the upstream trace exporters and aligned OpenTelemetry modules at 1.48.0, with the transitive changes selected by Go's module resolver. The added backoff/v7 module is MIT; the updated grpc-gateway module carries BSD terms, OpenTelemetry and genproto Apache-2.0, and YAML v3 MIT/Apache terms. Distribution still needs the complete linked-module licence inventory.
+
+Qualification remains blocked: the unchanged advisory scanner reports one hit for `go.opentelemetry.io/otel/exporters/otlp/otlptrace` v1.48.0, [GHSA-fjhj-hvgg-j937](https://github.com/advisories/GHSA-fjhj-hvgg-j937). GitHub's advisory bounds the base module below 1.3.0 and names 1.48.0 as the patched HTTP/gRPC exporter versions; OSV's current base-module entry has no fixed endpoint. Do not bypass the gate or claim a clean result pending reconciliation and full hosted engine qualification.
 
 ## Before anything is distributed
 
