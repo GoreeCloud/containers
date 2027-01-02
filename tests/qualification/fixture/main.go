@@ -77,6 +77,7 @@ func serve(l net.Listener) {
 // packets answers over UDP: "who" with the name of this container, "from" with
 // the place that the packet came from, and everything else with itself.
 func packets(c net.PacketConn) {
+	c.(*net.UDPConn).SetReadBuffer(4 << 20) // the test sends many at once
 	b := make([]byte, 64<<10)
 	for {
 		n, from, err := c.ReadFrom(b)

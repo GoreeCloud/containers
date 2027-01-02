@@ -110,6 +110,30 @@ func TestPacketsArePassedOnUntilTheContainerEnds(t *testing.T) {
 	}
 }
 
+// Many callers may come at the same moment, also while we are busy. Here they
+// all come before anybody reads.
+func TestABurstIsNotLost(t *testing.T) {
+	socket, p := engine(t), process(t)
+	in := packets(t, "127.0.0.1:0")
+	callers := make([]*net.UDPConn, 300)
+	for i := range callers {
+		callers[i] = call(t, in.LocalAddr().String())
+		if _, err := fmt.Fprintf(callers[i], "caller %d", i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Publish(t.Context(), socket, "busy", p.Process.Pid, at, []Socket{in}, []uint16{parrot(t, "127.0.0.1:0")}); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range callers {
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		b := make([]byte, 99)
+		if n, err := c.Read(b); err != nil || string(b[:n]) != fmt.Sprintf("caller %d", i) {
+			t.Fatalf("caller %d: %q %v", i, b[:n], err)
+		}
+	}
+}
+
 // The container's program may open its port later than we do.
 func TestPacketsReachAProgramThatComesLater(t *testing.T) {
 	socket, p := engine(t), process(t)
